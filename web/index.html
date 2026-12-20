@@ -3,7 +3,12 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LIXAFA - Topup Digital Modern</title>
+  <title>LIXAFA | Top Up Game, Pulsa dan Produk Digital</title>
+  <meta name="description" content="Pilih nominal top up game dan pulsa di LIXAFA. Cek total pembayaran sebelum membeli dan pantau status pesananmu.">
+  <meta name="theme-color" content="#090909">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="LIXAFA | Top Up Game dan Pulsa">
+  <meta property="og:description" content="Cek harga, pilih metode pembayaran, dan pantau pesanan produk digital.">
   <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
   <!-- Bootstrap untuk SweetAlert2 & Bootstrap JS (dipakai di backend topup.js) -->
@@ -343,6 +348,13 @@
   }
   .game-card:hover { border-color: var(--gold); transform: translateY(-4px); box-shadow: 0 8px 25px rgba(193,155,50,0.2); }
   .game-card:hover::before { opacity: 0.05; }
+  .provider-initials {
+    display:grid; place-items:center; height:120px; color:#ffe9a0; font-size:36px; font-weight:800;
+    background:linear-gradient(128deg,#17150e 14%,#423418 14% 18%,#211c11 18% 74%,#372a10 74% 88%,#17150e 88%);
+  }
+  #storeNotice { margin:16px 0; font-size:14px; line-height:1.55; color:#f8d778; }
+  #storeSupport { color:var(--gold); overflow-wrap:anywhere; }
+  [data-needs-checkout]:disabled { opacity:0.65; cursor:not-allowed; }
   .game-card img { width: 100%; height: 120px; object-fit: cover; display: block; }
   .game-title {
     padding: 12px 8px; font-weight: 700; font-size: 0.85rem;
@@ -691,13 +703,13 @@
 
   /* Nickname box */
   #nickname-box {
-    background: rgba(60,179,113,0.1) !important;
-    border: 1px solid rgba(60,179,113,0.3) !important;
+    background: rgba(229,185,73,0.1) !important;
+    border: 1px solid rgba(229,185,73,0.3) !important;
     border-radius: 8px; padding: 10px 14px;
     color: var(--body-text); font-size: 13px;
     display: flex; align-items: center; gap: 8px;
   }
-  #nickname-box i { color: var(--success); }
+  #nickname-box i { color: var(--gold); }
   #player-nickname { font-weight: 700; }
 
   /* WhatsApp input */
@@ -879,7 +891,13 @@
     gap: 14px; min-width: 0;
   }
   #confirmModal .confirm-summary .d-flex > * { min-width: 0; overflow-wrap: anywhere; }
+  #confirmModal .confirm-summary .d-flex > span { flex-shrink: 0; max-width: 54%; overflow-wrap: normal; }
+  #confirmModal .confirm-summary .fw-bold { color: #fff; }
   #confirmModal .confirm-summary strong { text-align: right; }
+  @media (max-width: 420px) {
+    #confirmModal .modal-body { padding: 16px !important; }
+    #confirmModal .confirm-summary { font-size: 14px; }
+  }
   #confirmModal .text-muted { color: #b7beca !important; }
   #confirmModal .confirm-summary .text-muted { color: #c7ccd6 !important; }
   #confirmModal strong { color: #FFF; font-weight: 700; }
@@ -1179,9 +1197,10 @@
       <div class="hero-badge">Top Up Game &amp; Digital Product</div>
       <h1 class="hero-title">Top Up Cepat,</h1>
       <span class="hero-title-accent gold-shimmer">Jelas &amp; Praktis</span>
-      <p class="hero-desc">Nikmati pengalaman top up terbaik dengan proses instan 24 jam dan berbagai metode pembayaran pilihan.</p>
+      <p class="hero-desc">Pilih produk, cek tujuan dan total harga, lalu pantau pesanan dari sini.</p>
+      <p id="storeNotice" role="status" hidden></p>
       <div class="hero-cta">
-        <button class="btn-hero-primary" onclick="document.getElementById('produk-section').scrollIntoView({behavior:'smooth'})">
+        <button id="heroAction" class="btn-hero-primary" onclick="document.getElementById('produk-section').scrollIntoView({behavior:'smooth'})">
           Top Up Sekarang <i class="fas fa-arrow-right"></i>
         </button>
         <button class="btn-hero-secondary" onclick="scrollToSection('cara-topup')">
@@ -1196,7 +1215,7 @@
     <div class="features-grid">
       <div class="feature-card">
         <div class="feature-icon"><i class="fas fa-bolt"></i></div>
-        <div class="feature-text"><h4>Proses Otomatis</h4><p id="storefront_success_rate">Diproses oleh sistem 24 jam</p></div>
+        <div class="feature-text"><h4>Proses Otomatis</h4><p id="storefront_success_rate">Cek status pesanan kapan saja</p></div>
       </div>
       <div class="feature-card">
         <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
@@ -1204,11 +1223,11 @@
       </div>
       <div class="feature-card">
         <div class="feature-icon"><i class="fas fa-credit-card"></i></div>
-        <div class="feature-text"><h4>Produk Lengkap</h4><p id="storefront_product_count">Katalog aktif</p></div>
+        <div class="feature-text"><h4>Katalog Produk</h4><p id="storefront_product_count">Katalog aktif</p></div>
       </div>
       <div class="feature-card">
         <div class="feature-icon"><i class="fas fa-headset"></i></div>
-        <div class="feature-text"><h4>Promo Aktif</h4><p id="storefront_promo_count">Voucher dan campaign</p></div>
+        <div class="feature-text"><h4>Promo</h4><p id="storefront_promo_count">Voucher dan campaign</p></div>
       </div>
     </div>
   </section>
@@ -1299,12 +1318,7 @@
           <span data-site-name>LIXAFA</span>
         </div>
         <p class="footer-tagline" data-footer-text>Top up game &amp; produk digital dengan pembayaran praktis dan status pesanan yang jelas.</p>
-        <div class="footer-socials">
-          <span class="social-btn" aria-disabled="true" title="Instagram belum dikonfigurasi"><i class="fab fa-instagram"></i></span>
-          <span class="social-btn" aria-disabled="true" title="TikTok belum dikonfigurasi"><i class="fab fa-tiktok"></i></span>
-          <span class="social-btn" aria-disabled="true" title="Facebook belum dikonfigurasi"><i class="fab fa-facebook"></i></span>
-          <span class="social-btn" aria-disabled="true" title="Discord belum dikonfigurasi"><i class="fab fa-discord"></i></span>
-        </div>
+        <a id="storeSupport" hidden></a>
       </div>
       <div class="footer-col">
         <h5>Menu</h5>
@@ -1318,9 +1332,9 @@
       <div class="footer-col">
         <h5>Informasi</h5>
         <ul class="footer-links">
-          <li><a class="is-disabled" data-footer-page="about">Tentang Kami belum tersedia</a></li>
-          <li><a class="is-disabled" data-footer-page="terms">Syarat &amp; Ketentuan belum tersedia</a></li>
-          <li><a class="is-disabled" data-footer-page="privacy">Kebijakan Privasi belum tersedia</a></li>
+          <li><a class="is-disabled" data-footer-page="about">Tentang Kami</a></li>
+          <li><a class="is-disabled" data-footer-page="terms">Syarat &amp; Ketentuan</a></li>
+          <li><a class="is-disabled" data-footer-page="privacy">Kebijakan Privasi</a></li>
           <li><a data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">Hubungi Kami via Support</a></li>
         </ul>
       </div>
@@ -1387,14 +1401,13 @@
           <div id="dynamic-input-container" class="row g-2 mb-3"></div>
 
           <div class="form-group-custom">
-            <label class="form-label-custom" for="wa_pembeli">Nomor WhatsApp (Untuk Notifikasi)</label>
+            <label class="form-label-custom" for="wa_pembeli">Nomor WhatsApp pembeli</label>
             <input type="tel" inputmode="numeric" autocomplete="tel" id="wa_pembeli" class="form-input-custom" placeholder="Contoh: 08123456789">
           </div>
 
           <!-- Nickname box: diisi topup.js via cekNicknameOtomatis() -->
           <div id="nickname-box" style="display:none;" role="status" aria-live="polite">
-            <i class="bi bi-person-check-fill"></i>
-            Nickname: <strong id="player-nickname">Mencari...</strong>
+            <i class="fas fa-circle-info" aria-hidden="true"></i> <strong id="player-nickname">Mencari...</strong>
           </div>
         </div>
       </div>
@@ -1476,12 +1489,12 @@
           </button>
 
           <!-- Tombol ini memanggil validasiSebelumBeli() dari topup.js -->
-          <button id="continuePaymentButton" onclick="validasiSebelumBeli()" class="btn-pay-custom">
+          <button id="continuePaymentButton" data-needs-checkout disabled onclick="validasiSebelumBeli()" class="btn-pay-custom">
             LANJUTKAN PEMBAYARAN <i class="fas fa-chevron-right"></i>
           </button>
           <div class="secure-note">
             <i class="fas fa-lock"></i>
-            <span>Transaksi kamu aman dan dilindungi</span>
+            <span>Periksa tujuan dan total sebelum membayar</span>
           </div>
         </div>
       </div>
@@ -1508,35 +1521,35 @@
         <p class="text-muted mb-4 text-center">Pastikan data akun dan pesanan Anda sudah benar.</p>
         <div class="card confirm-summary border-0 p-3 mb-3">
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Nama Game:</span><strong id="conf-game"></strong>
+            <span class="text-muted">Layanan</span><strong id="conf-game"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Target ID:</span><strong id="conf-id"></strong>
+            <span class="text-muted">Tujuan</span><strong id="conf-id"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Nickname:</span><strong id="conf-nick" class="text-success"></strong>
+            <span class="text-muted">Nama akun</span><strong id="conf-nick" class="text-success"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Item Topup:</span><strong id="conf-item"></strong>
+            <span class="text-muted">Produk</span><strong id="conf-item"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Pembayaran:</span><strong id="conf-method"></strong>
+            <span class="text-muted">Pembayaran</span><strong id="conf-method"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Subtotal:</span><strong id="conf-base-price"></strong>
+            <span class="text-muted">Subtotal</span><strong id="conf-base-price"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Diskon Promo:</span><strong id="conf-discount"></strong>
+            <span class="text-muted">Diskon promo</span><strong id="conf-discount"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Promo Terpakai:</span><strong id="conf-promo"></strong>
+            <span class="text-muted">Kode promo</span><strong id="conf-promo"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Biaya Pembayaran:</span><strong id="conf-fee" class="text-danger"></strong>
+            <span class="text-muted">Biaya pembayaran</span><strong id="conf-fee" class="text-danger"></strong>
           </div>
           <hr>
           <div class="d-flex justify-content-between">
-            <span class="fw-bold fs-5">Total Bayar:</span><strong id="conf-price" class="text-primary fs-5"></strong>
+            <span class="fw-bold fs-5">Total bayar</span><strong id="conf-price" class="text-primary fs-5"></strong>
           </div>
         </div>
         <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn btn-success w-100 py-3 rounded-pill fw-bold fs-5">
@@ -1655,7 +1668,7 @@
               <div class="alert alert-warning small d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <span>Isi saldo wallet dengan invoice Tripay, lalu tekan sync jika saldo belum otomatis masuk.</span>
                 <span class="d-flex gap-2">
-                  <button class="btn btn-sm btn-warning fw-bold" onclick="createWalletOpenPayment()">Buat Deposit</button>
+                  <button class="btn btn-sm btn-warning fw-bold" data-needs-checkout disabled onclick="createWalletOpenPayment()">Buat Deposit</button>
                   <button class="btn btn-sm btn-outline-light" onclick="syncWalletOpenPayment()">Sync Saldo</button>
                 </span>
               </div>
@@ -1689,7 +1702,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=33"></script>
+<script src="/web/js/topup.js?v=34"></script>
 
 <script>
 /* ===================================================

@@ -37,6 +37,7 @@ from app.services.digiflazz_service import (
 )
 from app.services.provider_settings import get_provider_runtime_settings
 from app.services.tripay_service import (
+    paid_total,
     check_transaction_status,
     list_merchant_transactions,
     list_open_payment_transactions,
@@ -98,7 +99,7 @@ def _provider_payload_values(data: dict[str, Any]) -> dict[str, Any]:
 
 async def _claim_provider_order(order_id: str) -> Optional[str]:
     lease_id = str(uuid4())
-    expires_at = (datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_CLAIM_LEASE_SECONDS)).strftime("%Y-%m-%d %H:%M:%S")
+    expires_at = (datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_CLAIM_LEASE_SECONDS)).replace(tzinfo=None)
     await init_db()
     async with get_engine().begin() as conn:
         result = await conn.execute(
@@ -135,7 +136,7 @@ async def claim_provider_status_reconciliation(order_id: str) -> Optional[str]:
     lease_id = str(uuid4())
     expires_at = (
         datetime.now(timezone.utc) + timedelta(seconds=PROVIDER_CLAIM_LEASE_SECONDS)
-    ).strftime("%Y-%m-%d %H:%M:%S")
+    ).replace(tzinfo=None)
     cutoff = (
         datetime.now(timezone.utc)
         - timedelta(seconds=PROVIDER_RECONCILE_INTERVAL_SECONDS)
@@ -414,13 +415,15 @@ async def reconcile_payment_engine() -> None:
                    payment_expired_at, payment_last_check_at, invoice_url,
                    COALESCE(payment_creation_outcome, ''), COALESCE(amount, 0)
             FROM topup
-            WHERE payment_status='UNPAID'
+            WHERE (payment_status='UNPAID' AND (NULLIF(payment_reference, '') IS NOT NULL
+                   OR payment_creation_outcome='SENT_UNKNOWN' OR payment_expired_at IS NOT NULL))
                OR (
+                    (NULLIF(payment_reference, '') IS NOT NULL OR payment_creation_outcome='SENT_UNKNOWN') AND
                     payment_status IN ('CANCELED', 'CANCELLED')
                     AND COALESCE(topup_status, '')='FAILED'
                     AND COALESCE(refund_status, '') != 'PAYMENT_RECEIVED_AFTER_CANCEL'
                )
-            ORDER BY created_at ASC
+            ORDER BY COALESCE(payment_last_check_at, created_at) ASC
             LIMIT 50
             """
         )
@@ -446,6 +449,9 @@ async def reconcile_payment_engine() -> None:
 
         if (
             str(_payment_status or "").upper() == "UNPAID"
+            # A local deadline must never override a late provider confirmation.
+            and not payment_reference
+            and str(payment_creation_outcome or "").upper() != "SENT_UNKNOWN"
             and payment_expired_at
             and payment_expired_at <= now
         ):
@@ -506,6 +512,12 @@ async def reconcile_payment_engine() -> None:
                     else ""
                 )
             )
+            if (
+                str(tripay_data.get("merchant_ref") or order_id) != str(order_id)
+                or (payment_reference and str(tripay_data.get("reference") or payment_reference) != str(payment_reference))
+                or (status == "PAID" and not (tripay_data.get("reference") or payment_reference))
+            ):
+                status = ""
             if not status:
                 await db_execute(
                     """
@@ -521,7 +533,7 @@ async def reconcile_payment_engine() -> None:
                 continue
 
             if status == "PAID":
-                reported_amount = tripay_data.get("amount") or tripay_data.get("amount_received")
+                reported_amount = paid_total(tripay_data)
                 if (
                     _int_value(expected_amount) > 0
                     and _int_value(reported_amount) != _int_value(expected_amount)
@@ -712,6 +724,8 @@ async def reconcile_wallet_deposit_engine() -> None:
                 tripay_data = {"reference": reference, "merchant_ref": merchant_ref, "raw": response}
             tripay_data.setdefault("reference", reference)
             tripay_data.setdefault("merchant_ref", merchant_ref)
+            if tripay_data["merchant_ref"] != merchant_ref or (reference and tripay_data["reference"] != reference):
+                continue
             status = _normalized_payment_status(
                 tripay_data.get("status") or (response.get("status") if isinstance(response, dict) else "")
             )
@@ -727,7 +741,7 @@ async def reconcile_wallet_deposit_engine() -> None:
                         reference=COALESCE(NULLIF(:reference, ''), reference),
                         payload=:payload,
                         last_check_at=CURRENT_TIMESTAMP
-                    WHERE id=:id
+                    WHERE id=:id AND status='PENDING'
                     """,
                     {
                         "id": deposit_id,
@@ -743,7 +757,7 @@ async def reconcile_wallet_deposit_engine() -> None:
                     SET reference=COALESCE(NULLIF(:reference, ''), reference),
                         payload=:payload,
                         last_check_at=CURRENT_TIMESTAMP
-                    WHERE id=:id
+                    WHERE id=:id AND status='PENDING'
                     """,
                     {
                         "id": deposit_id,
@@ -793,9 +807,11 @@ async def reconcile_open_payment_engine() -> None:
             else:
                 for transaction in _tripay_transaction_list(response):
                     status = _normalized_payment_status(transaction.get("status"))
-                    if status and status not in {"PAID", "SUCCESS", "SETTLED"}:
+                    if status not in {"PAID", "SUCCESS", "SETTLED"}:
                         continue
                     transaction.setdefault("merchant_ref", merchant_ref)
+                    if transaction["merchant_ref"] != merchant_ref:
+                        continue
                     if await credit_wallet_deposit_if_new(int(customer_id), transaction):
                         credited_count += 1
                 message = f"{credited_count} transaksi dikreditkan" if credited_count else "Tidak ada transaksi baru"
@@ -1366,15 +1382,17 @@ async def reconcile_wallet_paid_orders() -> None:
 
 async def auto_engine_loop() -> None:
     while True:
-        try:
-            await reconcile_wallet_paid_orders()
-            await reconcile_payment_engine()
-            await reconcile_wallet_deposit_engine()
-            await reconcile_open_payment_engine()
-            await polling_status_engine()
-            await provider_balance_watch_engine()
-            await product_catalog_sync_engine()
-        except Exception as exc:
-            logging.error(f"ENGINE ERROR {exc}")
-
+        for task in (
+            reconcile_wallet_paid_orders,
+            reconcile_payment_engine,
+            reconcile_wallet_deposit_engine,
+            reconcile_open_payment_engine,
+            polling_status_engine,
+            provider_balance_watch_engine,
+            product_catalog_sync_engine,
+        ):
+            try:
+                await task()
+            except Exception as exc:
+                logging.error("Engine task=%s error_type=%s", task.__name__, type(exc).__name__)
         await asyncio.sleep(settings.engine_poll_interval_seconds)

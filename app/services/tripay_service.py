@@ -325,13 +325,15 @@ def build_invoice_payload(
     return payload
 
 
-def _get_alternate_base_url(base_url: str) -> str:
-    normalized = base_url.rstrip("/")
-    if normalized.endswith("/api-sandbox"):
-        return normalized[: -len("/api-sandbox")] + "/api"
-    if normalized.endswith("/api"):
-        return normalized[: -len("/api")] + "/api-sandbox"
-    return normalized
+def paid_total(payload: Dict[str, Any]) -> Optional[int]:
+    """Callback uses total_amount. Transaction detail uses amount, never net settlement."""
+    value = payload.get("total_amount", payload.get("amount"))
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        return None
+    digits = str(value).strip()
+    if not digits.isascii() or not digits.isdecimal() or len(digits) > 16:
+        return None
+    return int(digits)
 
 
 async def _runtime_config() -> Dict[str, str]:
@@ -363,8 +365,8 @@ async def _tripay_request(
 
     endpoint_path = endpoint.lstrip("/")
     if allow_open_payment and base_url.endswith("/api-sandbox"):
-        # Open Payment and E-Wallet APIs are documented for production only.
-        base_url = base_url[: -len("/api-sandbox")] + "/api"
+        # A sandbox deployment must never contact production with its credentials.
+        return {"success": False, "message": "Open Payment tidak tersedia di sandbox", "data": None}
 
     url = f"{base_url.rstrip('/')}/{endpoint_path}"
     headers = {"Authorization": f"Bearer {api_key}"}
@@ -608,7 +610,6 @@ async def create_invoice(
                 }
 
             if response.status_code != 200:
-                error_message = data.get("message") if isinstance(data, dict) else response.text
                 definitive_failure = 400 <= response.status_code < 500 and response.status_code != 409
                 logger.warning(
                     "Tripay invoice ditolak status=%s",
@@ -623,7 +624,6 @@ async def create_invoice(
                         if definitive_failure
                         else TRIPAY_INVOICE_OUTCOME_SENT_UNKNOWN
                     ),
-                    "_retry_alternate": definitive_failure and "Invalid API Key" in str(error_message or ""),
                 }
 
             if data.get("success"):
@@ -651,33 +651,15 @@ async def create_invoice(
                 }
 
             logger.warning("Tripay tidak menerima pembuatan invoice")
-            error_message = data.get("message") if isinstance(data, dict) else "Tripay menolak request"
             return {
                 "checkout_url": "",
                 "qr_url": "",
                 "error": "Pembayaran belum dapat dibuat",
                 "_invoice_outcome": TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
-                "_retry_alternate": "Invalid API Key" in str(error_message or ""),
             }
 
     try:
-        result = await _post_invoice(base_url)
-        if result.get("checkout_url"):
-            return result
-
-        retry_alternate = bool(result.pop("_retry_alternate", False))
-        alternate_base_url = _get_alternate_base_url(base_url)
-
-        if alternate_base_url != base_url and retry_alternate:
-            logger.info("Mencoba endpoint Tripay alternatif untuk pembuatan invoice")
-            alternate_result = await _post_invoice(alternate_base_url)
-            if alternate_result.get("checkout_url"):
-                return alternate_result
-
-            alternate_result.pop("_retry_alternate", None)
-            return alternate_result
-
-        return result
+        return await _post_invoice(base_url)
     except Exception as exc:
         logger.warning("Pembuatan invoice Tripay gagal error_type=%s", type(exc).__name__)
         return {

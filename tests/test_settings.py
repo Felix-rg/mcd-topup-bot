@@ -162,6 +162,7 @@ def test_production_cannot_fallback_to_sqlite() -> None:
 
 
 def test_explicit_env_file_is_loaded(tmp_path, monkeypatch) -> None:
+    monkeypatch.delenv("APP_ENV", raising=False)
     monkeypatch.delenv("DATABASE_URL", raising=False)
     env_file = tmp_path / ".env"
     env_file.write_text(
@@ -173,3 +174,45 @@ def test_explicit_env_file_is_loaded(tmp_path, monkeypatch) -> None:
 
     assert settings.app_env == "development"
     assert settings.database_url == "sqlite+aiosqlite:///./from-env.db"
+
+
+def test_vps_checkout_fails_closed_until_provider_setup():
+    production = dict(
+        _env_file=None, app_env="production", app_base_url="https://shop.example",
+        allowed_origins="https://shop.example", database_url=POSTGRES_URL,
+        secret_key="unit-test-first-only".ljust(40, "a"),
+        jwt_secret_key="unit-test-second-only".ljust(40, "b"),
+    )
+    assert not Settings(**production).accepts_orders
+    with pytest.raises(ValidationError):
+        Settings(**production, checkout_enabled=True)
+    production.update(
+        checkout_enabled=True, digiflazz_username="unit-test", digiflazz_api_key="fixture",
+        digiflazz_webhook_secret="fixture", tripay_merchant_code="mock",
+        tripay_private_key="fixture", tripay_api_key="mock",
+        digiflazz_transaction_send_enabled=True, digiflazz_transaction_status_enabled=True,
+        tripay_base_url="https://tripay.co.id/api", digiflazz_base_url="https://api.digiflazz.com/v1",
+        support_email="test@shop.example",
+    )
+    assert Settings(**production).accepts_orders
+    for changes in (
+        {"tripay_api_key": "DEV-fixture"}, {"digiflazz_transaction_status_enabled": False},
+        {"app_base_url": "http://shop.example"}, {"tripay_base_url": "https://tripay.co.id/api-sandbox"},
+        {"secret_key": production["jwt_secret_key"]}, {"digiflazz_webhook_secret": ""},
+    ):
+        with pytest.raises(ValidationError):
+            Settings(**{**production, **changes})
+
+
+def test_limited_checkout_compares_exact_client_ip_and_defaults_closed():
+    test = dict(_env_file=None, app_env="staging", database_url=POSTGRES_URL,
+                allowed_origins="https://shop.example", secret_key="one", jwt_secret_key="two",
+                checkout_allowed_ips="192.0.2.1, 2001:db8::1")
+    assert not Settings(**test).checkout_for("192.0.2.1")
+    restricted = Settings(**test, checkout_enabled=True)
+    assert restricted.checkout_for("192.0.2.1")
+    assert restricted.checkout_for("2001:db8:0::1")
+    assert not restricted.checkout_for("192.0.2.10")
+    assert not restricted.checkout_for("unknown")
+    with pytest.raises(ValidationError):
+        Settings(**{**test, "checkout_allowed_ips": "invalid"})

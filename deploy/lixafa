@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+umask 077
+compose() { docker compose --env-file .env.vps --profile maintenance "$@"; }
+case "${1:-}" in
+  config) python3 deploy/configure.py "${2:-}" ;;
+  build) compose build app ops ;;
+  initialize)
+    compose up -d --wait db
+    compose run --rm ops initialize
+    ;;
+  owner) compose run --rm ops owner ;;
+  check|backup|verify|report) compose run --rm -T ops "$1" ;;
+  start)
+    compose up -d --wait db
+    compose run --rm -T ops check
+    compose up -d --wait app proxy
+    ;;
+  status) compose ps ;;
+  recover)
+    test -f "${2:-}" || { echo 'Berikan path absolut ke snapshots.tar tepercaya' >&2; exit 2; }
+    compose up -d --wait db
+    compose run --rm -T ops recover < "$2"
+    ;;
+  export)
+    dest="backups/export-$(date -u +%Y%m%dT%H%M%SZ)"
+    mkdir -p backups
+    mkdir "$dest"
+    compose run --rm -T ops export > "$dest/snapshots.tar"
+    tar -tf "$dest/snapshots.tar" >/dev/null
+    echo "$dest/snapshots.tar"
+    ;;
+  *) echo 'config DOMAIN | build | initialize | owner | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
+esac

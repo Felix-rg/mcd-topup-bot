@@ -106,6 +106,9 @@ async def db_query(
             result = await conn.execute(text(query), params or {})
             return [tuple(row) for row in result.fetchall()]
     except Exception:
+        if not settings.allows_automatic_schema_bootstrap:
+            logger.error("DB query failed")
+            raise
         logger.exception("DB Query Error")
         return cast(list[tuple[Any, ...]], [])
 

@@ -334,7 +334,7 @@ class CustomerWalletTests(unittest.TestCase):
         mocked_create_invoice = AsyncMock(
             return_value={
                 "reference": "TRIPAY-WALLET-REF",
-                "merchant_ref": "filled-by-route",
+                "amount": 20500,
                 "payment_name": "QRIS",
                 "checkout_url": "https://tripay.test/checkout",
                 "qr_url": "https://tripay.test/qris.png",
@@ -362,6 +362,7 @@ class CustomerWalletTests(unittest.TestCase):
             self.assertEqual(payload["invoice_url"], "https://tripay.test/checkout")
             self.assertEqual(payload["payment_instructions"][0]["title"], "Bayar via QRIS")
             mocked_create_invoice.assert_awaited_once()
+            self.assertEqual(mocked_create_invoice.await_args.kwargs["amount"], 20000)
 
             callback_payload = {
                 "merchant_ref": payload["merchant_ref"],

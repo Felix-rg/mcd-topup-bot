@@ -1,19 +1,14 @@
 import json
+from contextlib import nullcontext
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.database import get_engine
 from app.database import db_execute, db_query, init_db
-from app.services.tripay_service import parse_tripay_fee
-
-
-def _float_value(value: Any) -> float:
-    try:
-        return float(value or 0)
-    except (TypeError, ValueError):
-        return 0.0
+from app.services.tripay_service import paid_total, parse_tripay_fee
 
 
 def _json_dumps(value: Any) -> str:
@@ -63,6 +58,7 @@ async def wallet_add_entry(
     note: str,
     idempotency_key: Optional[str] = None,
     actor: Optional[str] = None,
+    connection: Optional[AsyncConnection] = None,
 ) -> float:
     normalized_type = (entry_type or "CREDIT").upper()
     if normalized_type not in {"CREDIT", "DEBIT"}:
@@ -82,8 +78,10 @@ async def wallet_add_entry(
         or f"wallet:{customer_id}:{normalized_type}:{clean_reference_type}:{clean_reference_id}"
     )
 
-    await init_db()
-    async with get_engine().begin() as conn:
+    if connection is None:
+        await init_db()
+    # Checkout passes its own transaction so balance, order and promo quota commit together.
+    async with (nullcontext(connection) if connection is not None else get_engine().begin()) as conn:
         await conn.execute(
             text(
                 """
@@ -197,93 +195,59 @@ async def wallet_add_entry(
 
 
 async def credit_wallet_deposit_if_new(customer_id: int, transaction: Dict[str, Any]) -> bool:
+    """Settle a closed invoice once, or one reference on a reusable open payment."""
     reference = _transaction_reference(transaction)
-    if not reference:
-        return False
-
     merchant_ref = str(transaction.get("merchant_ref") or "").strip()
-    existing = await db_query(
-        """
-        SELECT id, customer_id, amount, fee, status
-        FROM customer_wallet_deposits
-        WHERE reference=:reference
-           OR (:merchant_ref != '' AND merchant_ref=:merchant_ref)
-        LIMIT 1
-        """,
-        {"reference": reference, "merchant_ref": merchant_ref},
-    )
-    if existing and str(existing[0][4] or "").upper() == "CREDITED":
+    status = str(transaction.get("status") or "").strip().upper()
+    if not reference or not merchant_ref or status not in {"PAID", "SUCCESS", "SETTLED"}:
         return False
 
-    amount = (
-        (_float_value(existing[0][2]) if existing else 0)
-        or _float_value(transaction.get("amount_received"))
-        or _float_value(transaction.get("total_amount"))
-        or _float_value(transaction.get("amount"))
-    )
-    total_fee = (_float_value(existing[0][3]) if existing else 0) or _transaction_fee(transaction)
-    if amount <= 0:
-        return False
+    await init_db()
+    async with get_engine().begin() as conn:
+        params = {"customer_id": customer_id, "reference": reference, "merchant_ref": merchant_ref,
+                  "payload": _json_dumps(transaction)}
+        opened = await conn.scalar(text("""
+            SELECT 1 FROM customer_open_payments
+            WHERE customer_id=:customer_id AND active=1 AND merchant_ref=:merchant_ref
+        """), params)
+        if opened:
+            # Reusable codes share merchant_ref. The unique payment reference
+            # distinguishes two genuine deposits from a duplicate notification.
+            amount = paid_total({"amount": transaction["amount_received"]}) if "amount_received" in transaction else paid_total(transaction)
+            if not amount:
+                return False
+            claimed = await conn.execute(text("""
+                INSERT INTO customer_wallet_deposits (
+                    customer_id, provider, reference, merchant_ref, amount, fee,
+                    status, payload, last_check_at, credited_at
+                ) VALUES (
+                    :customer_id, 'tripay', :reference, :merchant_ref, :amount, :fee,
+                    'CREDITED', :payload, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                ) ON CONFLICT(reference) DO NOTHING
+            """), {**params, "amount": amount, "fee": _transaction_fee(transaction)})
+        else:
+            row = (await conn.execute(text("""
+                SELECT id, amount, fee FROM customer_wallet_deposits
+                WHERE customer_id=:customer_id AND merchant_ref=:merchant_ref
+                  AND (reference IS NULL OR reference=:reference) AND status='PENDING'
+            """), params)).one_or_none()
+            if not row or paid_total(transaction) != _money_value(row[1]) + _money_value(row[2]):
+                return False
+            amount = _money_value(row[1])
+            if amount <= 0:
+                return False
+            claimed = await conn.execute(text("""
+                UPDATE customer_wallet_deposits
+                SET reference=:reference, status='CREDITED', payload=:payload,
+                    credited_at=CURRENT_TIMESTAMP, last_check_at=CURRENT_TIMESTAMP
+                WHERE id=:id AND status='PENDING' AND (reference IS NULL OR reference=:reference)
+            """), {**params, "id": row[0]})
 
-    payload = _json_dumps(transaction)
-    if existing:
-        await db_execute(
-            """
-            UPDATE customer_wallet_deposits
-            SET reference=:reference,
-                merchant_ref=COALESCE(NULLIF(merchant_ref, ''), :merchant_ref),
-                amount=:amount,
-                fee=:fee,
-                payload=:payload,
-                last_check_at=CURRENT_TIMESTAMP
-            WHERE id=:id
-            """,
-            {
-                "id": existing[0][0],
-                "reference": reference,
-                "merchant_ref": merchant_ref,
-                "amount": amount,
-                "fee": total_fee,
-                "payload": payload,
-            },
+        if claimed.rowcount != 1:
+            return False
+        await wallet_add_entry(
+            customer_id=customer_id, entry_type="CREDIT", amount=amount,
+            reference_type="wallet_deposit", reference_id=reference,
+            note=f"Deposit wallet Tripay {reference}", connection=conn,
         )
-    else:
-        await db_execute(
-            """
-            INSERT INTO customer_wallet_deposits (
-                customer_id, provider, reference, merchant_ref, amount, fee, status, payload, last_check_at
-            )
-            VALUES (
-                :customer_id, 'tripay', :reference, :merchant_ref, :amount, :fee, 'PENDING',
-                :payload, CURRENT_TIMESTAMP
-            )
-            """,
-            {
-                "customer_id": customer_id,
-                "reference": reference,
-                "merchant_ref": merchant_ref,
-                "amount": amount,
-                "fee": total_fee,
-                "payload": payload,
-            },
-        )
-
-    await wallet_add_entry(
-        customer_id=customer_id,
-        entry_type="CREDIT",
-        amount=amount,
-        reference_type="wallet_deposit",
-        reference_id=reference,
-        note=f"Deposit wallet Tripay {reference}",
-    )
-    await db_execute(
-        """
-        UPDATE customer_wallet_deposits
-        SET status='CREDITED',
-            credited_at=CURRENT_TIMESTAMP,
-            last_check_at=CURRENT_TIMESTAMP
-        WHERE reference=:reference
-        """,
-        {"reference": reference},
-    )
-    return True
+        return True

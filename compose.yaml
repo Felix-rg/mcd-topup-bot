@@ -1,0 +1,98 @@
+name: lixafa
+x-app: &app
+  env_file: .env.store
+  environment: &app-env
+    APP_ENV: production
+    APP_BASE_URL: https://${LIXAFA_HOST:?domain required}
+    ALLOWED_ORIGINS: https://${LIXAFA_HOST}
+    DATABASE_URL: postgresql+asyncpg://lixafa:${LIXAFA_PASSWORD:?missing DB key}@db:5432/lixafa
+    SECRET_KEY: ${SECRET_KEY:?missing secret}
+    JWT_SECRET_KEY: ${JWT_SECRET_KEY:?missing JWT key}
+  depends_on:
+    db:
+      condition: service_healthy
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  read_only: true
+  tmpfs: ["/tmp:size=64m"]
+  logging:
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  db:
+    image: postgres:17-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?missing DB admin key}
+      LIXAFA_PASSWORD: ${LIXAFA_PASSWORD}
+      TZ: UTC
+    volumes:
+      - database:/var/lib/postgresql/data
+      - ./deploy/init-db.sh:/docker-entrypoint-initdb.d/10-lixafa.sh:ro
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d lixafa"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    <<: *app
+    image: lixafa-web:local
+    build: {context: ., target: web}
+    restart: unless-stopped
+    networks: [data, edge]
+    volumes:
+      - media:/srv/lixafa/web/uploads/admin
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=6).close()"]
+      interval: 25s
+      start_period: 15s
+      timeout: 8s
+      retries: 3
+
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      LIXAFA_HOST: ${LIXAFA_HOST}
+    restart: unless-stopped
+    networks:
+      edge:
+        ipv4_address: 172.29.86.2
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - https_data:/data
+      - https_config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+
+  ops:
+    <<: *app
+    image: lixafa-ops:local
+    build: {context: ., target: operations}
+    profiles: [maintenance]
+    networks: [data]
+    environment:
+      <<: *app-env
+      PGADMIN_PASSWORD: ${POSTGRES_PASSWORD}
+      BACKUP_DIR: /backups
+    volumes:
+      - media:/srv/lixafa/web/uploads/admin
+      - backups:/backups
+
+volumes:
+  database:
+  media:
+  https_data:
+  https_config:
+  backups:
+
+networks:
+  data: {internal: true}
+  edge:
+    ipam:
+      config:
+        - subnet: 172.29.86.0/28

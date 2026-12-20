@@ -37,6 +37,9 @@ let promoApplySequence = 0;
 let promoRevalidationInFlight = false;
 let promoRevalidationSequence = 0;
 let lastConfirmedQuoteKey = "";
+let lastConfirmedAmount = null;
+let checkoutEnabled = false;
+let attemptContext = "";
 let selectedProduct = null;
 let pendingPostpaidOrder = null;
 
@@ -44,13 +47,7 @@ let pendingPostpaidOrder = null;
 let currentPopupStatus = null; 
 let currentPopupPaymentKey = null;
 
-const imageDb = {
-    "mobile legends": "https://placehold.co/400x400/1e1e2f/ffffff?text=Mobile+Legends",
-    "free fire": "https://placehold.co/400x400/ff5500/ffffff?text=Free+Fire",
-    "pubg": "https://placehold.co/400x400/ffcc00/000000?text=PUBG",
-    "axis": "https://placehold.co/400x400/660099/ffffff?text=AXIS",
-    "default": "https://placehold.co/400x400/cccccc/000000?text=GAME"
-};
+
 
 function normalizeCheckoutSku(value) {
     return String(value ?? "").trim().toLowerCase();
@@ -121,9 +118,9 @@ function rememberOrderAccess(order) {
     }
 }
 
-function clearRememberedOrder(orderId = currentOrderId) {
+function clearRememberedOrder(orderId = currentOrderId, keepReceipt = false) {
     const resolvedOrderId = String(orderId || "").trim();
-    if (resolvedOrderId) saveOrderAccessToken(resolvedOrderId, "");
+    if (resolvedOrderId && !keepReceipt) saveOrderAccessToken(resolvedOrderId, "");
 
     const storedOrderId = localStorage.getItem("last_order_id") || "";
     if (!resolvedOrderId || storedOrderId === resolvedOrderId) {
@@ -313,15 +310,37 @@ function hasAuthoritativeQuoteTotals(rawData) {
     ]);
 }
 
+function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang ditutup. Pesanan sebelumnya tetap bisa dicek.") {
+    checkoutEnabled = enabled;
+    const notice = document.getElementById("storeNotice");
+    notice.hidden = enabled;
+    notice.textContent = enabled ? "" : message;
+    for (const button of document.querySelectorAll("[data-needs-checkout]")) button.disabled = !enabled;
+    if (!enabled) {
+        document.getElementById("continuePaymentButton").textContent = "Pembelian sedang ditutup";
+        document.getElementById("heroAction").textContent = "Lihat katalog";
+        document.getElementById("footerPaymentChannels").textContent = "Pembayaran sedang ditutup";
+    } else {
+        loadPaymentChannels();
+    }
+}
+
 async function loadSiteBranding() {
     try {
         const res = await fetch("/api/site-settings");
-        if (!res.ok) return;
+        if (!res.ok) throw new Error("Status toko tidak tersedia");
         const data = await res.json();
+        setStoreAvailability(data.checkout_enabled === true);
+        const support = document.getElementById("storeSupport");
+        if (support && /^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(data.support_email || "")) {
+            support.href = "mailto:" + data.support_email;
+            support.textContent = data.support_email;
+            support.hidden = false;
+        }
         const siteName = data.site_name || "LIXAFA";
         const logoUrl = safeMediaUrl(data.logo_url || "");
 
-        document.title = `${siteName} - Topup Digital Modern`;
+        document.title = `${siteName} | Top Up Game, Pulsa dan Produk Digital`;
 
         document.querySelectorAll("[data-site-name]").forEach((element) => {
             element.textContent = siteName;
@@ -344,7 +363,7 @@ async function loadSiteBranding() {
             }
         });
     } catch (err) {
-        console.error("Gagal memuat branding website:", err);
+        setStoreAvailability(false, "Status toko belum bisa dimuat. Muat ulang halaman untuk mencoba lagi.");
     }
 }
 
@@ -750,10 +769,10 @@ async function loadStorefrontStats() {
         const successOrdersNode = document.getElementById("storefront_success_orders");
         const productCountNode = document.getElementById("storefront_product_count");
         const promoCountNode = document.getElementById("storefront_promo_count");
-        if (successRateNode) successRateNode.textContent = successRate ? `${successRate.toLocaleString("id-ID")}% sukses` : "Sistem otomatis 24 jam";
-        if (successOrdersNode) successOrdersNode.textContent = successOrders ? `${successOrders.toLocaleString("id-ID")} order sukses` : "Garansi status transaksi";
-        if (productCountNode) productCountNode.textContent = productCount ? `${productCount.toLocaleString("id-ID")} produk aktif` : "Katalog aktif";
-        if (promoCountNode) promoCountNode.textContent = promoCount ? `${promoCount.toLocaleString("id-ID")} promo aktif` : "Voucher dan campaign";
+        if (successRateNode) successRateNode.textContent = successRate ? `${successRate.toLocaleString("id-ID")}% sukses` : "Cek status pesanan kapan saja";
+        if (successOrdersNode) successOrdersNode.textContent = successOrders ? `${successOrders.toLocaleString("id-ID")} order sukses` : "Lacak dengan ID pesanan";
+        if (productCountNode) productCountNode.textContent = productCount ? `${productCount.toLocaleString("id-ID")} produk aktif` : "Katalog sedang disiapkan";
+        if (promoCountNode) promoCountNode.textContent = promoCount ? `${promoCount.toLocaleString("id-ID")} promo aktif` : "Belum ada promo aktif";
     } catch (error) {
         console.error("Gagal memuat statistik storefront:", error);
     }
@@ -809,6 +828,7 @@ window.customerLogout = function() {
 }
 
 window.createWalletOpenPayment = async function() {
+    if (!checkoutEnabled) return Swal.fire("Deposit ditutup", "Silakan coba lagi nanti.", "info");
     if (!customerToken) {
         Swal.fire("Login Diperlukan", "Login customer dulu untuk membuat kode deposit wallet.", "warning");
         return;
@@ -840,6 +860,9 @@ window.createWalletOpenPayment = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ method: "QRIS", amount })
         });
+        if (data.payment_creation_pending) {
+            return Swal.fire("Tagihan sedang diperiksa", `Simpan referensi ${data.merchant_ref}. Jangan buat deposit lagi sampai statusnya jelas.`, "info");
+        }
         const amountInfo = data.type === "invoice"
             ? `<div class="small text-muted mt-3">Saldo masuk: <strong>Rp ${Number(data.amount || 0).toLocaleString("id-ID")}</strong><br>Biaya payment: Rp ${Number(data.payment_fee || 0).toLocaleString("id-ID")}<br>Total bayar: <strong>Rp ${Number(data.total || 0).toLocaleString("id-ID")}</strong></div>`
             : "";
@@ -1115,7 +1138,6 @@ document.addEventListener("DOMContentLoaded", () => {
     bindStorefrontInteractions();
     loadSiteBranding();
     loadPublicPages();
-    loadPaymentChannels();
     loadProducts();
     loadActivePromos();
     loadCustomerSession();
@@ -1123,7 +1145,7 @@ document.addEventListener("DOMContentLoaded", () => {
     syncCheckoutControls();
 
     const lastOrderId = localStorage.getItem("last_order_id");
-    console.log("Cek tagihan terakhir:", lastOrderId);
+
 
     if (lastOrderId) {
         currentOrderId = lastOrderId;
@@ -1531,9 +1553,7 @@ function getImageUrl(provider) {
         const safeCandidate = safeMediaUrl(candidate);
         if (safeCandidate) return safeCandidate;
     }
-    const key = (provider || "").toLowerCase();
-    for (let k in imageDb) { if (key.includes(k)) return imageDb[k]; }
-    return imageDb["default"];
+    return "";
 }
 
 function formatShortCurrency(value) {
@@ -1587,7 +1607,8 @@ function renderProviderCard(provider) {
     return `
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="game-card" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
-                <img src="${escapeHtml(heroImage)}" alt="${escapeHtml(provider.name || "Produk")}">
+                ${heroImage ? `<img loading="lazy" src="${escapeHtml(heroImage)}" alt="">`
+                    : `<span class="provider-initials" aria-hidden="true">${escapeHtml((provider.name || "L").split(/\s+/).slice(0, 3).map(word => word[0]).join("").toUpperCase())}</span>`}
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
                 <div class="game-card-meta">
@@ -1660,7 +1681,9 @@ function renderGameList() {
     });
     const providers = Object.values(providerMap).filter((provider) => providerMatchesSearch(provider, searchTerm));
     if (!providers.length) {
-        container.innerHTML = `<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci lain.</div>`;
+        container.innerHTML = products.length
+            ? '<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci lain.</div>'
+            : '<div class="empty-storefront">Katalog sedang disiapkan. Belum ada produk yang bisa dibeli.</div>';
         return;
     }
     container.innerHTML = `
@@ -1684,7 +1707,11 @@ function openGameOrder(provider) {
     appliedPromoCode = null;
     lastConfirmedQuoteKey = "";
     document.getElementById("game-title").innerText = provider;
-    document.getElementById("game-image").src = getImageUrl(provider);
+    const providerImage = document.getElementById("game-image");
+    const image = getImageUrl(provider);
+    providerImage.hidden = !image;
+    if (image) providerImage.src = image;
+    else providerImage.removeAttribute("src");
     const gameMeta = document.getElementById("game-meta");
     if (gameMeta) {
         gameMeta.innerText = selectedProviderData?.description || "";
@@ -1705,12 +1732,15 @@ function openGameOrder(provider) {
         `;
     } else {
         inputContainer.innerHTML = `
-            <div class="col-12"><label class="visually-hidden" for="user_id">ID game</label><input type="text" id="user_id" class="form-control form-control-lg bg-light" placeholder="Masukkan ID Game" autocomplete="off"></div>
+            <div class="col-12"><label class="visually-hidden" for="user_id">ID akun atau nomor tujuan</label><input type="text" id="user_id" class="form-control form-control-lg bg-light" placeholder="ID akun atau nomor tujuan" autocomplete="off"></div>
         `;
     }
     
     document.getElementById("nickname-box").style.display = "none";
     document.getElementById("player-nickname").innerText = "";
+    document.getElementById("player-nickname").dataset.name = "";
+    clearTimeout(typingTimer);
+    nicknameSequence++;
     const homeView = document.getElementById("home-view");
     const orderView = document.getElementById("order-view");
     homeView.style.display = "none";
@@ -2341,64 +2371,34 @@ function selectPayment(method, element) {
 }
 
 let typingTimer;
+let nicknameSequence = 0;
 function cekNicknameOtomatis() {
     clearTimeout(typingTimer);
-    if (String(selectedProduct?.product_type || "prepaid").toLowerCase() === "postpaid") {
-        const box = document.getElementById("nickname-box");
-        const nickElement = document.getElementById("player-nickname");
-        if (box) box.style.display = "none";
-        if (nickElement) nickElement.dataset.name = "Pascabayar";
-        return;
-    }
-    const uid = document.getElementById("user_id")?.value;
-    const zid = document.getElementById("zone_id")?.value || "";
-    // Ambil nama provider (game) yang sedang dipilih user
-    const gameCode = selectedProvider || "game"; 
-
-    if (!uid || uid.length < 4) {
-        document.getElementById("nickname-box").style.display = "none";
-        // Kosongkan dataset jika ID dihapus
-        const nickElement = document.getElementById("player-nickname");
-        if (nickElement) nickElement.dataset.name = "";
-        return;
-    }
-
-    document.getElementById("nickname-box").style.display = "block";
-    document.getElementById("player-nickname").innerText = "Mencari data ke server...";
-    document.getElementById("player-nickname").className = "text-secondary fs-5";
-
+    const sequence = ++nicknameSequence;
+    const box = document.getElementById("nickname-box");
+    const name = document.getElementById("player-nickname");
+    const { uid, zoneId } = getCheckoutQuoteContext();
+    name.dataset.name = "";
+    box.style.display = "none";
+    if (!checkoutEnabled || isSelectedPostpaid() || uid.length < 3 || (document.getElementById("zone_id") && !zoneId)) return;
+    box.style.display = "flex";
+    name.textContent = "Memeriksa tujuan…";
     typingTimer = setTimeout(async () => {
+        let verifiedName = "";
         try {
-            // Memanggil API Backend yang kita buat di topup_routes.py
-            const res = await fetch("/check-nickname", { 
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    game_code: gameCode, 
-                    user_id: uid, 
-                    zone_id: zid 
-                })
+            const res = await fetch("/check-nickname", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ game_code: selectedProvider, user_id: uid, zone_id: zoneId })
             });
-            
             const data = await res.json();
-
-            if (!res.ok) {
-                // Jika API membalas ID tidak ditemukan / error
-                document.getElementById("player-nickname").innerText = "ID Tidak Ditemukan";
-                document.getElementById("player-nickname").className = "text-danger fw-bold fs-5";
-                document.getElementById("player-nickname").dataset.name = ""; // Kosongkan dataset
-            } else {
-                // Jika Nickname berhasil ditemukan
-                document.getElementById("player-nickname").innerText = data.nickname;
-                document.getElementById("player-nickname").className = "text-success fw-bold fs-5";
-                document.getElementById("player-nickname").dataset.name = data.nickname; // Simpan untuk struk
-            }
-        } catch (err) {
-            document.getElementById("player-nickname").innerText = "Gagal menghubungi server";
-            document.getElementById("player-nickname").className = "text-danger fw-bold fs-5";
-            document.getElementById("player-nickname").dataset.name = "";
+            if (res.ok && data.verified === true) verifiedName = data.nickname || "";
+        } catch {
+            // Never infer a verified name from an ID or failed lookup.
         }
-    }, 1000); // Tunggu user selesai mengetik 1 detik sebelum hit API
+        if (sequence !== nicknameSequence) return;
+        name.dataset.name = verifiedName;
+        name.textContent = verifiedName || "Nama belum bisa diverifikasi. Periksa lagi nomor atau ID tujuan.";
+    }, 600);
 }
 
 function calculatePaymentFee(basePrice, method) {
@@ -2461,9 +2461,8 @@ function isSelectedPostpaid() {
 }
 
 async function preparePostpaidOrder(accountId, method) {
-    if (pendingPostpaidOrder && pendingPostpaidOrder.sku === selectedSku && pendingPostpaidOrder.customer_no === accountId && pendingPostpaidOrder.method === method) {
-        return pendingPostpaidOrder;
-    }
+    const key = getCheckoutQuoteContext().key;
+    pendingPostpaidOrder = null;
     const waPembeli = document.getElementById("wa_pembeli")?.value || "";
     if (!waPembeli) throw new Error("Nomor WhatsApp wajib diisi.");
     const headers = { "Content-Type": "application/json" };
@@ -2473,6 +2472,7 @@ async function preparePostpaidOrder(accountId, method) {
         headers,
         body: JSON.stringify({
             phone: waPembeli,
+            preview_only: true,
             customer_no: accountId,
             sku: selectedSku,
             method,
@@ -2480,12 +2480,14 @@ async function preparePostpaidOrder(accountId, method) {
         })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Cek tagihan gagal.");
-    pendingPostpaidOrder = { ...data, sku: selectedSku, customer_no: accountId, method };
+    if (!res.ok || !data.preview_only) throw new Error(quoteErrorMessage(data, "Cek tagihan gagal."));
+    if (key !== getCheckoutQuoteContext().key) throw new Error("Data berubah. Cek tagihan kembali.");
+    pendingPostpaidOrder = { ...data, key, sku: selectedSku, customer_no: accountId, method };
     return pendingPostpaidOrder;
 }
 
 async function validasiSebelumBeli() {
+    if (!checkoutEnabled) return Swal.fire("Pembelian ditutup", "Silakan coba lagi nanti.", "info");
     const continueButton = document.getElementById("continuePaymentButton");
     // 1. Cek dulu apakah pembeli udah milih produk
     if (!selectedSku) {
@@ -2503,19 +2505,15 @@ async function validasiSebelumBeli() {
     const accountId = zid ? `${uid} (${zid})` : uid;
     const checkoutPhone = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(checkoutPhone)) {
-        Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan notifikasi pesanan.", "warning");
+        Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan bantuan pesanan.", "warning");
         return;
     }
 
-    // 3. CEK APAKAH NICKNAME VALID SEBELUM MELANJUTKAN (PERBAIKAN KRUSIAL)
-    const nickElement = document.getElementById("player-nickname");
-    let nickname = (nickElement && nickElement.dataset.name) ? nickElement.dataset.name : "";
-    
-    if (!nickname && !isSelectedPostpaid()) {
-        Swal.fire("ID Tidak Valid", "Pastikan User ID benar dan Nama Akun sudah muncul di layar sebelum melanjutkan pembayaran.", "error");
-        return; // Hentikan eksekusi, modal tidak akan muncul!
+    if (document.getElementById("zone_id") && (!/^\d+$/.test(uid) || !/^\d+$/.test(zid))) {
+        Swal.fire("Cek ID tujuan", "Isi User ID dan Zone ID dengan angka.", "warning");
+        return;
     }
-
+    let nickname = document.getElementById("player-nickname").dataset.name || "Belum terverifikasi";
     // 4. Gunakan quote server yang masih sesuai dengan seluruh konteks checkout.
     let adminFee = 0;
     let resolvedBasePrice = Number(selectedPrice || 0);
@@ -2542,6 +2540,7 @@ async function validasiSebelumBeli() {
                 allowEscapeKey: false
             });
             const postpaid = await preparePostpaidOrder(uid, method);
+            lastConfirmedQuoteKey = postpaid.key;
             nickname = postpaid.customer_name || "Pelanggan Pascabayar";
             resolvedBasePrice = Number(postpaid.base_amount || 0);
             originalPrice = Math.max(resolvedBasePrice, firstFiniteNumber([
@@ -2577,7 +2576,7 @@ async function validasiSebelumBeli() {
         }
     }
 
-    const freeCheckout = !isSelectedPostpaid() && shouldUseFreeCheckout(authoritativeQuote);
+    const freeCheckout = isSelectedPostpaid() ? pendingPostpaidOrder.free_checkout : shouldUseFreeCheckout(authoritativeQuote);
     if (method === "WALLET" && !freeCheckout && (!customerToken || !currentCustomer)) {
         Swal.fire("Login Diperlukan", "Login akun customer dulu untuk membayar dengan Wallet.", "warning");
         if (continueButton) continueButton.disabled = false;
@@ -2600,8 +2599,8 @@ async function validasiSebelumBeli() {
     document.getElementById("conf-price").innerText = formatCurrency(totalPrice);
 
     // 6. Tampilkan Modalnya ke layar
-    var modal = new bootstrap.Modal(document.getElementById('confirmModal'));
-    modal.show();
+    lastConfirmedAmount = totalPrice;
+    confirmModal.show();
     if (continueButton) continueButton.disabled = false;
 }
 
@@ -2610,7 +2609,8 @@ async function eksekusiBeli() {
     btn.disabled = true;
     btn.innerText = "Memproses...";
 
-    if (!isSelectedPostpaid() && (!lastConfirmedQuoteKey || lastConfirmedQuoteKey !== getCheckoutQuoteContext().key)) {
+    if (!checkoutEnabled || !lastConfirmedQuoteKey || lastConfirmedQuoteKey !== getCheckoutQuoteContext().key
+        || !Number.isSafeInteger(lastConfirmedAmount) || (isSelectedPostpaid() && pendingPostpaidOrder?.key !== lastConfirmedQuoteKey)) {
         btn.disabled = false;
         btn.innerText = "BAYAR SEKARANG";
         confirmModal.hide();
@@ -2633,54 +2633,31 @@ async function eksekusiBeli() {
     const target_id = zid ? `${uid}${zid}` : uid; 
     const method = normalizePaymentCode(document.getElementById("method")?.value);
     const nickname = document.getElementById("player-nickname").dataset.name || "-";
-    if (!checkoutIdempotencyKey) {
+    if (!checkoutIdempotencyKey || attemptContext !== lastConfirmedQuoteKey) {
+        attemptContext = lastConfirmedQuoteKey;
         checkoutIdempotencyKey = window.crypto?.randomUUID?.() || `checkout-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
     try {
-        if (pendingPostpaidOrder) {
-            rememberOrderAccess(pendingPostpaidOrder);
-            currentPopupStatus = null;
-            currentPopupPaymentKey = null;
-            confirmModal.hide();
-            if (pendingPostpaidOrder.wallet_paid) {
-                await loadCustomerSession();
-                Swal.fire({
-                    title: 'Wallet Berhasil',
-                    html: '<div class="spinner-border text-success my-3"></div><br><p>Saldo wallet terpotong. Tagihan sedang diproses.</p>',
-                    showConfirmButton: false,
-                    allowOutsideClick: false,
-                    allowEscapeKey: false
-                });
-            } else {
-                showStatusResult("pending_payment", pendingPostpaidOrder);
-            }
-            updateStatusRealtime();
-            return;
-        }
-
         const requestHeaders = { "Content-Type": "application/json" };
         if (customerToken) requestHeaders["customer-token"] = customerToken;
         requestHeaders["Idempotency-Key"] = checkoutIdempotencyKey;
-        const res = await fetch("/topup", {
-            method: "POST",
-            headers: requestHeaders,
-            body: JSON.stringify({ 
-                phone: wa_pembeli,
-                target_id: target_id,
-                provider: selectedProvider, 
-                nominal: selectedSku, 
-                promo_code: appliedPromoCode,
-                nickname: nickname,
-                method 
-            })
+        const postpaid = isSelectedPostpaid();
+        const payload = {
+            phone: wa_pembeli, method, promo_code: appliedPromoCode, confirmed_total: lastConfirmedAmount,
+            ...(postpaid ? { preview_only: false, customer_no: uid, sku: selectedSku }
+                : { target_id, provider: selectedProvider, nominal: selectedSku, nickname })
+        };
+        const res = await fetch(postpaid ? "/api/postpaid/inquiry" : "/topup", {
+            method: "POST", headers: requestHeaders, body: JSON.stringify(payload)
         });
-        
         const data = await res.json();
         if (!res.ok) throw new Error(quoteErrorMessage(data, "Checkout gagal diproses."));
 
         checkoutIdempotencyKey = "";
-
+        lastConfirmedQuoteKey = "";
+        lastConfirmedAmount = null;
+        pendingPostpaidOrder = null;
         rememberOrderAccess(data);
         currentPopupStatus = null; // Reset status popup
         currentPopupPaymentKey = null;
@@ -2717,28 +2694,39 @@ async function eksekusiBeli() {
     }
 }
 
+let statusTimer;
+let statusSequence = 0;
+function scheduleStatusCheck(delay = 5000) {
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(updateStatusRealtime, delay);
+}
+
 async function updateStatusRealtime() {
     if (!currentOrderId) return;
+    clearTimeout(statusTimer);
+    const orderId = currentOrderId;
+    const sequence = ++statusSequence;
     try {
-        const res = await fetch("/topup/" + currentOrderId, { headers: orderAccessHeaders() });
-        
+        const res = await fetch("/topup/" + encodeURIComponent(orderId), { headers: orderAccessHeaders() });
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
         if (!res.ok) {
-            if (currentPopupStatus !== "error") {
-                Swal.fire('Error', 'Data transaksi hilang dari server!', 'error');
-                currentPopupStatus = "error";
+            if ([401, 403, 404].includes(res.status)) {
+                clearRememberedOrder(orderId);
+                Swal.fire("Pesanan belum bisa dibuka", `Gunakan akun atau perangkat saat memesan. Simpan ID ${orderId} untuk bantuan.`, "warning");
+                return;
             }
-            clearRememberedOrder();
-            return; 
+            throw new Error("Status sementara tidak tersedia");
         }
 
         const data = await res.json();
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
         const stage = (data.stage || "pending_payment").toLowerCase();
         
         if (stage === "success") {
             if (currentPopupStatus !== "success") {
                 Swal.fire({
                     title: 'Berhasil!',
-                    text: 'Pesanan Anda telah masuk ke akun!',
+                    text: `Pesanan ${orderId} berhasil dikirim. Simpan ID ini untuk mengecek kembali statusnya.`,
                     icon: 'success',
                     background: '#111111',
                     color: '#f5f5f5',
@@ -2747,12 +2735,14 @@ async function updateStatusRealtime() {
                 }).then(() => { location.reload(); }); // Langsung refresh kalau di-close
                 currentPopupStatus = "success";
             }
-            clearRememberedOrder();
+            clearRememberedOrder(orderId, true);
         } else if (stage === "failed") {
             if (currentPopupStatus !== "failed") {
                 Swal.fire({
-                    title: 'Dibatalkan',
-                    text: 'Pembayaran gagal atau telah kadaluarsa.',
+                    title: 'Pesanan belum berhasil',
+                    text: String(data.payment_status).toUpperCase() === "PAID"
+                        ? `Pembayaran sudah masuk. Jangan bayar lagi. Hubungi bantuan dengan ID ${orderId} untuk pemeriksaan.`
+                        : `Cek status pembayaran untuk pesanan ${orderId}. Bila saldo terpotong, hubungi bantuan sebelum membeli lagi.`,
                     icon: 'error',
                     background: '#111111',
                     color: '#f5f5f5',
@@ -2761,22 +2751,27 @@ async function updateStatusRealtime() {
                 }).then(() => { location.reload(); });
                 currentPopupStatus = "failed";
             }
-            clearRememberedOrder();
+            clearRememberedOrder(orderId, true);
         } else if (stage === "processing") {
             showStatusResult("processing", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else if (stage === "provider_pending") {
             showStatusResult("provider_pending", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else if (stage === "pending_payment") {
             showStatusResult("pending_payment", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else {
             showStatusResult("processing", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         }
-    } catch(e) { 
-        setTimeout(updateStatusRealtime, 5000); 
+    } catch {
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
+        if (currentPopupStatus !== "offline") {
+            currentPopupStatus = "offline";
+            Swal.fire("Menunggu koneksi", `ID pesanan ${orderId} tersimpan. Status akan dicek lagi. Jangan bayar ulang.`, "info");
+        }
+        scheduleStatusCheck(10000);
     }
 }
 
@@ -2784,6 +2779,8 @@ function showStatusResult(status, orderData = {}) {
     const paymentKey = [
         orderData.id || currentOrderId || "",
         orderData.payment_name || "",
+        orderData.payment_creation_pending || false,
+        orderData.invoice_url || "",
         orderData.pay_code || "",
         orderData.qr_url || "",
         orderData.qr_string || "",
@@ -2793,7 +2790,13 @@ function showStatusResult(status, orderData = {}) {
     currentPopupStatus = status;
     currentPopupPaymentKey = paymentKey;
 
-    if (status === "pending_payment") {
+    if (status === "pending_payment" && orderData.payment_creation_pending) {
+        Swal.fire({
+            title: "Tagihan sedang diperiksa",
+            text: `Simpan ID ${orderData.id || currentOrderId}. Jangan buat pesanan atau pembayaran baru. Status akan diperbarui otomatis.`,
+            icon: "info", confirmButtonText: "Tutup"
+        });
+    } else if (status === "pending_payment") {
         Swal.fire({
             title: 'Selesaikan Pembayaran',
             html: `

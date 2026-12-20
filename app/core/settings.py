@@ -1,5 +1,7 @@
 from functools import lru_cache
+from ipaddress import ip_address
 from typing import List
+from urllib.parse import urlsplit
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -12,9 +14,10 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
         populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
-    app_name: str = "LIXAFA PROJEK"
+    app_name: str = "LIXAFA"
     app_env: str = "development"
     app_base_url: str = "http://127.0.0.1:8000"
     secret_key: str = Field(default="change-me-in-production")
@@ -47,7 +50,37 @@ class Settings(BaseSettings):
     tripay_merchant_code: str = ""
     tripay_base_url: str = ""
 
-    engine_poll_interval_seconds: int = 15
+    engine_poll_interval_seconds: int = Field(default=15, ge=2, le=3600)
+    # Staging and production never accept payments just because credentials exist.
+    checkout_enabled: bool = False
+    checkout_allowed_ips: str = ""
+    support_email: str = ""
+    nickname_lookup_url: str = ""
+
+    @field_validator("checkout_allowed_ips")
+    @classmethod
+    def validate_checkout_ips(cls, value: str) -> str:
+        if not value.strip():
+            return ""
+        return ",".join(str(ip_address(item.strip())) for item in value.split(","))
+
+    def checkout_for(self, address: str) -> bool:
+        if not self.accepts_orders:
+            return False
+        if not self.checkout_allowed_ips:
+            return True
+        try:
+            return str(ip_address(address)) in self.checkout_allowed_ips.split(",")
+        except ValueError:
+            return False
+
+    @field_validator("nickname_lookup_url")
+    @classmethod
+    def validate_lookup(cls, value: str) -> str:
+        target = urlsplit(value)
+        if value and (target.scheme != "https" or not target.hostname or target.username or target.password):
+            raise ValueError("Nickname lookup requires HTTPS without embedded credentials")
+        return value
 
     @field_validator("app_env")
     @classmethod
@@ -66,7 +99,7 @@ class Settings(BaseSettings):
     @classmethod
     def validate_security_values(cls, value: str, info: ValidationInfo) -> str:
         if info.data.get("app_env", "development").lower() in {"staging", "production"} and (
-            not value or value in {"change-me-in-production", ""}
+            not value or value == "change-me-in-production" or value.startswith("local-development-only")
         ):
             raise ValueError("Staging and production require a non-default secret value")
         return value
@@ -87,7 +120,36 @@ class Settings(BaseSettings):
             )
         if self.is_production and self.database_url.lower().startswith("sqlite"):
             raise ValueError("Production requires PostgreSQL and cannot use SQLite")
+        if self.is_production:
+            if not self.database_url.startswith("postgresql+asyncpg://"):
+                raise ValueError("Production requires postgresql+asyncpg")
+            if self.checkout_enabled:
+                origin = urlsplit(self.app_base_url)
+                if (
+                    origin.scheme != "https" or not origin.hostname or origin.username or origin.password
+                    or origin.path not in ("", "/") or origin.query or origin.fragment
+                    or self.app_base_url.rstrip("/") not in self.parsed_allowed_origins
+                ):
+                    raise ValueError("Live checkout requires a trusted HTTPS APP_BASE_URL in ALLOWED_ORIGINS")
+                if (min(len(self.jwt_secret_key.strip()), len(self.secret_key.strip())) < 32
+                        or self.secret_key == self.jwt_secret_key or self.jwt_algorithm != "HS256"):
+                    raise ValueError("Use distinct random secrets of at least 32 characters and JWT_ALGORITHM=HS256")
+                if not all(str(value).strip() for value in (
+                    self.tripay_api_key, self.tripay_private_key, self.tripay_merchant_code,
+                    self.digiflazz_username, self.digiflazz_api_key, self.digiflazz_webhook_secret,
+                )):
+                    raise ValueError("Payment and provider credentials are incomplete")
+                if not (self.digiflazz_transaction_send_enabled and self.digiflazz_transaction_status_enabled):
+                    raise ValueError("Live checkout requires both Digiflazz send and status")
+                if self.resolved_tripay_base_url != "https://tripay.co.id/api" or self.digiflazz_base_url.rstrip("/") != "https://api.digiflazz.com/v1":
+                    raise ValueError("Live checkout requires the official production provider endpoints")
+                if self.tripay_api_key.upper().startswith("DEV-"):
+                    raise ValueError("Sandbox keys cannot enable live checkout")
         return self
+
+    @property
+    def accepts_orders(self) -> bool:
+        return self.checkout_enabled or self.app_env in {"development", "test"}
 
     @property
     def is_production(self) -> bool:
@@ -116,6 +178,10 @@ class Settings(BaseSettings):
 
 @lru_cache()
 def get_settings() -> Settings:
+    # Test fixtures supply isolated values. Never fall back to a developer's real provider keys.
+    import os
+    if os.environ.get("APP_ENV") == "test":
+        return Settings(_env_file=None)
     return Settings()
 
 

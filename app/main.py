@@ -1,49 +1,47 @@
 import asyncio
 import logging
+from html import escape
+from urllib.parse import quote
 import time
-from collections import defaultdict, deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Deque, Optional, Tuple
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from app.core.database import initialize_database_runtime
+from sqlalchemy import text
+
+from app.core.database import get_engine, initialize_database_runtime
 from app.core.settings import settings
 from app.engine import auto_engine_loop
 from app.routes import topup_routes
 from app.routes.admin_routes import router as admin_router
 
 logger = logging.getLogger(__name__)
+ROOT = Path(__file__).resolve().parents[1]
+WEB = ROOT / "web"
+ORDER_PATHS = {"/topup", "/api/postpaid/inquiry", "/api/pln/inquiry", "/api/customer/wallet/open-payment"}
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    engine_task = None
-
+    await initialize_database_runtime()
+    engine_task = asyncio.create_task(auto_engine_loop())
+    app.state.engine_task = engine_task
     try:
-        await initialize_database_runtime()
-    except Exception as exc:
-        logger.critical("Startup database gagal: %s", exc)
-        raise
-
-    try:
-        engine_task = asyncio.create_task(auto_engine_loop())
-        logger.info("Engine auto-polling berjalan (async).")
-    except Exception as exc:
-        logger.exception("Background engine gagal dimulai: %s", exc)
-        raise
-
-    yield
-
-    if engine_task and not engine_task.done():
+        yield
+    finally:
         engine_task.cancel()
         try:
             await engine_task
         except asyncio.CancelledError:
             pass
+        finally:
+            await get_engine().dispose()
 
 
 app = FastAPI(
@@ -51,6 +49,9 @@ app = FastAPI(
     version="1.0.0",
     description="Platform top-up digital modern untuk pulsa dan game",
     lifespan=lifespan,
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 RateRule = Tuple[str, str, int, int]
@@ -67,7 +68,7 @@ RATE_LIMIT_RULES: tuple[RateRule, ...] = (
     ("POST", "/admin/login", 10, 60),
 )
 ORDER_STATUS_RATE_RULE: RateRule = ("GET", "/topup/", 30, 60)
-_rate_limit_buckets: dict[str, Deque[float]] = defaultdict(deque)
+_rate_limit_buckets: OrderedDict[str, Deque[float]] = OrderedDict()
 
 
 def _client_ip(request: Request) -> str:
@@ -98,7 +99,10 @@ async def rate_limit_middleware(request: Request, call_next):
     method, path, max_requests, window_seconds = rule
     now = time.monotonic()
     bucket_key = f"{method}:{path}:{_client_ip(request)}"
-    bucket = _rate_limit_buckets[bucket_key]
+    bucket = _rate_limit_buckets.setdefault(bucket_key, deque())
+    _rate_limit_buckets.move_to_end(bucket_key)
+    if len(_rate_limit_buckets) > 20000:
+        _rate_limit_buckets.popitem(last=False)
     while bucket and now - bucket[0] > window_seconds:
         bucket.popleft()
 
@@ -114,9 +118,62 @@ async def rate_limit_middleware(request: Request, call_next):
     return await call_next(request)
 
 
+@app.middleware("http")
+async def storefront_guard(request: Request, call_next):
+    path = request.url.path.rstrip("/")
+    if request.method == "POST" and path in ORDER_PATHS and not settings.checkout_for(_client_ip(request)):
+        return JSONResponse({"detail": "Transaksi belum dibuka. Tidak ada saldo yang dipotong."}, status_code=503)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if not path.startswith("/web/"):
+        response.headers["Cache-Control"] = "no-store"
+    if path.startswith(("/admin", "/api/", "/topup/", "/web/", "/health")) or not settings.accepts_orders or settings.checkout_allowed_ips:
+        response.headers["X-Robots-Tag"] = "noindex"
+    return response
+
+
+@app.get("/robots.txt", response_class=PlainTextResponse)
+async def robots():
+    if not settings.is_production or not settings.accepts_orders or settings.checkout_allowed_ips:
+        return "User-agent: *\nDisallow: /\n"
+    return ("User-agent: *\nDisallow: /admin\nDisallow: /api/\nDisallow: /topup/\n"
+            f"Sitemap: {settings.app_base_url.rstrip('/')}/sitemap.xml\n")
+
+
+@app.get("/sitemap.xml")
+async def sitemap():
+    paths = []
+    if settings.is_production and settings.accepts_orders and not settings.checkout_allowed_ips:
+        pages = (await topup_routes.get_public_pages())["pages"]
+        paths = ["/", "/promo/latest"] + ["/p/" + quote(page["slug"], safe="") for page in pages]
+    origin = settings.app_base_url.rstrip("/")
+    urls = "".join(f"<url><loc>{escape(origin + path)}</loc></url>" for path in paths)
+    xml = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
+    return Response(xml, media_type="application/xml")
+
+
+@app.get("/health")
+async def health(request: Request):
+    task = getattr(request.app.state, "engine_task", None)
+    try:
+        async with asyncio.timeout(4):
+            async with get_engine().connect() as conn:
+                await conn.execute(text("SELECT provider_outcome, payment_reference FROM topup LIMIT 0"))
+                await conn.execute(text("SELECT sku FROM products LIMIT 0"))
+                await conn.execute(text("SELECT idempotency_key FROM wallet_ledger LIMIT 0"))
+        if task is None or task.done():
+            raise RuntimeError("engine unavailable")
+    except Exception:
+        return JSONResponse({"status": "unavailable"}, status_code=503)
+    return {"status": "ok", "checkout_enabled": settings.checkout_for(_client_ip(request)),
+            "limited": bool(settings.accepts_orders and settings.checkout_allowed_ips)}
+
+
 @app.get("/")
 def home() -> FileResponse:
-    return FileResponse("web/index.html")
+    return FileResponse(WEB / "index.html")
 
 
 app.add_middleware(
@@ -133,13 +190,12 @@ app.include_router(admin_router)
 
 @app.get("/admin")
 def admin_login_page() -> FileResponse:
-    return FileResponse("web/admin.html")
+    return FileResponse(WEB / "admin.html")
 
 
 @app.get("/admin-dashboard")
 def admin_dashboard_page() -> FileResponse:
-    return FileResponse("web/admin-dashboard.html")
+    return FileResponse(WEB / "admin-dashboard.html")
 
 
-app.mount("/web", StaticFiles(directory="web"), name="web")
-app.mount("/receipts", StaticFiles(directory="receipts"), name="receipts")
+app.mount("/web", StaticFiles(directory=WEB), name="web")

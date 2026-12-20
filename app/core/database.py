@@ -1624,7 +1624,12 @@ async def _ensure_operational_indexes(db_engine: AsyncEngine) -> None:
 def get_engine() -> AsyncEngine:
     global engine
     if engine is None:
-        engine = create_async_engine(get_database_url(), echo=False, pool_pre_ping=True)
+        url = get_database_url()
+        options = {}
+        if url.startswith("postgresql+asyncpg:"):
+            # The existing schema stores all application timestamps as UTC without zone.
+            options["connect_args"] = {"server_settings": {"timezone": "UTC"}}
+        engine = create_async_engine(url, echo=False, hide_parameters=True, pool_pre_ping=True, **options)
     return engine
 
 
