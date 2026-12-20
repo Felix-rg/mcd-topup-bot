@@ -7,7 +7,7 @@ from enum import Enum
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Any, Dict, Optional, Union
+from typing import Annotated, Any, Dict, Literal, Optional, Union
 from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -23,6 +23,8 @@ from app.engine import (
     claim_provider_status_reconciliation,
     release_provider_status_reconciliation,
 )
+from app.services import catalog_automation, catalog_routing
+from app.services.catalog_rules import Policy
 from app.security import create_access_token, decode_access_token, verify_password
 from app.services.digiflazz_service import (
     DIGIFLAZZ_OUTCOME_DEFINITIVE_FAILURE,
@@ -2025,7 +2027,14 @@ async def _fetch_order_detail(order_id: str) -> Optional[Dict[str, Any]]:
     )
     if not rows:
         return None
-    return _order_dict(rows[0])
+    order = _order_dict(rows[0])
+    if catalog_routing.managed(order["nominal"]):
+        routes = await db_query("""
+            SELECT source_sku, seller, max_cost, locked_at FROM catalog_order_routes WHERE order_id=:id
+        """, {"id": order_id})
+        if routes:
+            order["catalog_route"] = dict(zip(("source_sku", "seller", "max_cost", "locked_at"), routes[0]))
+    return order
 
 
 def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2778,6 +2787,36 @@ async def admin_login(payload: AdminLoginRequest) -> Dict[str, Any]:
     }
 
 
+class AutoCatalogChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["policy", "activate", "pause", "block", "separate", "approve_price", "reset"]
+    revision: int = Field(ge=0)
+    policy: Optional[Policy] = None
+    key: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/api/catalog/auto")
+async def auto_catalog_status(
+    status: Literal["", "selected", "reserve", "excluded", "blocked", "review"] = "",
+    q: str = Query(default="", max_length=150), page: int = Query(default=1, ge=1, le=100_000),
+    _: Dict[str, Any] = Depends(_require_permission("catalog:preview")),
+):
+    return await catalog_automation.overview(status, q, page)
+
+
+@router.post("/api/catalog/auto/refresh")
+async def auto_catalog_refresh(admin: Dict[str, Any] = Depends(_require_catalog_apply)):
+    return await catalog_automation.refresh(str(admin.get("username") or admin["sub"]))
+
+
+@router.post("/api/catalog/auto/change")
+async def auto_catalog_change(payload: AutoCatalogChange, admin: Dict[str, Any] = Depends(_require_catalog_apply)):
+    return await catalog_automation.change(
+        payload.action, str(admin.get("username") or admin["sub"]), payload.revision,
+        key=payload.key, policy=payload.policy,
+    )
+
+
 @router.get("/api/catalog/status")
 async def get_catalog_status(_: Dict[str, Any] = Depends(_require_permission("catalog:preview"))) -> Dict[str, Any]:
     try:
@@ -2996,6 +3035,7 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
         provider_name = provider or "Lainnya"
         grouped.setdefault(cat_name, {}).setdefault(provider_name, []).append(
             {
+                "catalog_managed": catalog_routing.managed(sku),
                 "sku": sku,
                 "provider": provider_name,
                 "name": name,
@@ -3057,6 +3097,7 @@ async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depe
     provider = payload.provider.strip()
     name = payload.name.strip()
     sku = (payload.sku or f"{provider}-{name}").strip()
+    catalog_routing.require_manual(sku)
     cost_price = payload.cost_price if payload.cost_price is not None else payload.cost
     price = payload.price
     category = payload.category.strip() or "Lainnya"
@@ -3122,6 +3163,7 @@ async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depe
 
 @router.put("/api/products/{sku}")
 async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
+    catalog_routing.require_manual(sku)
     cost_price = payload.cost_price if payload.cost_price is not None else payload.cost
     price = payload.price
 
@@ -3194,6 +3236,7 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
 
 @router.put("/api/products/{sku}/toggle")
 async def toggle_product(sku: str, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
+    catalog_routing.require_manual(sku)
     row = await db_query("SELECT active, cost_price, price FROM products WHERE sku=:sku", {"sku": sku})
     if not row:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
@@ -3208,6 +3251,7 @@ async def toggle_product(sku: str, _: Dict[str, Any] = Depends(_require_permissi
 
 @router.delete("/api/products/{sku}")
 async def delete_product(sku: str, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
+    catalog_routing.require_manual(sku)
     await db_execute("DELETE FROM products WHERE sku=:sku", {"sku": sku})
     return {"success": True, "message": "Produk berhasil dihapus"}
 
@@ -3358,7 +3402,9 @@ async def sync_order_provider(
         if str(before.get("order_type") or "PREPAID").upper() == "POSTPAID":
             response = await cek_status_postpaid(before["nominal"], before["target_id"], order_id)
         else:
-            response = await cek_status_digiflazz(before["nominal"], before["target_id"], order_id)
+            response = await catalog_routing.check_status(
+                cek_status_digiflazz, order_id, before["nominal"], before["target_id"],
+            )
     except Exception:
         await release_provider_status_reconciliation(order_id, lease_id)
         raise
@@ -3503,7 +3549,9 @@ async def retry_order(
             if order_type == "POSTPAID":
                 provider_response = await cek_status_postpaid(provider_rows[0][2], provider_rows[0][3], order_id)
             else:
-                provider_response = await cek_status_digiflazz(provider_rows[0][2], provider_rows[0][3], order_id)
+                provider_response = await catalog_routing.check_status(
+                    cek_status_digiflazz, order_id, provider_rows[0][2], provider_rows[0][3],
+                )
         except Exception:
             await release_provider_status_reconciliation(order_id, lease_id)
             raise
@@ -4337,6 +4385,8 @@ async def bulk_markup(payload: BulkMarkupRequest, _: Dict[str, Any] = Depends(_r
 
     updated = 0
     for sku, cost_price, current_price in rows:
+        if catalog_routing.managed(sku):
+            continue
         cost = float(cost_price or 0)
         if cost <= 0:
             continue

@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import text
+from app.services import catalog_routing
 from app.core.settings import settings
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.promotions.engine import (
@@ -1064,6 +1065,8 @@ async def _resolve_effective_product_by_sku(
                provider_type
         FROM products
         WHERE LOWER(TRIM(sku))=:sku AND COALESCE(active, 1)=1
+          AND NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=products.sku
+                          AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         """,
         {"sku": canonical_sku},
     )
@@ -2579,6 +2582,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
                 "note": "Promo gratis 100% - tanpa pembayaran Tripay" if free_checkout else f"Payment fee source: {fee_source}",
             },
         )
+        await catalog_routing.lock_quote(connection, order_id, sku, product_cost, original_price_val)
         if wallet_payment and customer:
             await wallet_add_entry(
                 customer_id=int(customer["id"]),
@@ -3335,18 +3339,16 @@ async def get_public_products():
             COALESCE(p.multi, 0),
             p.start_cut_off,
             p.end_cut_off,
-            (
-                SELECT COUNT(*)
-                FROM topup t
-                WHERE t.nominal=p.sku
-            ) AS order_count,
-            (
-                SELECT COUNT(*)
-                FROM topup t
-                WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
-            ) AS success_count
+            COALESCE(t.order_count,0), COALESCE(t.success_count,0)
         FROM products p
+        LEFT JOIN (
+            SELECT nominal, COUNT(*) AS order_count,
+                   SUM(CASE WHEN topup_status='SUCCESS' THEN 1 ELSE 0 END) AS success_count
+            FROM topup GROUP BY nominal
+        ) t ON t.nominal=p.sku
         WHERE p.active=1
+          AND NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
+                          AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.price
         """
     )
@@ -3382,6 +3384,8 @@ async def get_public_products():
             order_count,
             success_count,
         ) = row
+        if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
+            continue
         normalized_provider = normalized_provider_name(provider, name, category)
         normalized_category = normalized_category_name(category, normalized_provider)
         product = {
@@ -3410,12 +3414,15 @@ async def get_public_products():
             "success_count": int(success_count or 0),
         }
 
-        product_quote = await quote_product(product, now=now_utc)
+        flat_products.append(product)
+
+    quotes = await quote_catalog_products(flat_products, now=now_utc)
+    for product in flat_products:
+        product_quote = quotes[product["sku"]]
         product["original_price"] = product_quote.base_price
         product["price"] = product_quote.final_price
         product["promos_applied"] = [item.to_dict() for item in product_quote.applied]
         product["promo_applied"] = product_quote.primary.to_dict() if product_quote.primary else None
-        flat_products.append(product)
 
         category_name = product["category"]
         provider_name = product["provider"]
@@ -3922,7 +3929,12 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
         )
         return {"message": "Webhook Digiflazz diterima"}
 
-    if (("buyer_sku_code" in payload and str(payload["buyer_sku_code"]) != str(order_rows[0][2]))
+    routed_sku = order_rows[0][2]
+    if catalog_routing.managed(routed_sku):
+        routed_sku, _ = await catalog_routing.locked_route(ref_id, routed_sku)
+        if not payload.get("buyer_sku_code"):
+            raise HTTPException(409, "SKU pengiriman tidak tercantum di webhook")
+    if (("buyer_sku_code" in payload and str(payload["buyer_sku_code"]) != str(routed_sku))
             or ("customer_no" in payload and str(payload["customer_no"]) != str(order_rows[0][3]))):
         raise HTTPException(status_code=409, detail="Tujuan atau SKU berbeda dari pesanan")
     current_topup_status = str(order_rows[0][0] or "").upper()

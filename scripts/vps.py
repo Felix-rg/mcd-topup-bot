@@ -19,6 +19,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
 from app.core.database import get_engine, init_db
+from app.core.auto_schema import install_auto_schema
 from app.core.security import hash_password
 from app.core.settings import settings
 from app.services.media import UPLOAD_ROOT
@@ -186,6 +187,7 @@ async def recover():
         tables = await conn.scalar(text("SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"))
         require(not tables, "Pemulihan hanya boleh ke database kosong")
     await asyncio.to_thread(recover_files)
+    await install_auto_schema(get_engine())
     await check()
     await asyncio.to_thread(backup)
     print("Database dan media dipulihkan. Cocokkan status pembayaran dan supplier sebelum membuka toko.")
@@ -249,6 +251,11 @@ async def check():
         """))
         require(not duplicate, "Ada SKU yang sama setelah normalisasi")
         for query in (
+            "SELECT revision, enabled, policy FROM catalog_auto_state WHERE id=1",
+            "SELECT source_sku, seller, locked_at FROM catalog_order_routes LIMIT 0",
+            "SELECT price, valid_until FROM catalog_auto_listings LIMIT 0",
+            "SELECT decision_key, status FROM catalog_auto_offers LIMIT 0",
+            "SELECT decision_key, approved_price FROM catalog_auto_decisions LIMIT 0",
             "SELECT provider_outcome, payment_creation_outcome, provider_claim_expires_at, promo_snapshot FROM topup LIMIT 0",
             "SELECT idempotency_key, balance_after FROM wallet_ledger LIMIT 0",
             "SELECT reference, merchant_ref, credited_at FROM customer_wallet_deposits LIMIT 0",
@@ -261,7 +268,17 @@ async def check():
                     "Siapkan alamat dukungan pelanggan")
             require(await conn.scalar(text("SELECT COUNT(*) FROM admin WHERE active=1 AND role='owner'")),
                     "Pemilik aktif belum tersedia")
-            require(await conn.scalar(text("SELECT COUNT(*) FROM products WHERE active=1")), "Katalog kosong")
+            sellable = await conn.scalar(text("""
+                SELECT count(*) FROM products p LEFT JOIN catalog_auto_listings a ON a.sku=p.sku
+                WHERE p.active=1 AND (a.sku IS NULL OR
+                   (:enabled AND a.active=1 AND a.valid_until>CURRENT_TIMESTAMP))
+            """), {"enabled": settings.digiflazz_catalog_price_list_enabled})
+            # A restart after an outage must allow the scheduler to fetch a fresh list.
+            recovering = settings.digiflazz_catalog_price_list_enabled and await conn.scalar(text("""
+                SELECT 1 FROM catalog_auto_state WHERE id=1 AND enabled=1 AND source_at IS NOT NULL
+                  AND EXISTS (SELECT 1 FROM catalog_auto_listings)
+            """))
+            require(sellable or recovering, "Katalog kosong atau akses harga belum diaktifkan")
             bad = await conn.scalar(text("""
                 SELECT count(*) FROM products WHERE active=1 AND (
                     sku IN ('ml_10k','ff_12k','pubg_20k') OR
@@ -301,7 +318,12 @@ async def main(command):
         require(await lock.scalar(text("SELECT pg_try_advisory_lock(:n)"), {"n": LOCK}),
                 "Operasi lain masih berjalan")
         try:
-            if command == "backup":
+            if command == "migrate-catalog":
+                require(not settings.accepts_orders, "Tutup checkout saat migrasi")
+                await asyncio.to_thread(backup)
+                await install_auto_schema(get_engine())
+                await check()
+            elif command == "backup":
                 await asyncio.to_thread(backup)
             elif command == "export":
                 await asyncio.to_thread(export_backup)
@@ -319,5 +341,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

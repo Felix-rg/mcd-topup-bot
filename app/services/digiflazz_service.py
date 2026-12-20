@@ -245,7 +245,9 @@ async def kirim_digiflazz(
     return await _call_digiflazz(payload, "transaction", base_url)
 
 
-async def cek_status_digiflazz(sku: str, tujuan: str, ref_id: str) -> Dict[str, Any]:
+async def cek_status_digiflazz(
+    sku: str, tujuan: str, ref_id: str, *, max_price: Optional[int] = None,
+) -> Dict[str, Any]:
     config, blocked = await _prepare_digiflazz_operation(DIGIFLAZZ_CAPABILITY_TRANSACTION_STATUS)
     if blocked:
         return blocked
@@ -261,6 +263,8 @@ async def cek_status_digiflazz(sku: str, tujuan: str, ref_id: str) -> Dict[str, 
         "ref_id": ref_id,
         "sign": _sign(username, api_key, ref_id),
     }
+    if max_price is not None:
+        payload["max_price"] = int(max_price)
     return await _call_digiflazz(payload, "transaction", base_url)
 
 

@@ -900,6 +900,11 @@ function renderOrderDetail(order) {
         ["RC Provider", escapeHtml(order.provider_rc || "-")],
         ["Harga Provider", formatCurrency(order.provider_price || 0)],
         ["Saldo Provider", formatCurrency(order.provider_last_balance || 0)],
+        ...(order.catalog_route ? [
+            ["Pemasok", escapeHtml(order.catalog_route.seller)],
+            ["SKU Digiflazz", escapeHtml(order.catalog_route.source_sku)],
+            ["Rute pesanan", order.catalog_route.locked_at ? "Terkunci" : "Menunggu pengiriman"],
+        ] : []),
         ["Error Provider", escapeHtml(order.provider_last_error || "-")],
         ["Invoice", safeHref(order.invoice_url) ? `<a href="${escapeHtml(safeHref(order.invoice_url))}" target="_blank" rel="noopener">Buka invoice</a>` : "-"],
         ["Refund", order.refund_status ? `${escapeHtml(order.refund_status)}<br><small>${escapeHtml(order.refund_note || "")}</small>` : "-"],
@@ -1200,9 +1205,10 @@ function renderByKategori(category) {
                         <div class="small text-muted mt-1">${Number(product.order_count || 0).toLocaleString("id-ID")} order / ${Number(product.success_count || 0).toLocaleString("id-ID")} sukses</div>
                     </td>
                     <td class="text-center">
+                        ${product.catalog_managed ? `<button class="btn btn-sm btn-outline-primary" onclick="loadCatalog()">Katalog otomatis</button>` : `
                         <button class="btn btn-sm btn-outline-primary" onclick="showEditModal('${escapeJs(product.sku)}')"><i class="bi bi-pencil-square"></i></button>
                         <button class="btn btn-sm ${product.active ? "btn-outline-warning" : "btn-outline-success"}" onclick="toggleProduct('${escapeJs(product.sku)}')"><i class="bi bi-power"></i></button>
-                        <button class="btn btn-sm btn-outline-danger" onclick="deleteProduct('${escapeJs(product.sku)}')"><i class="bi bi-trash"></i></button>
+                        <button class="btn btn-sm btn-outline-danger" onclick="deleteProduct('${escapeJs(product.sku)}')"><i class="bi bi-trash"></i></button>`}
                     </td>
                 </tr>`;
         }).join("");
@@ -1365,7 +1371,7 @@ function catalogStatusBadge(status) {
 }
 
 function renderCatalogWorkspace() {
-    const container = byId("catalog_container");
+    const container = byId("manualCatalog");
     if (!container) return;
     const status = catalogState.status || {};
     const runs = catalogState.runs || [];
@@ -1450,8 +1456,24 @@ window.loadCatalog = async function() {
     byId("page-title").innerText = "Catalog Provider";
     const search = document.querySelector(".admin-search-row");
     if (search) search.style.display = "none";
-    const container = byId("catalog_container");
-    container.style.display = "block";
+    const wrapper = byId("catalog_container");
+    const expanded = byId("manualPanel")?.open;
+    wrapper.style.display = "block";
+    wrapper.innerHTML = `<section id="autoCatalog" aria-label="Katalog otomatis"></section>
+        <details id="manualPanel"><summary>Riwayat dan pemetaan manual</summary><div id="manualCatalog"></div></details>`;
+    void window.loadAutoCatalog(byId("autoCatalog"), currentAdmin?.role === "owner" && hasPermission("catalog:apply"));
+    const panel = byId("manualPanel");
+    panel.addEventListener("toggle", () => {
+        if (panel.open && !panel.dataset.loaded) {
+            panel.dataset.loaded = "yes";
+            void loadManualCatalog();
+        }
+    });
+    panel.open = !!expanded;
+};
+
+async function loadManualCatalog() {
+    const container = byId("manualCatalog");
     container.innerHTML = `<section class="catalog-workspace catalog-loading-panel p-4 text-center" aria-label="Catalog Provider"><div class="spinner-border catalog-spinner" role="status"><span class="visually-hidden">Memuat</span></div><div class="mt-2">Memuat status catalog...</div></section>`;
     try {
         const [status, runs] = await Promise.all([
@@ -5336,8 +5358,7 @@ window.refreshDigiflazzBalance = async function() {
 };
 
 window.syncProviderProducts = async function() {
-    if (!ensurePermission("products:manage")) return;
-    alert("Legacy catalog sync dikunci sampai Preview/Apply katalog tersedia.");
+    return window.loadCatalog();
 };
 
 window.createDigiflazzDeposit = async function() {

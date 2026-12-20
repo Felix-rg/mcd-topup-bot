@@ -1,0 +1,352 @@
+"""Opt-in synchronization and atomic publication of managed prepaid products."""
+from __future__ import annotations
+
+import asyncio
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+from uuid import uuid4
+
+from fastapi import HTTPException
+from sqlalchemy import text
+
+from app.database import db_transaction
+from app.services.catalog_normalizer import canonical_json
+from app.services.catalog_rules import BRANDS, Policy, clean, manual_keys, plan
+from app.services.digiflazz_catalog_client import DigiflazzCatalogClient, DigiflazzCatalogClientError
+from app.services.digiflazz_capabilities import DIGIFLAZZ_CAPABILITY_CATALOG_PRICE_LIST, is_digiflazz_capability_enabled
+
+log = logging.getLogger(__name__)
+
+
+def now_utc():
+    return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+def stamp(value):
+    if not value or isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(value)
+
+
+def available():
+    return is_digiflazz_capability_enabled(DIGIFLAZZ_CAPABILITY_CATALOG_PRICE_LIST)
+
+
+async def _state(conn, write=False):
+    if write:
+        # A write acquires the same serialization point on PostgreSQL and SQLite.
+        await conn.execute(text("UPDATE catalog_auto_state SET id=id WHERE id=1"))
+    return dict((await conn.execute(text("SELECT * FROM catalog_auto_state WHERE id=1"))).mappings().one())
+
+
+def _policy(state):
+    return Policy.model_validate_json(state["policy"]) if state["policy"] else Policy()
+
+
+def _iso(value):
+    return stamp(value).isoformat(timespec="seconds") + "Z" if value else None
+
+
+async def overview(status="", q="", page=1):
+    async with db_transaction() as conn:
+        state = await _state(conn)
+        params = {"q": "%" + clean(q).replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%",
+                  "status": status}
+        where = " FROM catalog_auto_offers WHERE search_text LIKE :q ESCAPE '!' AND (:status='' OR status=:status)"
+        total = await conn.scalar(text("SELECT count(*)" + where), params)
+        rows = await conn.execute(text("SELECT detail" + where + " ORDER BY position LIMIT 40 OFFSET :offset"),
+                                  {**params, "offset": (page - 1) * 40})
+        published = await conn.scalar(text("""
+            SELECT count(*) FROM catalog_auto_listings WHERE active=1 AND valid_until>CURRENT_TIMESTAMP
+        """))
+        return dict(
+            policy=_policy(state).model_dump(), enabled=bool(state["enabled"]), available=available(),
+            revision=state["revision"], summary=json.loads(state["summary"] or "{}"),
+            source_at=_iso(state["source_at"]), next_fetch=_iso(state["next_fetch"]),
+            busy=bool(state["fetch_id"] and stamp(state["lease_until"]) > now_utc()),
+            error=state["last_error"], published=published if available() else 0, total=total, page=page,
+            brands={k: sorted({b for cat, b, _ in BRANDS.values() if cat == k}) for k in ("Games", "Pulsa")},
+            items=[json.loads(row[0]) for row in rows],
+        )
+
+
+async def _measure(conn, now):
+    # Use only the store's own routed transactions. Do not manufacture seller ratings.
+    records = await conn.execute(text("""
+        SELECT r.seller, t.topup_status, r.locked_at, t.status_updated_at
+        FROM catalog_order_routes r JOIN topup t ON t.id=r.order_id
+        WHERE r.locked_at>=:start AND t.topup_status IN ('SUCCESS','FAILED')
+          AND t.payment_status='PAID'
+    """), {"start": now - timedelta(days=30)})
+    counts = defaultdict(lambda: [0, 0, 0, 0, 0])
+    for seller, result, start, finish in records:
+        c = counts[clean(seller)]
+        c[0] += 1
+        c[1] += result == "SUCCESS"
+        if result == "SUCCESS" and finish:
+            c[2] += max(0, (stamp(finish) - stamp(start)).total_seconds())
+        if stamp(start) >= now - timedelta(minutes=30):
+            c[3] += result == "FAILED"
+            c[4] += result == "SUCCESS"
+    return {k: dict(samples=n, success=round(100*ok/n, 2), seconds=round(delay/ok, 2) if ok else None,
+                    interrupted=bad >= 3 and not good)
+            for k, (n, ok, delay, bad, good) in counts.items()}
+
+
+async def _many(conn, sql, rows):
+    statement = text(sql)
+    for offset in range(0, len(rows), 500):
+        await conn.execute(statement, rows[offset:offset+500])
+
+
+async def _publish(conn, choices, old, valid_until, bridge):
+    # The prefix alone never conveys permission to replace an existing store product.
+    updates, inserts, routes, targets = [], [], [], {}
+    for sku, item in sorted(choices.items()):
+        raw = item["raw"]
+        product = dict(sku=sku, name=item["title"], brand=item["brand"], category=item["category"],
+                       cost=item["cost"], price=item["price"], stock=raw.get("stock"),
+                       unlimited=int(raw.get("unlimited_stock") or 0), multi=int(raw.get("multi") or 0),
+                       start=raw.get("start_cut_off"), end=raw.get("end_cut_off"), source_type=raw.get("type"))
+        if sku in old:
+            updates.append(product)
+        else:
+            inserts.append({**product, "catalog_id": str(uuid4()), "logical": "legacy-sku:" + sku})
+        routes.append(dict(sku=sku, source=item["sku"], seller=item["seller"], cost=item["cost"],
+                           price=item["price"], expires=valid_until))
+        for scope, key, label in (("sku", sku, item["title"]), ("provider", item["brand"], item["brand"]),
+                                  ("category", item["category"], item["category"])):
+            targets[scope, key] = dict(scope=scope, key=key, label=label, active=1)
+    removed = [{"sku": sku} for sku, info in old.items() if sku not in choices and info["active"]]
+    for row in removed:
+        sku = row["sku"]
+        targets["sku", sku] = dict(scope="sku", key=sku, label=old[sku]["name"], active=0)
+    extra_cols = ", catalog_product_id, logical_key, logical_key_version, store_enabled" if bridge else ""
+    extra_values = ", :catalog_id, :logical, 'legacy-sku-v1', 1" if bridge else ""
+    await _many(conn, f"""
+        INSERT INTO products (sku, name, provider, category, cost_price, price, stock, unlimited_stock, multi,
+            start_cut_off, end_cut_off, product_type, active, brand, provider_type,
+            buyer_product_status, seller_product_status{extra_cols})
+        VALUES (:sku,:name,:brand,:category,:cost,:price,:stock,:unlimited,:multi,
+            :start,:end,'prepaid',1,:brand,:source_type,1,1{extra_values})
+    """, inserts)
+    mirror = ", store_enabled=1" if bridge else ""
+    await _many(conn, f"""
+        UPDATE products SET cost_price=:cost, price=:price, active=1, stock=:stock, unlimited_stock=:unlimited,
+            multi=:multi, start_cut_off=:start,end_cut_off=:end,buyer_product_status=1,
+            seller_product_status=1{mirror} WHERE sku=:sku
+    """, updates)
+    await _many(conn, """
+        INSERT INTO catalog_auto_listings(sku,source_sku,seller,cost,price,valid_until,active)
+        VALUES (:sku,:source,:seller,:cost,:price,:expires,1)
+        ON CONFLICT(sku) DO UPDATE SET source_sku=excluded.source_sku, seller=excluded.seller,
+            cost=excluded.cost,price=excluded.price,valid_until=excluded.valid_until,active=1,updated_at=CURRENT_TIMESTAMP
+    """, routes)
+    mirror = ", store_enabled=0" if bridge else ""
+    await _many(conn, f"UPDATE products SET active=0{mirror} WHERE sku=:sku", removed)
+    await _many(conn, "UPDATE catalog_auto_listings SET active=0,updated_at=CURRENT_TIMESTAMP WHERE sku=:sku", removed)
+    await _many(conn, """
+        INSERT INTO promotion_target_catalog(target_type,target_key,label,active)
+        VALUES(:scope,:key,:label,:active)
+        ON CONFLICT(target_type,target_key) DO UPDATE SET label=excluded.label,active=excluded.active,
+        updated_at=CURRENT_TIMESTAMP
+    """, list(targets.values()))
+    return len(removed)
+
+
+def _compute(rows, policy, now, decisions, old, manual, metrics):
+    items, choices, boundary = plan(rows, policy, now.replace(tzinfo=timezone.utc), decisions=decisions,
+                                    previous={k: int(v["price"]) for k, v in old.items()},
+                                    manual=manual, metrics=metrics)
+    counts = dict(Counter(i["status"] for i in items))
+    counts["total"] = len(items)
+    counts["switched"] = sum(k in old and old[k]["source_sku"] != v["sku"] for k, v in choices.items())
+    counts["repriced"] = sum(k in old and old[k]["price"] != v["price"] for k, v in choices.items())
+    offer_rows = []
+    for idx, item in enumerate(items):
+        item["decision"] = decisions.get(item["key"], {}).get("action", "")
+        offer_rows.append(dict(pos=idx, key=item["key"], status=item["status"], detail=canonical_json(item),
+                               term=clean(" ".join(str(item.get(k) or "") for k in
+                                                    ("sku", "seller", "name", "brand", "category", "product")))))
+    return offer_rows, choices, counts, boundary
+
+
+async def _apply(conn, state, actor, action, rows=None):
+    now, policy = now_utc(), _policy(state)
+    old = {r["sku"]: r for r in (await conn.execute(text("""
+        SELECT a.*,p.name FROM catalog_auto_listings a JOIN products p ON p.sku=a.sku
+    """))).mappings()}
+    manual = set()
+    for sku, name, brand in await conn.execute(text("SELECT sku,name,provider FROM products")):
+        if sku not in old:
+            manual.update(manual_keys(sku, name, brand))
+    if conn.dialect.name == "postgresql":
+        bridge = await conn.scalar(text("""SELECT 1 FROM information_schema.columns
+          WHERE table_schema=current_schema() AND table_name='products' AND column_name='store_enabled'"""))
+    else:
+        bridge = await conn.scalar(text("SELECT 1 FROM pragma_table_info('products') WHERE name='store_enabled'"))
+    if bridge:
+        # Respect operator-managed candidates from the earlier manual workflow.
+        for sku, in await conn.execute(text("""
+            SELECT provider_sku FROM provider_products WHERE provider_code='digiflazz'
+            AND catalog_scope='prepaid' AND mapping_state='APPROVED'
+        """)):
+            manual.add(clean(sku))
+    if rows is None:
+        cached = (await conn.execute(text("SELECT detail FROM catalog_auto_offers ORDER BY position"))).scalars().all()
+        rows = await asyncio.to_thread(lambda: [json.loads(value)["raw"] for value in cached])
+    decisions = {r["decision_key"]: dict(r) for r in (await conn.execute(text("SELECT * FROM catalog_auto_decisions"))).mappings()}
+    metrics = await _measure(conn, now)
+    offers, choices, counts, boundary = await asyncio.to_thread(
+        _compute, rows, policy, now, decisions, old, manual, metrics)
+    source = stamp(state["source_at"])
+    expiry = source + timedelta(minutes=2*policy.interval_minutes + 5) if source else now
+    if source and expiry <= now and state["enabled"]:
+        if action == "activate":
+            raise HTTPException(409, "Daftar harga kedaluwarsa. Ambil data baru terlebih dahulu.")
+        choices = {}
+        counts["expired"] = True
+    if action == "activate" and not choices:
+        raise HTTPException(409, "Belum ada produk layak jual. Periksa aturan dan penawaran.")
+    next_plan = now + timedelta(seconds=boundary) if boundary else None
+    if state["enabled"] and expiry > now:
+        next_plan = min(next_plan or expiry, expiry)
+    if not state["enabled"] or expiry <= now:
+        next_plan = None
+    # Expiry is also enforced at checkout if the scheduler is stopped.
+    if state["enabled"] or any(r["active"] for r in old.values()):
+        counts["hidden"] = await _publish(conn, choices if state["enabled"] else {}, old, expiry, bool(bridge))
+        # An approval is consumed on publication. Future increases need a new decision.
+        await conn.execute(text("UPDATE catalog_auto_decisions SET approved_price=0 WHERE approved_price>0"))
+    await conn.execute(text("DELETE FROM catalog_auto_offers"))
+    await _many(conn, """
+        INSERT INTO catalog_auto_offers(position,decision_key,status,search_text,detail)
+        VALUES (:pos,:key,:status,:term,:detail)
+    """, offers)
+    rev = state["revision"] + 1
+    await conn.execute(text("""
+        UPDATE catalog_auto_state SET policy=:policy, enabled=:enabled, summary=:summary, source_at=:source,
+        revision=:rev,next_plan=:next_plan,next_fetch=:next_fetch,updated_at=CURRENT_TIMESTAMP WHERE id=1
+    """), dict(policy=policy.model_dump_json(), enabled=state["enabled"], summary=canonical_json(counts),
+               source=source, rev=rev, next_plan=next_plan, next_fetch=stamp(state["next_fetch"])))
+    await conn.execute(text("""
+        INSERT INTO audit_logs(actor,action,entity_type,entity_id,after_json)
+        VALUES(:actor,:action,'catalog_automation',:rev,:detail)
+    """), dict(actor=actor, action="catalog.auto." + action, rev=str(rev), detail=canonical_json({
+        "summary": counts, "enabled": bool(state["enabled"]), "policy": policy.model_dump(),
+        "decision": state.get("decision"),
+    })))
+    return {"revision": rev, "summary": counts, "enabled": bool(state["enabled"])}
+
+
+async def change(action, actor, revision, *, policy=None, key=None):
+    async with db_transaction() as conn:
+        state = await _state(conn, True)
+        if state["revision"] != revision:
+            raise HTTPException(409, "Katalog berubah. Muat ulang sebelum menyimpan.")
+        if action == "policy":
+            if policy is None:
+                raise HTTPException(422, "Lengkapi aturan kategori dan harga.")
+            state["policy"] = policy.model_dump_json()
+            if state["source_at"]:
+                state["next_fetch"] = max(stamp(state["source_at"]) + timedelta(minutes=policy.interval_minutes),
+                                          now_utc() + timedelta(seconds=5))
+        elif action in ("activate", "pause"):
+            if action == "activate" and state["fetch_id"] and stamp(state["lease_until"]) > now_utc():
+                raise HTTPException(409, "Tunggu pengambilan harga selesai lalu periksa hasilnya.")
+            if action == "activate" and not available():
+                raise HTTPException(409, "Izin baca katalog belum aktif di server")
+            state["enabled"] = int(action == "activate")
+        elif action in ("separate", "block", "reset", "approve_price"):
+            detail = await conn.scalar(text("SELECT detail FROM catalog_auto_offers WHERE decision_key=:key"),
+                                       {"key": key})
+            if not detail:
+                raise HTTPException(404, "Penawaran tidak ditemukan")
+            item = json.loads(detail)
+            if action == "separate" and not item.get("separate"):
+                raise HTTPException(409, "Penawaran ini tidak dapat dipisah")
+            if action == "approve_price" and not item.get("previous"):
+                raise HTTPException(409, "Tidak ada kenaikan yang menunggu persetujuan")
+            decision = item["decision"] if action == "approve_price" else action
+            price = item["price"] if action == "approve_price" else 0
+            state["decision"] = {"key": key, "price": price, "sku": item["sku"]}
+            await conn.execute(text("""
+                INSERT INTO catalog_auto_decisions(decision_key,action,approved_price,actor)
+                VALUES(:key,:action,:price,:actor) ON CONFLICT(decision_key) DO UPDATE SET
+                    action=excluded.action, approved_price=excluded.approved_price, actor=excluded.actor,
+                    updated_at=CURRENT_TIMESTAMP
+            """), dict(key=key, action="" if action == "reset" else decision, price=price, actor=actor))
+        else:
+            raise HTTPException(400, "Tindakan katalog tidak dikenali")
+        return await _apply(conn, state, actor, action)
+
+
+async def refresh(actor, *, scheduled=False, client=None):
+    if not available():
+        raise HTTPException(409, "Izin baca harga Digiflazz belum diaktifkan")
+    now, token = now_utc(), str(uuid4())
+    async with db_transaction() as conn:
+        state = await _state(conn, True)
+        if scheduled and not state["enabled"]:
+            return
+        if state["fetch_id"] and stamp(state["lease_until"]) > now:
+            raise HTTPException(409, "Pengambilan harga masih berjalan")
+        if state["next_fetch"] and stamp(state["next_fetch"]) > now:
+            raise HTTPException(429, "Tunggu jadwal pengambilan berikutnya")
+        await conn.execute(text("""UPDATE catalog_auto_state SET fetch_id=:token,lease_until=:lease,
+            next_fetch=:next WHERE id=1"""), dict(token=token, lease=now + timedelta(minutes=3),
+                                                   next=now + timedelta(minutes=5)))
+    try:
+        feed = await (client or DigiflazzCatalogClient()).fetch_prepaid_price_list()
+        if not feed.rows or not any(
+            all(row.get(k) for k in ("buyer_sku_code", "product_name", "price", "seller_name", "category", "brand"))
+            and "buyer_product_status" in row and "seller_product_status" in row for row in feed.rows
+        ):
+            raise DigiflazzCatalogClientError("empty", "Daftar kosong atau tidak dikenali. Data terakhir dipertahankan.")
+        async with db_transaction() as conn:
+            state = await _state(conn, True)
+            if state["fetch_id"] != token or stamp(state["lease_until"]) <= now_utc():
+                raise HTTPException(409, "Hasil pengambilan sudah kedaluwarsa")
+            state.update(source_at=now, next_fetch=now + timedelta(minutes=_policy(state).interval_minutes))
+            result = await _apply(conn, state, actor, "refresh", feed.rows)
+            await conn.execute(text("""
+                UPDATE catalog_auto_state SET fetch_id=NULL,lease_until=NULL,last_error=NULL WHERE id=1
+            """))
+            return result
+    except Exception as exc:
+        message = exc.safe_message if isinstance(exc, DigiflazzCatalogClientError) else "Pembaruan katalog gagal"
+        async with db_transaction() as conn:
+            await conn.execute(text("""UPDATE catalog_auto_state SET fetch_id=NULL,lease_until=NULL,last_error=:msg
+                WHERE id=1 AND fetch_id=:token"""), dict(token=token, msg=message))
+        if isinstance(exc, DigiflazzCatalogClientError):
+            raise HTTPException(502, message) from None
+        raise
+
+
+async def tick():
+    async with db_transaction() as conn:
+        state = await _state(conn)
+    if not state["enabled"]:
+        return
+    now = now_utc()
+    if state["next_plan"] and stamp(state["next_plan"]) <= now:
+        async with db_transaction() as conn:
+            state = await _state(conn, True)
+            if state["enabled"] and state["next_plan"] and stamp(state["next_plan"]) <= now:
+                await _apply(conn, state, "scheduler", "reassess")
+    if available() and (not state["next_fetch"] or stamp(state["next_fetch"]) <= now):
+        await refresh("scheduler", scheduled=True)
+
+
+async def scheduler():
+    # A slow price list must never delay the payment or fulfillment worker.
+    while True:
+        try:
+            await tick()
+        except HTTPException as exc:
+            log.warning("Catalog refresh deferred status=%s", exc.status_code)
+        except Exception as exc:
+            log.error("Catalog scheduler error_type=%s", type(exc).__name__)
+        await asyncio.sleep(30)

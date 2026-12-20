@@ -15,6 +15,7 @@ from app.promotions.service import (
     release_expired_reservations,
     release_order_promotions,
 )
+from app.services import catalog_routing
 from app.services.digiflazz_capabilities import (
     DIGIFLAZZ_CAPABILITY_BALANCE_WATCH,
     DIGIFLAZZ_CAPABILITY_TRANSACTION_SEND,
@@ -948,7 +949,7 @@ async def _reconcile_unknown_provider_orders() -> None:
             if str(order_type or "PREPAID").upper() == "POSTPAID":
                 response = await cek_status_postpaid(sku, phone, order_id)
             else:
-                response = await cek_status_digiflazz(sku, phone, order_id)
+                response = await catalog_routing.check_status(cek_status_digiflazz, order_id, sku, phone)
             data = digiflazz_response_data(response)
             status = _normalized_status(data.get("status"))
             values = _provider_payload_values(data)
@@ -1077,27 +1078,36 @@ async def polling_status_engine() -> None:
         lease_id = await _claim_provider_order(order_id)
         if not lease_id:
             continue
-        marked_sent_unknown = await db_execute_rowcount(
-            """
-            UPDATE topup
-            SET provider_outcome='SENT_UNKNOWN', status_updated_at=CURRENT_TIMESTAMP
-            WHERE id=:id
-              AND provider_claim_id=:lease_id
-              AND provider_claim_expires_at > CURRENT_TIMESTAMP
-              AND payment_status='PAID'
-              AND topup_status='PROCESSING'
-              AND COALESCE(provider_outcome, 'NOT_SENT')='NOT_SENT'
-            """,
-            {"id": order_id, "lease_id": lease_id},
-        )
-        if not marked_sent_unknown:
-            continue
+        managed = catalog_routing.managed(sku)
+        if managed:
+            dispatch = await catalog_routing.begin_dispatch(order_id, sku, lease_id)
+            if not dispatch:
+                continue
+            sku, product_cost = dispatch
+        else:
+            marked_sent_unknown = await db_execute_rowcount(
+                """
+                UPDATE topup
+                SET provider_outcome='SENT_UNKNOWN', status_updated_at=CURRENT_TIMESTAMP
+                WHERE id=:id
+                  AND provider_claim_id=:lease_id
+                  AND provider_claim_expires_at > CURRENT_TIMESTAMP
+                  AND payment_status='PAID'
+                  AND topup_status='PROCESSING'
+                  AND COALESCE(provider_outcome, 'NOT_SENT')='NOT_SENT'
+                """,
+                {"id": order_id, "lease_id": lease_id},
+            )
+            if not marked_sent_unknown:
+                continue
         attempt_number = await _start_provider_attempt(order_id, sku, phone, order_type)
         try:
             if order_type == "POSTPAID":
                 response = await pay_postpaid(sku, phone, order_id)
             else:
                 max_price = int(_float_value(product_cost) * (1 + max_price_margin_percent / 100)) if product_cost and max_price_margin_percent >= 0 else None
+                if managed:
+                    max_price = product_cost
                 response = await kirim_digiflazz(sku, phone, order_id, max_price=max_price, callback_url=callback_url, testing=testing_enabled)
             data = digiflazz_response_data(response)
             status = _normalized_status(data.get("status"))
@@ -1264,7 +1274,10 @@ async def polling_status_engine() -> None:
         if not lease_id:
             continue
         try:
-            response = await (cek_status_postpaid(sku, phone, order_id) if str(order_type or "PREPAID").upper() == "POSTPAID" else cek_status_digiflazz(sku, phone, order_id))
+            if str(order_type or "PREPAID").upper() == "POSTPAID":
+                response = await cek_status_postpaid(sku, phone, order_id)
+            else:
+                response = await catalog_routing.check_status(cek_status_digiflazz, order_id, sku, phone)
             data = digiflazz_response_data(response)
             values = _provider_payload_values(data)
             classification = classify_digiflazz_transaction_response(response)

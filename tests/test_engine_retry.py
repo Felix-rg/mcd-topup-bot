@@ -85,6 +85,7 @@ class EngineRetryTests(unittest.IsolatedAsyncioTestCase):
             )
 
     async def asyncTearDown(self) -> None:
+        await self.legacy_database.engine.dispose()
         for key, value in self.previous_env.items():
             if value is None:
                 os.environ.pop(key, None)

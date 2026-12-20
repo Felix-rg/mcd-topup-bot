@@ -1399,3 +1399,9 @@ def test_checkout_callback_worker_and_wallet_on_postgres(disposable_databases):
     )
     subprocess.run([sys.executable, str(ROOT / "tests" / "checkout_scenario.py")],
                    cwd=ROOT, env=env, check=True, timeout=60)
+
+
+def test_auto_catalog_on_postgres(disposable_databases):
+    from auto_catalog_scenario import run_isolated
+    target = disposable_databases.create("auto")
+    run_isolated(target.url.render_as_string(hide_password=False))

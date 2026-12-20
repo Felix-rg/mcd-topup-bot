@@ -39,7 +39,7 @@ class CustomerWalletTests(unittest.TestCase):
         from app.routes import admin_routes, topup_routes
 
         importlib.reload(core_settings)
-        importlib.reload(core_database)
+        self.core_database = importlib.reload(core_database)
         importlib.reload(legacy_database)
         importlib.reload(provider_settings)
         importlib.reload(admin_routes)
@@ -52,6 +52,9 @@ class CustomerWalletTests(unittest.TestCase):
         self.client = TestClient(self.app)
 
     def tearDown(self):
+        self.client.close()
+        if self.core_database.engine is not None:
+            asyncio.run(self.core_database.engine.dispose())
         for key, value in self.previous_env.items():
             if value is None:
                 os.environ.pop(key, None)

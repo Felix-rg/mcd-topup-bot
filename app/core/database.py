@@ -7,6 +7,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.settings import Settings, settings
+from app.core.auto_schema import install_auto_schema
 
 logger = logging.getLogger(__name__)
 
@@ -1825,6 +1826,7 @@ async def init_db() -> None:
         await _ensure_operational_columns(db_engine)
         await _ensure_promotion_management_schema(db_engine)
         await _ensure_operational_indexes(db_engine)
+        await install_auto_schema(db_engine)
         return
 
     async with db_engine.begin() as conn:
@@ -2002,3 +2004,4 @@ async def init_db() -> None:
     await _ensure_operational_columns(db_engine)
     await _ensure_promotion_management_schema(db_engine)
     await _ensure_operational_indexes(db_engine)
+    await install_auto_schema(db_engine)

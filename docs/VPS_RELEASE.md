@@ -29,7 +29,7 @@ Bila memakai ZIP, jalankan `chmod +x deploy/lixafa deploy/init-db.sh` dari folde
 ## 2. Sebelum ada uang masuk
 
 1. Isi `SUPPORT_EMAIL` di `.env.store`. Tinjau tiga halaman bawaan melalui CMS. Sesuaikan identitas pengelola, jam respons, kebijakan data, bantuan dan penyelesaian pengembalian dana dengan operasional toko.
-2. Atur SKU yang benar lewat admin. Pilih produk yang terkonfirmasi tersedia, isi modal aktual dan harga jual setelah memperhitungkan biaya merchant. Periksa batas stok, diskon, kuota, target pelanggan dan metode bayar. Tiga SKU contoh sengaja nonaktif. SKU toko yang dipakai checkout harus sama dengan SKU Digiflazz. Pemetaan pemasok dari menu pratinjau katalog tidak otomatis mengalihkan pengiriman.
+2. Siapkan [katalog otomatis](#katalog-otomatis-digiflazz) atau masukkan produk manual dengan SKU persis seperti di Digiflazz. Cek modal, biaya merchant, stok, diskon, kuota, target pelanggan dan metode bayar. Tiga SKU contoh sengaja nonaktif. Untuk produk otomatis, LIXAFA menyimpan SKU toko dan SKU pengiriman secara terpisah.
 3. Siapkan `TRIPAY_API_KEY`, `TRIPAY_PRIVATE_KEY`, `TRIPAY_MERCHANT_CODE`, `DIGIFLAZZ_USERNAME`, `DIGIFLAZZ_API_KEY`, dan `DIGIFLAZZ_WEBHOOK_SECRET` langsung di server. Gunakan mode produksi dan pastikan alamat IP keluar VPS diizinkan oleh pemasok jika dibatasi. Cocokkan secret webhook. Konfigurasikan dua alamat berikut pada akun merchant.
 
 | Layanan | Tujuan HTTPS |
@@ -95,3 +95,29 @@ Untuk pemulihan, siapkan **VPS baru dengan database kosong**, jalankan langkah k
 ```
 
 Bandingkan transaksi yang terjadi setelah waktu backup dengan data penyedia, pastikan media, akun dan saldo benar, lalu jalankan `start`. Untuk pembaruan rutin, catat commit yang sedang aktif, tutup checkout, buat backup, ambil versi baru, jalankan `build`, `check` dan `start`. Bila rilis gagal, kembali ke kode sebelumnya yang kompatibel dengan skema. Jangan hapus volume atau pulihkan database lama di atas transaksi baru.
+
+## Katalog otomatis Digiflazz
+
+### Persiapan satu kali
+
+1. Instalasi baru sudah mendapat tabel otomatis saat `initialize`. Untuk VPS dengan skema dari rilis sebelumnya, tutup checkout pada aplikasi yang berjalan, buat backup dan ambil kode baru. Jalankan `./deploy/lixafa build`, lalu `./deploy/lixafa migrate-catalog`. Perintah migrasi membuat backup teruji sebelum menambah tabel. Perintah ini mengasumsikan skema katalog awal sudah terpasang.
+2. Di akun buyer, pastikan produk yang ingin dibandingkan memiliki kode buyer yang bisa dibedakan. [Daftar harga Digiflazz](https://developer.digiflazz.com/api/buyer/daftar-harga/) berisi produk yang telah diatur di akun itu. LIXAFA mengambil seluruh daftar prabayar yang dikembalikan, tanpa filter kategori di sisi penyedia. Aplikasi tidak mengubah pengaturan seller di akun Digiflazz.
+3. Isi `DIGIFLAZZ_USERNAME` dan `DIGIFLAZZ_API_KEY` di `.env.store`. Setel `DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED=true`. Saat pemeriksaan awal, biarkan checkout, pengiriman dan cek transaksi tertutup. Jalankan `./deploy/lixafa start`.
+4. Login sebagai owner. Di **Catalog Provider → Katalog otomatis**, pilih **Ambil harga**. Buka **Atur kategori, harga dan pemasok**. Pilih kategori dan merek yang tersedia di toko, lalu simpan. Panel menghitung ulang daftar yang telah disimpan. Periksa tab Terpilih, Cadangan, Perlu dicek dan Disisihkan.
+5. Pilih **Aktifkan otomatis** untuk menerbitkan hasil dan memulai jadwal. Buka toko untuk memeriksa nominal dan harga. Izin menerima pembayaran tetap diatur tersendiri. Perubahan aturan saat aktif langsung menghitung ulang produk. Gunakan **Jeda penjualan** untuk menyembunyikan produk otomatis dan menghentikan pembaruan. Pesanan berbayar yang belum dikirim akan menunggu. Rekonsiliasi pesanan yang sudah dikirim tetap memakai rute yang terkunci.
+
+### Pemilihan penawaran
+
+- Daftar awal mencakup Mobile Legends, Free Fire, PUBG Mobile, Valorant, serta pulsa Telkomsel, Indosat, XL, AXIS, Tri, Smartfren dan by.U. Kategori lain disimpan untuk pemeriksaan dan disisihkan dari etalase.
+- Sistem mencocokkan kategori, merek, jenis, satuan dan nominal. SKU buyer ganda harus dibereskan di Digiflazz karena [permintaan top-up](https://developer.digiflazz.com/api/buyer/topup/) memakai SKU buyer. Bonus, region, syarat dan varian yang meragukan masuk antrean. **Jual terpisah** hanya untuk produk yang sudah dipastikan cocok. Keputusan melekat pada identitas penawaran. Kode manual, pemetaan yang sudah disetujui dan produk lama dengan nominal yang sama dilindungi.
+- Status buyer dan seller harus aktif. Stok harus tersedia atau tanpa batas. Jadwal cut-off memakai WIB. Pemasok yang diblokir, atau mengalami sedikitnya tiga kegagalan tanpa sukses dalam 30 menit, disisihkan. Tingkat sukses dihitung dari hasil akhir order otomatis berbayar selama 30 hari. Batas awal 90% berlaku mulai 10 sampel.
+- Prioritas pemilik didahulukan. Jika kosong, pilih modal termurah yang lolos. Saat harga sama, tingkat sukses dan waktu penyelesaian menjadi pembeda. Statistik berasal dari transaksi LIXAFA. Hasil seleksi dihitung ulang saat sinkronisasi, perubahan aturan dan batas waktu cut-off.
+- Harga jual memakai tambahan terbesar antara 5% dari modal dan Rp1.500, dibulatkan ke atas ke kelipatan Rp100. Contoh modal Rp19.500 menjadi Rp21.000 sebelum promo dan biaya pembayaran. Sesuaikan per kategori. Kenaikan harga jual melebihi 10% dari harga terakhir perlu persetujuan. Bila ada pilihan lain yang memenuhi batas, sistem masih bisa menjual melalui pilihan itu.
+
+### Gangguan dan pemeriksaan pesanan
+
+Interval awal 15 menit. Pengambilan yang gagal atau respons kosong mempertahankan daftar terakhir. Masa berlaku adalah dua interval ditambah lima menit, sehingga pada pengaturan awal harga otomatis disembunyikan setelah 35 menit tanpa data baru. Penawaran yang hilang dari daftar baru tidak lagi dipilih. Periksa pesan terakhir dan waktu pembaruan di panel. **Muat ulang** membaca database tanpa menghubungi Digiflazz.
+
+Setiap pesanan menyimpan batas modal saat checkout. Sebelum pengiriman, sistem mengecek ulang produk dan hanya dapat berpindah ke penawaran setara dengan modal yang tidak lebih tinggi. Jika tidak tersedia, pesanan menunggu dan alasannya muncul di detail transaksi. Pantau pesanan tersebut dan tindak lanjuti bila stok tidak kembali. Setelah pengiriman dimulai, SKU, tujuan, batas modal dan ID pesanan dipertahankan saat cek status. Bila respons belum pasti, periksa status pesanan yang sama. Hindari membuat pesanan pengganti.
+
+Menu **Riwayat dan pemetaan manual** terpisah dari jalur otomatis. Gunakan menu tersebut hanya untuk pekerjaan pemetaan lama. Endpoint otomatis berada di `GET /admin/api/catalog/auto`, `POST /admin/api/catalog/auto/refresh` dan `POST /admin/api/catalog/auto/change`. Perubahan memerlukan role owner dan revisi terakhir. Catatan perubahan tersimpan di log audit.

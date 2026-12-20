@@ -18,6 +18,7 @@ from sqlalchemy import text
 from app.core.database import get_engine, initialize_database_runtime
 from app.core.settings import settings
 from app.engine import auto_engine_loop
+from app.services import catalog_automation
 from app.routes import topup_routes
 from app.routes.admin_routes import router as admin_router
 
@@ -32,10 +33,14 @@ async def lifespan(_: FastAPI):
     await initialize_database_runtime()
     engine_task = asyncio.create_task(auto_engine_loop())
     app.state.engine_task = engine_task
+    catalog_task = asyncio.create_task(catalog_automation.scheduler())
+    app.state.catalog_task = catalog_task
     try:
         yield
     finally:
+        catalog_task.cancel()
         engine_task.cancel()
+        await asyncio.gather(catalog_task, return_exceptions=True)
         try:
             await engine_task
         except asyncio.CancelledError:
@@ -162,8 +167,10 @@ async def health(request: Request):
             async with get_engine().connect() as conn:
                 await conn.execute(text("SELECT provider_outcome, payment_reference FROM topup LIMIT 0"))
                 await conn.execute(text("SELECT sku FROM products LIMIT 0"))
+                await conn.execute(text("SELECT valid_until FROM catalog_auto_listings LIMIT 0"))
                 await conn.execute(text("SELECT idempotency_key FROM wallet_ledger LIMIT 0"))
-        if task is None or task.done():
+        catalog_task = getattr(request.app.state, "catalog_task", None)
+        if task is None or task.done() or catalog_task is None or catalog_task.done():
             raise RuntimeError("engine unavailable")
     except Exception:
         return JSONResponse({"status": "unavailable"}, status_code=503)
