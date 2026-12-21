@@ -1226,6 +1226,7 @@
     .hero *, .game-card, .feature-card {animation:none!important;transition:none!important}
     .hero-content {opacity:1; transform:none}
   }
+.info-notice {font-size:13px;color:#c5bfb3;line-height:1.5}.info-notice a {color:#efc771}
 </style>
 </head>
 <body>
@@ -1418,10 +1419,11 @@
       <div class="footer-col">
         <h5>Informasi</h5>
         <ul class="footer-links">
-          <li><a class="is-disabled" data-footer-page="about">Tentang Kami</a></li>
-          <li><a class="is-disabled" data-footer-page="terms">Syarat &amp; Ketentuan</a></li>
-          <li><a class="is-disabled" data-footer-page="privacy">Kebijakan Privasi</a></li>
-          <li><a href="#" data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">Hubungi kami</a></li>
+          <li><a href="/informasi/tentang">Tentang LIXAFA</a></li>
+          <li><a href="/informasi/syarat-ketentuan">Syarat &amp; Ketentuan</a></li>
+          <li><a href="/informasi/kebijakan-privasi">Kebijakan Privasi</a></li>
+          <li><a href="/informasi/pengembalian-dana">Pengaduan &amp; Pengembalian Dana</a></li>
+          <li><a href="/informasi/kontak">Hubungi Kami</a></li>
         </ul>
       </div>
       <div class="footer-col">
@@ -1554,6 +1556,7 @@
             <div class="summary-total"><span>Total bayar</span><strong id="summary_total">Rp 0</strong></div>
           </div>
           <!-- Tombol ini memanggil validasiSebelumBeli() dari topup.js -->
+          <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
           <button id="continuePaymentButton" data-needs-checkout disabled onclick="validasiSebelumBeli()" class="btn-pay-custom">
             Tinjau pesanan <i class="fas fa-chevron-right"></i>
           </button>
@@ -1705,6 +1708,7 @@
                 <input id="customer_register_email" type="email" class="form-control" autocomplete="email" placeholder="nama@email.com" maxlength="255">
                 <label for="customer_register_password">Kata sandi</label>
                 <input id="customer_register_password" type="password" class="form-control" autocomplete="new-password" placeholder="Minimal 8 karakter" minlength="8" required>
+                <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
                 <button class="auth-submit" type="submit">Buat akun</button>
               </form>
             </div>
@@ -1717,6 +1721,7 @@
             <p>Lengkapi akun Google <strong id="googleEmail"></strong> dengan nomor HP untuk pesananmu.</p>
             <label for="googlePhone">Nomor HP</label>
             <input type="tel" class="form-control" id="googlePhone" autocomplete="tel" placeholder="081234567890" maxlength="30" required>
+            <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
             <button class="auth-submit" type="submit">Buat akun dengan Google</button>
             <button type="button" class="checkout-back" id="googleCancel">Kembali</button>
           </form>
@@ -1784,7 +1789,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=37"></script>
+<script src="/web/js/topup.js?v=38"></script>
 
 <script>
 /* ===================================================

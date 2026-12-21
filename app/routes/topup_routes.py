@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 from app.services import catalog_routing, google_identity
 from app.core.settings import settings
+from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.promotions.engine import (
     PromoIdentity,
@@ -2965,14 +2966,15 @@ async def public_site_settings(request: Request) -> Dict[str, Any]:
 
 
 async def get_public_site_settings() -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
         "checkout_enabled": settings.accepts_orders,
-        "support_email": settings.support_email,
         "logo_url": settings_map.get("logo_url") or "",
         "footer_text": settings_map.get("footer_text") or "",
+        "operator_info": settings_map.get("operator_info") or "",
+        "support_email": settings_map.get("support_email") or settings.support_email or "",
     }
 
 
@@ -3191,6 +3193,48 @@ async def latest_promo_page():
     if rows:
         return RedirectResponse(url=f"/p/{rows[0][0]}", status_code=302)
     return RedirectResponse(url="/#promo", status_code=302)
+
+
+@router.get("/informasi/{slug}", response_class=HTMLResponse)
+async def information_page(slug: str):
+    if slug not in PAGES:
+        raise HTTPException(status_code=404, detail="Halaman tidak ditemukan")
+    page = (await read_information())[slug]
+    site = await get_public_site_settings()
+    name = html.escape(site["site_name"])
+    logo = html.escape(site["logo_url"] or "/web/lixafa.webp")
+    links = "".join(
+        f'<a href="/informasi/{key}" aria-current="{"page" if slug == key else "false"}">{html.escape(title)}</a>'
+        for key, (title, _) in PAGES.items()
+    )
+    blocks = []
+    for raw in page["body"].splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            blocks.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line:
+            blocks.append(f"<p>{html.escape(line)}</p>")
+    email = html.escape(site["support_email"])
+    contact = f'<a href="mailto:{email}">{email}</a>' if email else "Bantuan melalui tiket di menu akun"
+    identity = html.escape(site["operator_info"])
+    updated = "Diperbarui " + html.escape(page["updated"]) if page["updated"] else "Informasi layanan"
+    title = html.escape(page["title"])
+    return HTMLResponse(f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title} · {name}</title><style>
+    *{{box-sizing:border-box}}body{{background:#0e0e0e;color:#eeeae1;font:16px/1.72 system-ui;margin:auto;max-width:1090px;padding:0 5% 60px;overflow-wrap:anywhere}}
+    header,header a{{display:flex;align-items:center;gap:12px}}header{{justify-content:space-between;padding:22px 0;border-bottom:1px solid #363126}}
+    a,small{{color:#ecc675}}a{{text-decoration:none}}a:hover{{text-decoration:underline}}
+    main{{display:grid;grid-template-columns:220px 1fr;gap:5%;margin-top:40px}}
+    nav a{{display:block;padding:10px 14px;border-radius:10px;color:#cec7ba;font-size:14px}}
+    [aria-current=page]{{color:#ffd77b;background:#2c2519}}
+    h1,h2{{line-height:1.28}}h1{{font-size:clamp(26px,4vw,38px);margin:10px 0 22px}}h2{{margin:30px 0 8px;font-size:20px}}
+    p{{margin:0 0 14px;color:#cdc9c1}}footer{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
+    @media(max-width:740px){{main{{display:flex;flex-direction:column-reverse;margin-top:24px}}nav{{margin-top:24px}}header{{font-size:14px}}}}
+    </style></head><body><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
+    <a href="/">← Beranda</a></header><main><nav aria-label="Informasi">{links}</nav>
+    <article><small>{updated}</small><h1>{title}</h1>{''.join(blocks)}
+    <footer><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</footer></article></main></body></html>""")
 
 
 @router.get("/p/{slug}", response_class=HTMLResponse)

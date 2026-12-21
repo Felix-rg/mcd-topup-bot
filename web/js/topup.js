@@ -373,39 +373,6 @@ async function loadSiteBranding() {
     }
 }
 
-async function loadPublicPages() {
-    const pageLinks = document.querySelectorAll("[data-footer-page]");
-    if (!pageLinks.length) return;
-
-    try {
-        const res = await fetch("/api/pages");
-        if (!res.ok) throw new Error("Gagal memuat halaman informasi");
-        const data = await res.json();
-        const pages = Array.isArray(data.pages) ? data.pages : [];
-        const matchers = {
-            about: ["tentang", "about"],
-            terms: ["syarat", "ketentuan", "terms", "condition"],
-            privacy: ["privasi", "privacy", "kebijakan"]
-        };
-
-        pageLinks.forEach((link) => {
-            const key = link.dataset.footerPage;
-            const keywords = matchers[key] || [];
-            const page = pages.find((item) => {
-                const haystack = `${item.slug || ""} ${item.title || ""} ${item.page_type || ""}`.toLowerCase();
-                return keywords.some((keyword) => haystack.includes(keyword));
-            });
-
-            if (!page?.url) return;
-            link.href = safeHref(page.url) || page.url;
-            link.textContent = page.title || link.textContent.replace(" belum tersedia", "");
-            link.classList.remove("is-disabled");
-        });
-    } catch (err) {
-        console.error("Gagal memuat halaman informasi:", err);
-    }
-}
-
 function escapeHtml(value) {
     return String(value || "")
         .replace(/&/g, "&amp;")
@@ -1246,7 +1213,7 @@ document.addEventListener("DOMContentLoaded", () => {
     bindStorefrontInteractions();
     bindCustomerAuth();
     loadSiteBranding();
-    loadPublicPages();
+
     loadProducts();
     loadActivePromos();
     loadCustomerSession();

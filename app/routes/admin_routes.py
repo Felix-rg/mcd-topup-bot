@@ -16,6 +16,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException,
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.engine import (
     MAX_DIGIFLAZZ_PREPAID_STATUS_LOOKUP_AGE_DAYS,
@@ -175,6 +176,8 @@ class AdminUpdateRequest(BaseModel):
 
 
 class SiteSettingsUpdateRequest(BaseModel):
+    operator_info: Optional[str] = Field(None, max_length=600)
+    support_email: Optional[str] = Field(None, max_length=254)
     site_name: Optional[str] = None
     logo_url: Optional[str] = None
     footer_text: Optional[str] = None
@@ -2552,12 +2555,14 @@ async def delete_admin_account(
 
 @router.get("/api/site-settings")
 async def get_site_settings(_: Dict[str, Any] = Depends(_require_permission("settings:manage"))) -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
         "logo_url": settings_map.get("logo_url") or "",
         "footer_text": settings_map.get("footer_text") or "",
+        "operator_info": settings_map.get("operator_info") or "",
+        "support_email": settings_map.get("support_email") or settings.support_email or "",
     }
 
 
@@ -2566,11 +2571,13 @@ async def update_site_settings(
     payload: SiteSettingsUpdateRequest,
     admin: Dict[str, Any] = Depends(_require_permission("settings:manage")),
 ) -> Dict[str, Any]:
-    values = {
-        "site_name": payload.site_name,
-        "logo_url": payload.logo_url,
-        "footer_text": payload.footer_text,
-    }
+    if payload.support_email and not re.fullmatch(r"[^@\s?&#:]+@[^@\s?&#:]+\.[^@\s?&#:]+", payload.support_email.strip()):
+        raise HTTPException(status_code=422, detail="Periksa email bantuan.")
+    await save_site_values(payload.model_dump(), admin)
+    return {"success": True, "message": "Pengaturan website berhasil diperbarui"}
+
+
+async def save_site_values(values, admin):
     async with db_transaction() as connection:
         for key, raw_value in values.items():
             if raw_value is None:
@@ -2588,7 +2595,28 @@ async def update_site_settings(
                 {"key": key, "value": value, "updated_by": admin["username"]},
                 connection=connection,
             )
-    return {"success": True, "message": "Pengaturan website berhasil diperbarui"}
+
+
+class InformationEdit(BaseModel):
+    body: str = Field(min_length=1, max_length=30000)
+
+
+@router.get("/api/information")
+async def list_information(_: Dict[str, Any] = Depends(_require_permission("settings:manage"))):
+    return await read_information()
+
+
+@router.put("/api/information/{slug}")
+async def edit_information(
+    slug: str, payload: InformationEdit,
+    admin: Dict[str, Any] = Depends(_require_permission("settings:manage")),
+):
+    if slug not in PAGES:
+        raise HTTPException(status_code=404, detail="Halaman tidak ditemukan")
+    if not payload.body.strip():
+        raise HTTPException(status_code=422, detail="Isi halaman tidak boleh kosong.")
+    await save_site_values({"info:" + slug: payload.body}, admin)
+    return (await read_information())[slug]
 
 
 @router.post("/upload-image")

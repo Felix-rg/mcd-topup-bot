@@ -153,7 +153,7 @@ async def sitemap():
     paths = []
     if settings.is_production and settings.accepts_orders and not settings.checkout_allowed_ips:
         pages = (await topup_routes.get_public_pages())["pages"]
-        paths = ["/", "/promo/latest"] + ["/p/" + quote(page["slug"], safe="") for page in pages]
+        paths = ["/", "/promo/latest", *("/informasi/" + slug for slug in topup_routes.PAGES)] + ["/p/" + quote(page["slug"], safe="") for page in pages]
     origin = settings.app_base_url.rstrip("/")
     urls = "".join(f"<url><loc>{escape(origin + path)}</loc></url>" for path in paths)
     xml = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'

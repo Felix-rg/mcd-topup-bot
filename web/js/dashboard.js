@@ -5516,11 +5516,98 @@ window.loadApiMonitor = async function() {
     }
 };
 
+let informationPages;
+let currentInfo;
+const infoDrafts = new Map();
+
+function showInformation() {
+    const page = informationPages[currentInfo];
+    byId("info_public").href = "/informasi/" + currentInfo;
+    byId("info_body").value = infoDrafts.get(currentInfo) ?? page.body;
+    previewInformation();
+}
+
+function previewInformation() {
+    const page = informationPages[currentInfo];
+    const text = byId("info_body").value;
+    const dirty = text !== page.body;
+    if (dirty) infoDrafts.set(currentInfo, text);
+    else infoDrafts.delete(currentInfo);
+    const preview = byId("info_preview");
+    preview.replaceChildren();
+    const add = (tag, value) => {
+        const node = document.createElement(tag);
+        node.textContent = value;
+        preview.append(node);
+    };
+    add("h4", page.title);
+    for (const line of text.split("\n").map(s => s.trim()).filter(Boolean)) {
+        if (line.startsWith("## ")) add("h5", line.slice(3));
+        else add("p", line);
+    }
+    byId("info_cancel").disabled = !dirty;
+    byId("info_save").disabled = !dirty || !text.trim();
+    byId("info_status").textContent = dirty ? "Belum disimpan" : page.updated ? "Terbit " + page.updated : "Isi awal";
+    for (const option of byId("info_page").options) {
+        option.textContent = informationPages[option.value].title + (infoDrafts.has(option.value) ? " •" : "");
+    }
+}
+
+async function openInformation() {
+    const select = byId("info_page");
+    const body = byId("info_body");
+    const status = byId("info_status");
+    byId("info_warning").textContent = savedSite?.operator_info && savedSite?.support_email
+        ? "Periksa ketentuan, masa simpan data dan waktu penanganan pengaduan sebelum membuka penjualan."
+        : "Lengkapi identitas pengelola dan email bantuan di Identitas toko. Periksa masa simpan data dan waktu penanganan pengaduan.";
+    if (informationPages || select.dataset.busy) return;
+    select.dataset.busy = "1";
+    status.textContent = "Memuat halaman…";
+    try {
+        informationPages = await api("/admin/api/information");
+        for (const [slug, page] of Object.entries(informationPages)) select.add(new Option(page.title, slug));
+        select.disabled = body.disabled = false;
+        currentInfo = select.value;
+        select.onchange = () => { currentInfo = select.value; showInformation(); };
+        body.oninput = previewInformation;
+        byId("info_cancel").onclick = () => { infoDrafts.delete(currentInfo); showInformation(); };
+        byId("info_save").onclick = async () => {
+            if (!body.value.trim() || !ensurePermission("settings:manage")) return;
+            select.disabled = body.disabled = byId("info_cancel").disabled = byId("info_save").disabled = true;
+            status.textContent = "Menerbitkan…";
+            try {
+                informationPages[currentInfo] = await api("/admin/api/information/" + currentInfo, {
+                    method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({body:body.value})
+                });
+                infoDrafts.delete(currentInfo);
+                showInformation();
+                status.textContent = "Perubahan sudah terbit.";
+            } catch (error) {
+                previewInformation();
+                status.textContent = error.message || "Gagal menerbitkan. Coba lagi.";
+            } finally { select.disabled = body.disabled = false; }
+        };
+        showInformation();
+    } catch (error) {
+        status.textContent = "Gagal memuat. Klik Halaman informasi untuk mencoba lagi.";
+    } finally { delete select.dataset.busy; }
+}
+
+function switchSiteTab(info) {
+    byId("site_editor").hidden = info;
+    byId("info_editor").hidden = !info;
+    byId("site_identity_tab").setAttribute("aria-pressed", String(!info));
+    byId("site_info_tab").setAttribute("aria-pressed", String(info));
+    if (info) openInformation();
+}
+
 let savedSite, logoPreview;
 const siteInput = key => byId("site_" + key + "_input");
 const siteDefaults = "/web/lixafa.webp";
 function readSite() {
     return {
+        operator_info: siteInput("operator").value.trim(),
+        support_email: siteInput("email").value.trim(),
         site_name: siteInput("name").value.trim(),
         logo_url: siteInput("logo_url").value.trim(),
         footer_text: siteInput("footer_text").value.trim()
@@ -5558,6 +5645,8 @@ function previewSite(event) {
 }
 
 function restoreSite() {
+    siteInput("operator").value = savedSite.operator_info;
+    siteInput("email").value = savedSite.support_email;
     siteInput("name").value = savedSite.site_name;
     siteInput("logo_url").value = savedSite.logo_url;
     siteInput("footer_text").value = savedSite.footer_text;
@@ -5571,6 +5660,8 @@ window.loadSettings = async function() {
     setActiveMenu("nav-settings");
     byId("page-title").innerText = "Pengaturan website";
     byId("settings_container").style.display = "block";
+    byId("site_info_tab").onclick = () => switchSiteTab(true);
+    byId("site_identity_tab").onclick = () => switchSiteTab(false);
     if (savedSite && !byId("site_cancel").disabled) return;
     const fields = byId("site_fields");
     if (fields.dataset.busy) return;
@@ -5620,7 +5711,7 @@ window.saveSiteSettings = async function() {
         await api("/admin/api/site-settings", {
             method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
         });
-        savedSite = data;
+        savedSite = await api("/admin/api/site-settings");
         restoreSite();
         siteNotice("Pengaturan tersimpan.");
         await applyBranding();

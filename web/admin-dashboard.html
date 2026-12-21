@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
     <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="/web/css/admin.css?v=16">
+    <link rel="stylesheet" href="/web/css/admin.css?v=17">
     <link rel="stylesheet" href="/web/css/catalog-auto.css?v=1">
 </head>
 <body class="admin-body">
@@ -325,11 +325,41 @@
                 </div>
 
                 <div id="settings_container" style="display: none;">
+                    <div class="site-tabs" aria-label="Pengaturan website">
+                        <button type="button" aria-pressed="true" id="site_identity_tab">Identitas toko</button>
+                        <button type="button" aria-pressed="false" id="site_info_tab">Halaman informasi</button>
+                    </div>
+                    <section id="info_editor" hidden>
+                        <div class="info-controls">
+                            <label for="info_page">Pilih halaman</label>
+                            <select id="info_page" class="form-select" disabled></select>
+                            <a id="info_public" target="_blank" rel="noopener">Buka halaman ↗</a>
+                        </div>
+                        <p id="info_warning"></p>
+                        <div class="info-columns">
+                            <div>
+                                <label for="info_body">Isi halaman</label>
+                                <small>Awali subjudul dengan ## dan spasi. Setiap baris baru menjadi paragraf.</small>
+                                <textarea id="info_body" rows="17" maxlength="30000" disabled></textarea>
+                            </div>
+                            <div><small>PRATINJAU</small><article id="info_preview"></article></div>
+                        </div>
+                        <div class="site-actions">
+                            <span role="status" id="info_status"></span>
+                            <button type="button" class="btn btn-outline-light" id="info_cancel" disabled>Batalkan</button>
+                            <button type="button" class="btn btn-warning" id="info_save" disabled>Simpan &amp; terbitkan</button>
+                        </div>
+                    </section>
                     <form id="site_editor" class="site-editor">
                         <fieldset id="site_fields" disabled>
                             <h5>Identitas toko</h5>
                             <label for="site_name_input">Nama website</label>
                             <input required id="site_name_input" class="form-control" placeholder="LIXAFA">
+                            <label for="site_operator_input">Nama pengelola dan alamat usaha</label>
+                            <textarea id="site_operator_input" class="form-control" rows="2" maxlength="600"></textarea>
+                            <small>Ditampilkan kepada publik pada semua halaman informasi. Gunakan alamat usaha resmi.</small>
+                            <label for="site_email_input">Email bantuan dan privasi</label>
+                            <input type="email" id="site_email_input" class="form-control" maxlength="254">
                             <label for="site_logo_file_input">Logo toko</label>
                             <input type="file" id="site_logo_file_input" class="form-control" accept=".png,.jpg,.jpeg,.webp,.gif">
                             <small>PNG, JPG, WebP atau GIF hingga 5 MB. Gunakan gambar persegi.</small>
@@ -1072,6 +1102,6 @@
     <!-- Wajib untuk fungsionalitas Modal Bootstrap -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/web/js/catalog-auto.js?v=1"></script>
-    <script src="/web/js/dashboard.js?v=admin-v2"></script>
+    <script src="/web/js/dashboard.js?v=admin-v3"></script>
 </body>
 </html>
