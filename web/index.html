@@ -394,32 +394,28 @@
   }
 
   /* ===== HOW TO TOP UP ===== */
+  #cara-topup, #footer { scroll-margin-top: 68px; }
+  #cara-topup, .payment-section { padding: 32px 5%; }
+  #cara-topup .section-header, .payment-section .section-header { margin-bottom: 18px; }
   .steps-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; position: relative;
+    list-style: none; display: grid; grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 24px; padding: 0; margin: 0;
   }
-  .step-card-info {
-    background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 12px; padding: 28px 24px;
-    text-align: center; position: relative; z-index: 1;
-    transition: border-color 0.2s; margin: 8px; cursor: pointer;
-  }
-  .step-card-info:hover { border-color: var(--gold); }
+  .step-card-info { display: flex; align-items: flex-start; gap: 14px; }
   .step-num {
-    width: 36px; height: 36px; border-radius: 50%;
-    background: var(--gradient); color: var(--black); font-size: 14px; font-weight: 800;
-    display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;
+    display: grid; place-items: center; flex: 0 0 40px; height: 40px;
+    border-radius: 14px; color: var(--gold-light); font-size: 15px; font-weight: 700;
+    background: linear-gradient(140deg,#ebc16626,#ebc16606); border: 1px solid var(--border);
   }
-  .step-icon { font-size: 32px; color: var(--gold-light); margin-bottom: 14px; display: block; }
-  .step-title-info { font-size: 15px; font-weight: 700; color: #FFF; margin-bottom: 8px; }
-  .step-desc-info { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .step-card-info h3 { font-size: 15px; color: white; font-weight: 600; margin: 2px 0 5px; }
+  .step-card-info p { font-size: 13px; color: #bbb; line-height: 1.6; margin: 0; }
 
   /* ===== PAYMENT METHODS (HOME) ===== */
-  .payment-grid-home {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
-  }
+  .payment-grid-home { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 12px; }
   .payment-group {
+    overflow-wrap: anywhere;
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 12px; padding: 20px;
+    border-radius: 12px; padding: 15px;
   }
   .payment-group-title {
     font-size: 11px; font-weight: 600; color: var(--gold-light);
@@ -428,38 +424,33 @@
   .payment-logos { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .payment-logo {
     background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 8px; padding: 8px 14px;
-    font-size: 12px; font-weight: 700; color: #FFF;
+    border-radius: 8px; padding: 6px 10px; max-width: 100%; overflow-wrap: anywhere;
+    font-size: 12px; font-weight: 700; color: #eee;
     display: flex; align-items: center; gap: 6px;
   }
-  .payment-logo.dana { color: #108EE9; }
-  .payment-logo.ovo { color: #4C3494; }
-  .payment-logo.gopay { color: #00AED6; }
-  .payment-logo.shopeepay { color: #EE4D2D; }
-  .payment-logo.bca { color: #0066AE; }
-  .payment-logo.bri { color: #0B5491; }
-  .payment-logo.bni { color: #F58220; }
-  .payment-logo.mandiri { color: #003087; }
-  .payment-source-note {
-    color: var(--muted); font-size: 12px; margin-top: 14px;
+  .payment-grid-home .empty-storefront, .promo-banner-grid .empty-storefront {
+    grid-column: 1/-1; padding: 15px; font-size: 13px; border-style: solid; color: #bbb;
+    display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 12px;
   }
+  .payment-grid-home .empty-storefront .btn { margin: 0 !important; }
 
-  /* ===== PROMO BANNER ===== */
+  /* ===== PROMOS ===== */
   .promo-banner {
-    margin: 0 5% 60px;
-    background: linear-gradient(135deg, #1a1200 0%, #0d0d0d 40%, #1a0d00 100%);
-    border: 1px solid var(--border); border-radius: 16px;
-    padding: 44px 48px;
-    display: flex; align-items: center; justify-content: space-between;
-    position: relative; overflow: hidden;
+    margin: 0 5% 14px; padding: 20px 24px; gap: 16px; display: flex; align-items: center;
+    background: linear-gradient(110deg,#271d0c,#100e0a 70%); border: 1px solid var(--border); border-radius: 18px;
   }
-
+  .promo-banner > i { font-size: 28px; color: var(--gold-light); transform: rotate(-12deg); }
+  .promo-content { flex: 1; }
+  .promo-title { color: var(--gold-light); font-weight: 700; font-size: 19px; margin: 0 0 4px; }
+  .promo-desc { color: #ccc; font-size: 13px; margin: 0; }
+  .promo-banner .btn-hero-primary { font-size: 13px; padding: 12px 18px; border-radius: 12px; text-decoration: none; }
   .promo-banner-grid {
-    margin: 0 5% 60px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
+    margin: 0 5% 32px; display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr));
+    gap: 14px; overflow-wrap: anywhere;
   }
+  .promo-banner-grid:empty { display: none; }
+  .promo-banner:has(+ .promo-banner-grid:empty) { margin-bottom: 32px; }
 
   .promo-campaign-card {
     border: 1px solid var(--border);
@@ -526,31 +517,14 @@
     font-weight: 700;
     letter-spacing: 0.4px;
   }
-  .promo-banner::before {
-    content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 50%;
-    background: linear-gradient(90deg, transparent, rgba(193,155,50,0.03));
-  }
-  .promo-content { position: relative; z-index: 2; }
-  .promo-title {
-    font-size: clamp(24px, 3vw, 36px); font-weight: 800;
-    background: var(--gradient); -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent; background-clip: text;
-    margin-bottom: 8px; line-height: 1.2;
-  }
-  .promo-desc { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
-  .promo-art {
-    position: relative; z-index: 2; font-size: 100px;
-    filter: drop-shadow(0 0 30px rgba(193,155,50,0.4)); line-height: 1;
-  }
-
   /* ===== FOOTER ===== */
   footer {
     background: #090909; border-top: 1px solid var(--border);
-    padding: 50px 5% 30px;
+    padding: 30px 5% 18px; overflow-wrap: anywhere;
   }
   .footer-grid {
-    display: grid; grid-template-columns: 2fr 1fr 1fr 1fr;
-    gap: 40px; margin-bottom: 40px;
+    display: grid; grid-template-columns: 1.6fr 1fr 1fr 1.2fr;
+    gap: 24px; margin-bottom: 20px;
   }
   .footer-logo {
     display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
@@ -587,12 +561,10 @@
     font-size: 13px; font-weight: 700; color: var(--gold-light);
     margin-bottom: 16px; letter-spacing: 0.5px; text-transform: uppercase;
   }
-  .footer-links { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .footer-links { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
   .footer-links a { color: var(--muted); text-decoration: none; font-size: 13px; transition: color 0.2s; cursor: pointer; }
   .footer-links a:hover { color: var(--gold-light); }
-  .footer-links a.is-disabled {
-    cursor: not-allowed; opacity: .58;
-  }
+  .footer-links a.is-disabled { cursor: not-allowed; opacity: .85; }
   .footer-links a.is-disabled:hover { color: var(--muted); }
 
   .footer-payment-logos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
@@ -943,7 +915,29 @@
     border-radius: 16px;
   }
   #modalCekPesanan .modal-header { border-color: var(--border); background: var(--charcoal); border-radius: 15px 15px 0 0; }
-  #modalCekPesanan .modal-title { color: var(--gold-light); }
+  #modalCekPesanan .modal-title { color: var(--gold-light); font-size: 18px; }
+  #modalCekPesanan .modal-dialog { --bs-modal-width: 460px; }
+  #modalCekPesanan .modal-body { padding: 20px; }
+  #trackingForm label { font-weight: 600; font-size: 14px; }
+  .tracking-fields { display: flex; gap: 8px; margin: 8px 0 10px; }
+  .tracking-fields input { min-width: 0; flex: 1; height: 46px; font-size: 16px; }
+  .tracking-fields input:not(:focus) { text-overflow: ellipsis; }
+  .tracking-fields button { padding-inline: 18px; font-size: 14px; border-radius: 10px; }
+  .tracking-fields button[aria-disabled="true"] { opacity: .65; cursor: wait; }
+  #trackingHint { color: #bbb; font-size: 13px; line-height: 1.6; margin: 0; }
+  #modalCekPesanan .form-control::placeholder, .storefront-search input::placeholder { color: #aaa; opacity: 1; font-size: 14px; }
+  #hasil_cek_pesanan { overflow-wrap: anywhere; font-size: 14px; }
+  #hasil_cek_pesanan .text-muted, #customerAccountModal .text-muted { color: #bbb !important; }
+  #hasil_cek_pesanan .text-danger { color: #ff9797 !important; }
+  #hasil_cek_pesanan code { color: var(--gold-light); white-space: normal; }
+  #hasil_cek_pesanan .small > .d-flex { gap: 12px; }
+  #hasil_cek_pesanan .small > .d-flex > :first-child { flex-shrink: 0; }
+  #hasil_cek_pesanan .small > .d-flex > :last-child { text-align: right; min-width: 0; }
+  @media(max-width: 380px) {
+    .tracking-fields { flex-direction: column; }
+    .tracking-fields input { flex: auto; }
+    .tracking-fields button { min-height: 42px; }
+  }
   #modalCekPesanan .form-control {
     background: rgba(255,255,255,0.04) !important; border: 1px solid var(--border) !important;
     color: var(--body-text) !important; border-radius: 8px !important;
@@ -1010,6 +1004,14 @@
     color: #f2f3f8 !important;
     border: 1px solid rgba(193,155,50,0.35) !important;
   }
+  .swal2-popup.promo-welcome-popup { width: min(100%,420px); border-radius: 20px; overflow-wrap: anywhere; }
+  .promo-welcome-popup .swal2-title { font-size: 19px; line-height: 1.35; padding: 20px 18px 0; }
+  .promo-welcome-popup .swal2-html-container { padding: 14px 16px 0; margin: 0; }
+  .promo-welcome-popup .swal2-actions { margin: 8px 12px 0; gap: 8px; }
+  .promo-welcome-popup .swal2-actions button { border-radius: 12px; min-height: 44px; margin: 0; font-size: 14px; }
+  .promo-welcome-popup .swal2-actions .swal2-cancel { background: #303030; }
+  .promo-welcome-popup .promo-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  #promoSlideDots { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: center; gap: 10px; order: -1; padding: 5px; }
   .swal2-title { color: #f6f7fb !important; }
   .swal2-html-container { color: #c0c7d3 !important; }
   .swal2-confirm {
@@ -1036,7 +1038,7 @@
 
   /* ===== SCROLL TO TOP ===== */
   .scroll-top {
-    position: fixed; bottom: 24px; left: 24px; z-index: 999;
+    position: fixed; bottom: 16px; right: 14px; z-index: 999;
     width: 44px; height: 44px; border-radius: 50%;
     background: var(--gradient); color: var(--black);
     border: none; font-size: 16px; cursor: pointer;
@@ -1088,12 +1090,25 @@
     .hero-content { max-width: 100%; }
     .features-grid { grid-template-columns: repeat(2, 1fr); }
     .payment-grid-home { grid-template-columns: 1fr; }
-    .footer-grid { grid-template-columns: 1fr 1fr; }
+    .footer-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 12px; }
+    .footer-grid > :first-child, .footer-grid > :last-child { grid-column: 1/-1; }
+    .footer-col h5 { margin-bottom: 8px; font-size: 12px; }
+    .footer-tagline { margin-bottom: 6px; }
+    .footer-links a { display: inline-block; padding: 4px 0; }
+    .footer-links { gap: 4px; }
+    .promo-banner { flex-wrap: wrap; padding: 18px; gap: 12px; }
+    .promo-banner .btn-hero-primary { flex: 0 0 100%; justify-content: center; }
+    .promo-banner .promo-content { min-width: 70%; }
+    #cara-topup, .payment-section { padding-block: 24px; }
+    .steps-grid { gap: 18px; }
+    .step-card-info { position: relative; }
+    .step-card-info:not(:last-child)::after {
+      content: ""; position: absolute; left: 20px; top: 45px; bottom: -13px;
+      border-left: 1px dashed #ebc16655;
+    }
     .storefront-toolbar { grid-template-columns: 1fr; }
     .category-filter-bar { justify-content: flex-start; }
-    .promo-banner { flex-direction: column; gap: 20px; padding: 30px 24px; }
     .promo-banner-grid { grid-template-columns: 1fr; }
-    .promo-art { font-size: 60px; align-self: flex-end; }
     .steps-grid { grid-template-columns: 1fr; }
     #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
     .order-container { padding: 16px 4% 50px; }
@@ -1101,10 +1116,8 @@
   }
   @media (max-width: 480px) {
     .features-grid { grid-template-columns: 1fr; }
-    .footer-grid { grid-template-columns: 1fr; }
+
     #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
-    .promo-banner { margin: 0 4% 42px; padding: 24px 18px; }
-    .promo-banner-grid { margin: 0 4% 42px; }
     .payment-option-txn { align-items: flex-start; gap: 10px; padding: 12px; }
     .payment-option-right-txn { gap: 7px; }
     .payment-option-fee { white-space: normal; text-align: right; }
@@ -1201,12 +1214,12 @@
     <i class="fas fa-search"></i> Cek Pesanan
   </a>
   <a class="mobile-nav-link" href="#" data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="closeMobileNav(); loadCustomerAccount()">
-    <i class="fas fa-user-circle"></i> Akun Customer
+    <i class="fas fa-user-circle"></i> Akun saya
   </a>
 </div>
 
 <!-- ===== SCROLL TO TOP ===== -->
-<button class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})">
+<button aria-label="Kembali ke atas" class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})">
   <i class="fas fa-chevron-up"></i>
 </button>
 
@@ -1278,7 +1291,7 @@
     <div class="storefront-toolbar">
       <div class="storefront-search">
         <i class="fas fa-search"></i>
-        <input type="search" id="productSearchInput" placeholder="Cari game, provider, voucher, atau produk..." aria-label="Cari produk">
+        <input type="search" id="productSearchInput" placeholder="Cari game, pulsa, voucher" aria-label="Cari produk">
       </div>
       <div class="category-filter-bar" id="categoryFilterBar" role="group" aria-label="Filter kategori produk"></div>
     </div>
@@ -1288,62 +1301,41 @@
 
   <!-- CARA TOP UP -->
   <section class="section section-alt" id="cara-topup">
-    <div class="section-header">
-      <div>
-        <h2 class="section-title">Cara Top Up</h2>
-        <p style="color:var(--muted);font-size:13px;margin-top:4px;">3 langkah mudah untuk top up</p>
-      </div>
-    </div>
-    <div class="steps-grid" style="position:relative;">
-      <div class="step-card-info">
-        <div class="step-num">1</div>
-        <span class="step-icon"><i class="fas fa-gamepad"></i></span>
-        <div class="step-title-info">Pilih Game</div>
-        <div class="step-desc-info">Pilih game dan nominal top up yang kamu inginkan.</div>
-      </div>
-      <div style="position:absolute;top:50%;left:calc(33.33% - 2px);z-index:10;transform:translateY(-50%);color:var(--gold);font-size:22px;pointer-events:none;">
-        <i class="fas fa-chevron-right"></i>
-      </div>
-      <div class="step-card-info">
-        <div class="step-num">2</div>
-        <span class="step-icon"><i class="fas fa-keyboard"></i></span>
-        <div class="step-title-info">Masukkan ID</div>
-        <div class="step-desc-info">Masukkan ID game kamu dengan benar.</div>
-      </div>
-      <div style="position:absolute;top:50%;left:calc(66.66% - 2px);z-index:10;transform:translateY(-50%);color:var(--gold);font-size:22px;pointer-events:none;">
-        <i class="fas fa-chevron-right"></i>
-      </div>
-      <div class="step-card-info">
-        <div class="step-num">3</div>
-        <span class="step-icon"><i class="fas fa-wallet"></i></span>
-        <div class="step-title-info">Pembayaran</div>
-        <div class="step-desc-info">Pilih metode pembayaran dan top up selesai.</div>
-      </div>
-    </div>
+    <div class="section-header"><h2 class="section-title">Cara top up</h2></div>
+    <ol class="steps-grid">
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">01</span>
+        <div><h3>Pilih produk</h3><p>Cari game, pulsa, atau voucher yang kamu butuhkan.</p></div>
+      </li>
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">02</span>
+        <div><h3>Cek tujuan dan nominal</h3><p>Masukkan ID akun atau nomor HP, lalu pilih nominal.</p></div>
+      </li>
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">03</span>
+        <div><h3>Bayar dan lacak</h3><p>Cek total sebelum bayar. Simpan ID pesanan untuk melacak statusnya.</p></div>
+      </li>
+    </ol>
   </section>
 
   <!-- PAYMENT METHODS -->
-  <section class="section">
+  <section class="section payment-section">
     <div class="section-header">
-      <h2 class="section-title">Metode Pembayaran</h2>
+      <h2 class="section-title">Metode pembayaran</h2>
     </div>
     <div class="payment-grid-home" id="homepagePaymentChannels" aria-live="polite">
       <div class="empty-storefront">Memuat metode pembayaran aktif...</div>
     </div>
-    <p class="payment-source-note">Metode pembayaran mengikuti channel aktif dari sistem pembayaran.</p>
   </section>
 
-  <!-- PROMO BANNER -->
-  <div class="promo-banner" id="promo">
+  <section class="promo-banner" id="promo" aria-labelledby="promoHeading">
+    <i class="bi bi-ticket-perforated" aria-hidden="true"></i>
     <div class="promo-content">
-      <div class="promo-title">Promo Spesial<br>Setiap Hari</div>
-      <p class="promo-desc">Cek voucher dan campaign aktif yang sedang tersedia di LIXAFA.</p>
-      <button class="btn-hero-primary" onclick="window.location.href='/promo/latest'">
-        Lihat Promo <i class="fas fa-arrow-right"></i>
-      </button>
+      <h2 class="promo-title" id="promoHeading">Promo LIXAFA</h2>
+      <p class="promo-desc" id="promoSummary">Cek syarat dan masa berlaku voucher sebelum bayar.</p>
     </div>
-    <div class="promo-art">%</div>
-  </div>
+    <a class="btn-hero-primary" href="/promo/latest">Lihat promo <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
+  </section>
 
   <div class="promo-banner-grid" id="promoCampaignGrid" aria-live="polite"></div>
 
@@ -1361,10 +1353,10 @@
       <div class="footer-col">
         <h5>Menu</h5>
         <ul class="footer-links">
-          <li><a onclick="scrollToSection('home')">Beranda</a></li>
-          <li><a onclick="scrollToSection('cara-topup')">Cara Top Up</a></li>
+          <li><a href="#home">Beranda</a></li>
+          <li><a href="#cara-topup">Cara Top Up</a></li>
           <li><a href="/promo/latest">Promo</a></li>
-          <li><a data-bs-toggle="modal" data-bs-target="#modalCekPesanan">Bantuan / Cek Pesanan</a></li>
+          <li><a href="#" data-bs-toggle="modal" data-bs-target="#modalCekPesanan">Cek pesanan</a></li>
         </ul>
       </div>
       <div class="footer-col">
@@ -1373,11 +1365,11 @@
           <li><a class="is-disabled" data-footer-page="about">Tentang Kami</a></li>
           <li><a class="is-disabled" data-footer-page="terms">Syarat &amp; Ketentuan</a></li>
           <li><a class="is-disabled" data-footer-page="privacy">Kebijakan Privasi</a></li>
-          <li><a data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">Hubungi Kami via Support</a></li>
+          <li><a href="#" data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">Hubungi kami</a></li>
         </ul>
       </div>
       <div class="footer-col">
-        <h5>Metode Pembayaran</h5>
+        <h5>Metode pembayaran</h5>
         <div class="footer-payment-logos" id="footerPaymentChannels" aria-live="polite">
           <span class="fp-logo">Memuat channel aktif...</span>
         </div>
@@ -1625,32 +1617,35 @@
      MODAL: Cek Pesanan
      (ID dipertahankan untuk topup.js)
      ======================================== -->
-<div class="modal fade" id="modalCekPesanan" tabindex="-1">
+<div class="modal fade" id="modalCekPesanan" tabindex="-1" aria-labelledby="trackingTitle" data-bs-theme="dark">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header border-secondary">
-        <h5 class="modal-title fw-bold"><i class="bi bi-search text-warning"></i> Lacak Pesanan</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <h2 id="trackingTitle" class="modal-title fw-bold">Cek pesanan</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
       </div>
       <div class="modal-body">
-        <p class="small text-muted mb-3">Masukkan Order ID untuk mengecek status pesanan kamu. Order dari akun customer dapat dicek setelah login.</p>
-        <div class="input-group mb-3">
-          <input type="text" id="input_cek_pesanan" class="form-control" placeholder="Contoh: ID-XXX">
-          <button class="btn btn-warning fw-bold" onclick="cekStatusPesanan()">Cari</button>
-        </div>
-        <div id="hasil_cek_pesanan" class="d-none mt-3 p-3 rounded"></div>
+        <form id="trackingForm">
+          <label for="input_cek_pesanan">ID pesanan</label>
+          <div class="tracking-fields">
+            <input type="text" id="input_cek_pesanan" class="form-control" placeholder="Tempel ID pesanan" aria-describedby="trackingHint" spellcheck="false" autocapitalize="none" autocomplete="off" required>
+            <button type="submit" class="btn btn-warning">Cari</button>
+          </div>
+          <p id="trackingHint">Salin ID dari detail pesanan. Kalau kamu membeli lewat akun, masuk dulu ke akun yang sama.</p>
+        </form>
+        <div id="hasil_cek_pesanan" class="d-none mt-3 p-3" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>
 </div>
 
 
-<!-- MODAL: Akun Customer -->
+<!-- MODAL: Akun saya -->
 <div class="modal fade" id="customerAccountModal" tabindex="-1">
   <div class="modal-dialog modal-xl modal-dialog-scrollable">
     <div class="modal-content">
       <div class="modal-header border-secondary">
-        <h5 class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"></i> Akun Customer</h5>
+        <h5 class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"></i> Akun saya</h5>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
       <div class="modal-body">
@@ -1740,7 +1735,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=35"></script>
+<script src="/web/js/topup.js?v=36"></script>
 
 <script>
 /* ===================================================
@@ -1872,7 +1867,9 @@ window.addEventListener('scroll', () => {
   if (y > 20) navbar.classList.add('scrolled');
   else navbar.classList.remove('scrolled');
   const btn = document.getElementById('scrollTop');
-  if (y > 400) btn.classList.add('show');
+  const footer = document.getElementById('footer');
+  const footerVisible = footer.offsetHeight && footer.getBoundingClientRect().top < window.innerHeight;
+  if (y > 400 && !footerVisible) btn.classList.add('show');
   else btn.classList.remove('show');
 
   if (document.getElementById('home-view')?.style.display !== 'none') {
@@ -1966,7 +1963,7 @@ async function showPromoWelcomePopup() {
         ? `<img src="${safeImage}" alt="${safeTitle}" style="width:100%;max-height:110px;object-fit:cover;border-radius:10px;border:1px solid rgba(193,155,50,0.25);margin-bottom:8px;" />`
         : '';
 
-      return `<div class="promo-slide" data-index="${idx}" style="display:${idx === 0 ? 'block' : 'none'};text-align:left;padding:12px;border:1px solid rgba(193,155,50,0.22);border-radius:12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">${imageSection}<div style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(235,193,102,0.18);color:#EBC166;font-size:11px;font-weight:700;margin-bottom:6px;">${safeBadge}</div><div style="font-size:15px;font-weight:700;color:#f6f7fb;line-height:1.35;">${safeTitle}</div><div style="font-size:12px;color:#c6ceda;line-height:1.55;margin-top:4px;">${safeDesc}</div></div>`;
+      return `<div class="promo-slide" data-index="${idx}" style="display:${idx === 0 ? 'block' : 'none'};text-align:left;padding:12px;border:1px solid rgba(193,155,50,0.22);border-radius:12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">${imageSection}<div style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(235,193,102,0.18);color:#EBC166;font-size:11px;font-weight:700;margin-bottom:6px;">${safeBadge}</div>${singleMode ? '' : `<div style="font-size:15px;font-weight:700;color:#f6f7fb;line-height:1.35;">${safeTitle}</div>`}<div style="font-size:12px;color:#c6ceda;line-height:1.55;margin-top:4px;">${safeDesc}</div></div>`;
     }).join('');
 
     const dotsHtml = popupPromos.map((_, idx) =>
@@ -1974,7 +1971,7 @@ async function showPromoWelcomePopup() {
     ).join('');
 
     const sliderNavHtml = popupPromos.length > 1
-      ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;"><button type="button" id="promoSlidePrev" class="btn btn-sm btn-outline-warning">Sebelumnya</button><div id="promoSlideDots" style="display:flex;align-items:center;gap:7px;">${dotsHtml}</div><button type="button" id="promoSlideNext" class="btn btn-sm btn-outline-warning">Berikutnya</button></div>`
+      ? `<div class="promo-navigation"><button type="button" id="promoSlidePrev" class="btn btn-sm btn-outline-warning">Sebelumnya</button><div id="promoSlideDots">${dotsHtml}</div><button type="button" id="promoSlideNext" class="btn btn-sm btn-outline-warning">Berikutnya</button></div>`
       : '';
 
     const result = await Swal.fire({

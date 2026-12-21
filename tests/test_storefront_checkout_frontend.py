@@ -38,6 +38,54 @@ class StorefrontCheckoutFrontendTests(unittest.TestCase):
                 f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
             )
 
+    def test_tracking_ignores_stale_response_and_rejects_non_ids(self):
+        self._run_node(
+            """
+            const vm = require("vm");
+            const fs = require("fs");
+            const input = {value: "https://example.com", focus() {}};
+            const button = {
+                setAttribute() { this.busy = true; },
+                removeAttribute() { this.busy = false; }
+            };
+            const result = {
+                classList: {add() {}, remove() {}},
+                replaceChildren() { this.innerHTML = ""; }
+            };
+            const pending = [];
+            const context = vm.createContext({
+                window: {}, localStorage, AbortController, console,
+                document: {
+                    ...document,
+                    getElementById: id => id === "input_cek_pesanan" ? input : result,
+                    querySelector: () => button,
+                },
+                fetch: (url, options) => new Promise(resolve => {
+                    pending.push({url, signal: options.signal, resolve});
+                })
+            });
+            vm.runInContext(fs.readFileSync("web/js/topup.js", "utf8"), context);
+            (async () => {
+                await context.cekStatusPesanan();
+                assert.strictEqual(pending.length, 0);
+                input.value = "  first  ";
+                const first = context.cekStatusPesanan();
+                assert.strictEqual(pending[0].url, "/topup/first");
+                assert(button.busy);
+                input.value = "second";
+                const second = context.cekStatusPesanan();
+                assert(pending[0].signal.aborted);
+                pending[1].resolve({ok: false, json: async () => ({detail: "second <b>"})});
+                await second;
+                assert(result.innerHTML.includes("second &lt;b&gt;"));
+                pending[0].resolve({ok: false, json: async () => ({detail: "first"})});
+                await first;
+                assert(result.innerHTML.includes("second"));
+                assert(!button.busy);
+            })().catch(error => { console.error(error); process.exitCode = 1; });
+            """
+        )
+
     def test_01_apply_is_disabled_while_quote_is_loading(self):
         self._run_node(
             """

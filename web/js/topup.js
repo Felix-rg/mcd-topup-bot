@@ -320,6 +320,8 @@ function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang d
         document.getElementById("continuePaymentButton").textContent = "Pembelian sedang ditutup";
         document.getElementById("heroAction").textContent = "Lihat katalog";
         document.getElementById("footerPaymentChannels").textContent = "Pembayaran sedang ditutup";
+        document.getElementById("homepagePaymentChannels").innerHTML =
+            '<div class="empty-storefront">Pembayaran sedang ditutup. Kamu masih bisa mengecek pesanan sebelumnya.</div>';
     } else {
         loadPaymentChannels();
     }
@@ -996,7 +998,7 @@ window.trackOrderFromAccount = function(orderId) {
     if (accountModal) accountModal.hide();
     const input = document.getElementById("input_cek_pesanan");
     if (input) input.value = orderId;
-    const modal = new bootstrap.Modal(document.getElementById("modalCekPesanan"));
+    const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("modalCekPesanan"));
     modal.show();
     cekStatusPesanan();
 }
@@ -1041,6 +1043,21 @@ function handleCheckoutIdentityChange() {
 }
 
 function bindStorefrontInteractions() {
+    const trackingInput = document.getElementById("input_cek_pesanan");
+    const trackingModal = document.getElementById("modalCekPesanan");
+    document.getElementById("trackingForm")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!trackingRequest) cekStatusPesanan();
+    });
+    trackingInput?.addEventListener("input", clearTrackingResult);
+    trackingModal?.addEventListener("shown.bs.modal", () => {
+        if (!trackingInput.value) trackingInput.focus();
+    });
+    trackingModal?.addEventListener("hidden.bs.modal", () => {
+        clearTrackingResult();
+        trackingInput.value = "";
+    });
+
     const promoGrid = document.getElementById("promoCampaignGrid");
     promoGrid?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-promo-index]");
@@ -1192,8 +1209,12 @@ function renderPromoCampaigns() {
     const container = document.getElementById("promoCampaignGrid");
     if (!container) return;
 
+    const summary = document.getElementById("promoSummary");
+    if (summary) summary.textContent = activePromos.length
+        ? "Cek syarat dan masa berlaku voucher sebelum bayar."
+        : "Belum ada promo aktif. Cek lagi nanti, ya.";
     if (!activePromos.length) {
-        container.innerHTML = `<div class="empty-storefront">Belum ada promo aktif yang ditampilkan saat ini.</div>`;
+        container.replaceChildren();
         return;
     }
 
@@ -2909,25 +2930,44 @@ window.batalkanTransaksi = function() {
 }
 
 // FITUR CEK PESANAN
-async function cekStatusPesanan() {
-    const identifier = document.getElementById("input_cek_pesanan").value.trim();
-    const resultBox = document.getElementById("hasil_cek_pesanan");
+let trackingRequest = null;
 
-    if (!identifier) {
-        alert("Masukkan Order ID terlebih dahulu.");
+function clearTrackingResult() {
+    trackingRequest?.abort();
+    trackingRequest = null;
+    const result = document.getElementById("hasil_cek_pesanan");
+    result.classList.add("d-none");
+    result.replaceChildren();
+    document.querySelector("#trackingForm button").removeAttribute("aria-disabled");
+}
+
+async function cekStatusPesanan() {
+    const input = document.getElementById("input_cek_pesanan");
+    const identifier = input.value.trim();
+    const resultBox = document.getElementById("hasil_cek_pesanan");
+    clearTrackingResult();
+    resultBox.classList.remove("d-none");
+    if (!identifier || /[\s/?#]/.test(identifier) || /^\.{1,2}$/.test(identifier)) {
+        resultBox.textContent = "Cek lagi ID pesananmu. Salin ID saja, tanpa spasi atau alamat web.";
+        input.focus();
         return;
     }
 
-    // Kasih efek loading biar keren
-    resultBox.classList.remove("d-none");
-    resultBox.innerHTML = `<div class="text-center"><div class="spinner-border text-warning spinner-border-sm"></div> Mencari data...</div>`;
-
+    const request = new AbortController();
+    trackingRequest = request;
+    const submit = document.querySelector("#trackingForm button");
+    submit.setAttribute("aria-disabled", "true");
+    resultBox.textContent = "Mencari pesanan…";
     try {
-        const response = await fetch(`/topup/${identifier}`, { headers: orderAccessHeaders(identifier) });
+        const response = await fetch(`/topup/${encodeURIComponent(identifier)}`, {
+            headers: orderAccessHeaders(identifier),
+            signal: request.signal,
+        });
         const data = await response.json();
+        if (trackingRequest !== request) return;
 
         if (!response.ok) {
-            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"></i> ${escapeHtml(data.detail || "Pesanan tidak ditemukan")}</div>`;
+            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"></i> ${escapeHtml(typeof data.detail === "string" ? data.detail : "Pesanan tidak ditemukan. Cek lagi ID pesananmu.")}</div>`;
             return;
         }
 
@@ -2935,12 +2975,13 @@ async function cekStatusPesanan() {
         let badgeColor = "bg-secondary";
         let statusText = data.status;
         
-        if (statusText === "SUCCESS") badgeColor = "bg-success";
-        else if (statusText === "UNPAID") badgeColor = "bg-danger";
+        if (statusText === "SUCCESS") { badgeColor = "bg-success"; statusText = "Berhasil"; }
+        else if (statusText === "UNPAID") { badgeColor = "bg-danger"; statusText = "Belum dibayar"; }
         else if (statusText === "PAID" || statusText === "PROCESSING") {
             badgeColor = "bg-warning text-dark";
-            statusText = "DIPROSES";
-        } else if (statusText === "FAILED") badgeColor = "bg-dark border border-danger text-danger";
+            statusText = "Diproses";
+        } else if (statusText === "FAILED") { badgeColor = "bg-danger"; statusText = "Gagal"; }
+        else if (statusText === "EXPIRED") statusText = "Kedaluwarsa";
 
         const timeline = Array.isArray(data.timeline) ? data.timeline : [];
         const timelineHtml = timeline.length ? `
@@ -2963,7 +3004,7 @@ async function cekStatusPesanan() {
                 <span class="badge ${badgeColor}">${escapeHtml(statusText || "-")}</span>
             </div>
             <div class="small">
-                <div class="d-flex justify-content-between mb-1"><span class="text-muted">Order ID</span><code>${escapeHtml(data.id || "-")}</code></div>
+                <div class="d-flex justify-content-between mb-1"><span class="text-muted">ID pesanan</span><code>${escapeHtml(data.id || "-")}</code></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Produk</span><strong>${escapeHtml(data.product_name || data.nominal_name || "-")}</strong></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Target</span><span>${escapeHtml(data.target_id || "-")}</span></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Metode</span><span>${escapeHtml(data.payment_name || data.payment_method || "-")}</span></div>
@@ -2986,7 +3027,12 @@ async function cekStatusPesanan() {
         resultBox.innerHTML = htmlResult;
 
     } catch (error) {
-        resultBox.innerHTML = `<div class="text-danger fw-bold">Gagal menghubungi server.</div>`;
+        if (trackingRequest === request) resultBox.textContent = "Status belum bisa dimuat. Coba lagi sebentar.";
+    } finally {
+        if (trackingRequest === request) {
+            trackingRequest = null;
+            submit.removeAttribute("aria-disabled");
+        }
     }
 }
 
