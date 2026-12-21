@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from html import escape
 from urllib.parse import quote
 import time
@@ -18,7 +19,7 @@ from sqlalchemy import text
 from app.core.database import get_engine, initialize_database_runtime
 from app.core.settings import settings
 from app.engine import auto_engine_loop
-from app.services import catalog_automation
+from app.services import catalog_automation, media
 from app.routes import topup_routes
 from app.routes.admin_routes import router as admin_router
 
@@ -133,7 +134,15 @@ async def storefront_guard(request: Request, call_next):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
-    if not path.startswith("/web/"):
+    if response.status_code in (200, 304) and re.fullmatch(
+        r"/web/(?:promo-card/|uploads/admin/(?:promos|products|logos|content)/)[0-9a-f]{32}\.(?:png|jpe?g|webp|gif)", path
+    ):
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif response.status_code in (200, 304) and path == "/web/lixafa.webp":
+        response.headers["Cache-Control"] = "public, max-age=604800"
+    elif response.status_code in (200, 304) and path.startswith(("/web/js/", "/web/css/")):
+        response.headers["Cache-Control"] = "public, max-age=86400" if request.query_params.get("v") else "no-cache"
+    elif not path.startswith("/web/"):
         response.headers["Cache-Control"] = "no-store"
     if path.startswith(("/admin", "/api/", "/topup/", "/web/", "/health")) or not settings.accepts_orders or settings.checkout_allowed_ips:
         response.headers["X-Robots-Tag"] = "noindex"
@@ -204,6 +213,11 @@ def admin_login_page() -> FileResponse:
 @app.get("/admin-dashboard")
 def admin_dashboard_page() -> FileResponse:
     return FileResponse(WEB / "admin-dashboard.html")
+
+
+@app.get("/web/promo-card/{filename}", include_in_schema=False)
+def promo_card(filename: str) -> FileResponse:
+    return FileResponse(media.promo_preview(filename))
 
 
 app.mount("/web", StaticFiles(directory=WEB), name="web")

@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
 from app.services import catalog_routing, google_identity
 from app.core.settings import settings
+from app.services.media import promo_card_url
 from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.promotions.engine import (
@@ -762,6 +763,7 @@ def _public_promo_dict(row: Any) -> Dict[str, Any]:
         "resolved_cta_url": _normalize_public_cta_url(row[6], allow_external=allow_external_cta),
         "allow_external_cta": allow_external_cta,
         "image_url": row[7] or "",
+        "card_image_url": promo_card_url(row[7] or ""),
         "rule_type": row[8] or "content",
         "target_scope": row[9] or "all",
         "target_value": row[10] or "",
@@ -3069,9 +3071,9 @@ async def latest_promo_page():
             allow_external_cta = bool(promo.get("allow_external_cta"))
             promo_cta_href = html.escape(_promo_cta_href(promo_cta_value, allow_external=allow_external_cta))
             promo_cta_attrs = ' target="_blank" rel="noopener"' if _promo_cta_is_external(promo_cta_value, allow_external=allow_external_cta) else ""
-            promo_image = promo.get("image_url") or ""
+            promo_image = promo.get("card_image_url") or promo.get("image_url") or ""
             image_html = (
-                f'<img src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
+                f'<img width="800" height="400" loading="lazy" decoding="async" src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
                 if promo_image
                 else '<div class="promo-art-fallback">%</div>'
             )
@@ -3136,7 +3138,7 @@ async def latest_promo_page():
                 .hero-copy {{ margin:0; max-width:700px; color:var(--muted); font-size:17px; line-height:1.7; }}
                 .promo-grid {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; margin-top:24px; }}
                 .promo-card {{ border:1px solid var(--line); border-radius:18px; overflow:hidden; background:linear-gradient(160deg, rgba(255,255,255,.055), rgba(0,0,0,.18)); }}
-                .promo-cover {{ width:100%; aspect-ratio:16/8; object-fit:cover; display:block; }}
+                .promo-cover {{ width:100%; height:auto; aspect-ratio:16/8; object-fit:cover; display:block; }}
                 .promo-art-fallback {{ width:100%; aspect-ratio:16/8; display:flex; align-items:center; justify-content:center; font-size:72px; font-weight:900; color:var(--accent-a); background:linear-gradient(135deg, rgba(235,193,102,.16), rgba(255,255,255,.04)); }}
                 .promo-card-body {{ padding:18px; }}
                 .promo-chip-row {{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }}

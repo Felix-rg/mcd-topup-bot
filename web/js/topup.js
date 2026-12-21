@@ -13,6 +13,7 @@ const MAX_STORED_ORDER_ACCESS_TOKENS = 10;
 let checkoutIdempotencyKey = "";
 let confirmModal;
 let activePromos = [];
+let initialPromos;
 let appliedPromoCode = null;
 let customerToken = localStorage.getItem("customer_token") || "";
 let currentCustomer = null;
@@ -362,6 +363,7 @@ async function loadSiteBranding() {
                     element.classList.remove("has-image");
                 }, { once: true });
                 img.alt = "";
+                img.width = img.height = 256;
                 img.src = logoUrl;
                 element.appendChild(img);
             } else {
@@ -417,7 +419,7 @@ function derivePaymentChannelLoadState({ loading = false, error = "", channels =
 
 function paymentIconLabel(channel) {
     const code = normalizePaymentCode(channel.code);
-    if (code === "WALLET") return `<i class="fas fa-wallet"></i> Wallet`;
+    if (code === "WALLET") return `<i class="fas fa-wallet"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 9V6H3v14h18v-4M3 6l15-4v4M22 11h-6v4h6z"/></svg></i> Wallet`;
     return escapeHtml(code);
 }
 
@@ -543,7 +545,7 @@ function renderPaymentChannels() {
             <div class="payment-group-title-txn">Promo Gratis</div>
             <div class="payment-option-txn active" role="status" aria-label="Promo gratis, pembayaran tidak diperlukan">
                 <div class="payment-option-left-txn">
-                    <span class="payment-option-logo-txn"><i class="fas fa-gift"></i> FREE</span>
+                    <span class="payment-option-logo-txn"><i class="fas fa-gift"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 21V8C2 8 6-3 12 8c6-11 10 0 0 0"/></svg></i> FREE</span>
                     <div class="payment-option-copy">
                         <span style="font-size:12px;">Promo Gratis</span>
                         <small class="payment-option-note">Tidak perlu pembayaran Tripay</small>
@@ -1215,7 +1217,7 @@ document.addEventListener("DOMContentLoaded", () => {
     loadSiteBranding();
 
     loadProducts();
-    loadActivePromos();
+    initialPromos = loadActivePromos();
     loadCustomerSession();
     loadStorefrontStats();
     syncCheckoutControls();
@@ -1687,7 +1689,7 @@ function renderProviderCard(provider) {
     return `
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="game-card" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
-                ${heroImage ? `<img loading="lazy" src="${escapeHtml(heroImage)}" alt="">`
+                ${heroImage ? `<img width="160" height="160" loading="lazy" decoding="async" src="${escapeHtml(heroImage)}" alt="">`
                     : `<span class="provider-initials" aria-hidden="true">${escapeHtml((provider.name || "L").split(/\s+/).slice(0, 3).map(word => word[0]).join("").toUpperCase())}</span>`}
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
@@ -1857,6 +1859,9 @@ function resetCheckoutState() {
 window.resetCheckoutState = resetCheckoutState;
 
 function showHome() {
+    document.getElementById("order-view").classList.remove("active");
+    document.getElementById("home-view").classList.add("active");
+    if (typeof setActiveNavSection === "function") setActiveNavSection("home");
     document.getElementById("order-view").style.display = "none";
     document.getElementById("home-view").style.display = "block";
     resetCheckoutState();
@@ -2885,10 +2890,10 @@ function showStatusResult(status, orderData = {}) {
             html: `
                 ${renderPaymentGuide(orderData)}
                 <button onclick="updateStatusRealtime()" class="btn btn-warning rounded-pill px-4 py-2 mt-3 fw-bold w-100">
-                    <i class="bi bi-arrow-repeat"></i> Cek Status
+                    <i class="bi bi-arrow-repeat"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 0 1 17-3M20 3v5h-5M21 13a9 9 0 0 1-17 3M4 21v-5h5"/></svg></i> Cek Status
                 </button>
                 <button onclick="batalkanTransaksi()" class="btn btn-outline-danger rounded-pill px-4 py-2 mt-3 fw-bold w-100">
-                    <i class="bi bi-x-circle"></i> Batalkan & Buat Pesanan Baru
+                    <i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> Batalkan & Buat Pesanan Baru
                 </button>
                 <p class="small text-muted mt-3">Popup ini akan otomatis berubah jika pembayaran sudah terdeteksi.</p>
             `,
@@ -3025,7 +3030,7 @@ async function cekStatusPesanan() {
         if (trackingRequest !== request) return;
 
         if (!response.ok) {
-            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"></i> ${escapeHtml(typeof data.detail === "string" ? data.detail : "Pesanan tidak ditemukan. Cek lagi ID pesananmu.")}</div>`;
+            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> ${escapeHtml(typeof data.detail === "string" ? data.detail : "Pesanan tidak ditemukan. Cek lagi ID pesananmu.")}</div>`;
             return;
         }
 
