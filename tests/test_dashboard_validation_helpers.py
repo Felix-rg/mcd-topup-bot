@@ -625,7 +625,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('id="edit_promo_simulation_customer_id"', dashboard_html)
         self.assertIn('/web/css/admin.css?v=15', dashboard_html)
         self.assertIn('/web/js/dashboard.js?v=catalog-auto-v1', dashboard_html)
-        self.assertIn('/web/js/topup.js?v=34', storefront_html)
+        self.assertIn('/web/js/topup.js?v=35', storefront_html)
 
     def test_promo_save_uses_json_and_dashboard_has_unique_ids(self):
         root = Path(__file__).resolve().parents[1]

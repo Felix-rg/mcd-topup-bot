@@ -355,8 +355,12 @@ async function loadSiteBranding() {
             if (logoUrl) {
                 element.classList.add("has-image");
                 const img = document.createElement("img");
+                img.addEventListener("error", () => {
+                    img.remove();
+                    element.classList.remove("has-image");
+                }, { once: true });
+                img.alt = "";
                 img.src = logoUrl;
-                img.alt = siteName;
                 element.appendChild(img);
             } else {
                 element.classList.remove("has-image");

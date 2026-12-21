@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+  <link rel="icon" type="image/webp" href="/web/lixafa.webp">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>LIXAFA | Top Up Game, Pulsa dan Produk Digital</title>
@@ -180,8 +181,8 @@
 
   /* ===== HERO SECTION ===== */
   .hero {
-    min-height: 100vh;
-    background: var(--black);
+    min-height: 0;
+    background: radial-gradient(ellipse 39% 78% at 73% 55%, #382609 0%, transparent 98%), var(--black);
     position: relative; display: flex; align-items: center;
     overflow: hidden; padding-top: 64px;
   }
@@ -251,10 +252,25 @@
   .btn-hero-secondary:hover { border-color: var(--gold); color: var(--gold-light); }
 
   /* Hero decoration art */
-  .hero-game-art {
-    position: absolute; right: 3%; top: 50%; transform: translateY(-52%);
-    width: 480px; z-index: 2;
-    filter: drop-shadow(0 0 40px rgba(193,155,50,0.2));
+  .brand-orbit {
+    position:absolute; width:min(35vw, 425px); aspect-ratio:1;
+    top:calc(50% + 32px); right:10%; transform:translateY(-50%);
+    display:grid; place-items:center; pointer-events:none;
+  }
+  .brand-orbit::before, .brand-orbit::after {
+    content:""; position:absolute; inset:15% -14%;
+    border:1px solid #ebc16650; border-radius:50%; transform:rotate(-32deg);
+    background:radial-gradient(circle at 50% 0%,#ffdc85 2px,transparent 5px);
+  }
+  .brand-orbit::after { inset:7% -4%; transform:rotate(38deg); opacity:.55 }
+  .brand-mark {
+    width:58%; aspect-ratio:1; position:relative; z-index:1;
+    filter:drop-shadow(0 12px 32px #d996203d);
+  }
+  .brand-mark img { width:100%; height:100%; object-fit:contain }
+  @media (prefers-reduced-motion:no-preference) {
+    .brand-mark { animation:brand-drift 6s ease-in-out infinite }
+    @keyframes brand-drift { 50% { transform:translateY(-7px) } }
   }
 
   /* ===== FEATURES STRIP ===== */
@@ -1067,8 +1083,8 @@
   @media (max-width: 768px) {
     .nav-links, .nav-actions { display: none; }
     .nav-hamburger { display: flex; }
-    .hero { min-height: 100svh; }
-    .hero-game-art { display: none; }
+
+
     .hero-content { max-width: 100%; }
     .features-grid { grid-template-columns: repeat(2, 1fr); }
     .payment-grid-home { grid-template-columns: 1fr; }
@@ -1098,13 +1114,56 @@
     #nominal-grid > div { flex-basis: 100%; }
     .promo-input-group .btn { padding-left: 10px; padding-right: 10px; }
   }
-  </style>
+
+  /* Customer storefront */
+  [data-brand-logo]:not(.has-image) {
+    background: url("/web/lixafa.webp") center / contain no-repeat;
+    clip-path:none;
+  }
+  [data-brand-logo]:not(.has-image)::before { content:none }
+  #home { min-height:0; padding:clamp(115px,10vw,156px) 0 clamp(48px,6vw,96px) }
+  .hero-content { max-width:none; width:60% }
+  .hero-title, .hero-title-accent { font-size:clamp(36px,5.1vw,76px); letter-spacing:-.045em }
+  .hero-badge { border-radius:30px; letter-spacing:1.5px }
+  .hero-cta button { border-radius:16px; min-height:48px }
+  #storeNotice { font-size:13px; color:#ebc166; max-width:44ch; margin-bottom:18px }
+  #produk-section { scroll-margin-top:70px; padding-top:36px }
+  .features-strip { padding-bottom:0 }
+  .feature-card,.game-card,.step-card-info,.order-card { border-radius:18px }
+  .feature-text p { margin:0 }
+  .storefront-search input { border-radius:16px }
+  @media(max-width:960px){
+    .features-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .feature-card {padding:14px;gap:10px}
+  }
+  @media(max-width:768px){
+    #home {padding:112px 0 38px}
+    .hero-content {width:100%}
+    .hero-title,.hero-title-accent {font-size:clamp(31px,8.3vw,46px)}
+    .brand-orbit {width:30vw;right:4%;top:179px}
+    .hero-desc {margin-top:20px;font-size:14px;max-width:38ch}
+    .hero-cta {gap:10px}
+    .hero-cta button {padding:12px 14px;font-size:13px}
+    .feature-card {flex-direction:column;align-items:flex-start;gap:6px}
+    .feature-icon {height:32px;width:32px;font-size:14px}
+    .feature-text h4 {font-size:12px}
+    .hero-badge {font-size:9px}
+  }
+  @media(max-width:370px){
+    .brand-orbit {top:183px;width:25vw}
+    .hero-cta button {padding:10px;font-size:12px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .hero *, .game-card, .feature-card {animation:none!important;transition:none!important}
+    .hero-content {opacity:1; transform:none}
+  }
+</style>
 </head>
 <body>
 
 <!-- ===== NAVBAR ===== -->
 <nav class="navbar" id="navbar">
-  <a class="nav-logo" onclick="showHome()">
+  <a class="nav-logo" href="#home" onclick="showHome()">
     <div class="logo-icon" data-brand-logo></div>
     <span data-site-name>LIXAFA</span>
   </a>
@@ -1167,37 +1226,16 @@
   <section class="hero" id="home">
     <div class="hero-stars" id="heroStars"></div>
 
-    <!-- BG chevron decorations -->
-    <div style="position:absolute;inset:0;pointer-events:none;overflow:hidden;">
-      <svg style="position:absolute;right:-60px;top:50%;transform:translateY(-50%);width:420px;opacity:0.15;" viewBox="0 0 300 600" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="0,0 120,0 300,300 120,600 0,600 180,300" fill="url(#chevGrad1)"/>
-        <defs><linearGradient id="chevGrad1" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9E6710"/><stop offset="50%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient></defs>
-      </svg>
-      <svg style="position:absolute;right:80px;top:50%;transform:translateY(-50%);width:350px;opacity:0.08;" viewBox="0 0 300 600" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="0,0 120,0 300,300 120,600 0,600 180,300" fill="url(#chevGrad2)"/>
-        <defs><linearGradient id="chevGrad2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient></defs>
-      </svg>
-    </div>
-
-    <!-- Game art right side -->
-    <div class="hero-game-art" aria-hidden="true">
-      <svg viewBox="0 0 420 480" width="420" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="210,20 400,160 400,320 210,460 20,320 20,160" fill="none" stroke="url(#dGrad)" stroke-width="1.5" opacity="0.5"/>
-        <polygon points="210,60 370,180 370,300 210,420 50,300 50,180" fill="url(#dFill)" opacity="0.08"/>
-        <text x="210" y="260" text-anchor="middle" font-size="120" opacity="0.5">L</text>
-        <defs>
-          <linearGradient id="dGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9E6710"/><stop offset="50%" stop-color="#EBC166"/><stop offset="100%" stop-color="#9E6710"/></linearGradient>
-          <linearGradient id="dFill" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient>
-        </defs>
-      </svg>
+    <div class="brand-orbit" aria-hidden="true">
+      <div class="brand-mark" data-brand-logo></div>
     </div>
 
     <!-- Hero Content -->
     <div class="hero-content fade-in">
-      <div class="hero-badge">Top Up Game &amp; Digital Product</div>
-      <h1 class="hero-title">Top Up Cepat,</h1>
-      <span class="hero-title-accent gold-shimmer">Jelas &amp; Praktis</span>
-      <p class="hero-desc">Pilih produk, cek tujuan dan total harga, lalu pantau pesanan dari sini.</p>
+      <div class="hero-badge">Game &amp; produk digital</div>
+      <h1 class="hero-title">Mau top up</h1>
+      <span class="hero-title-accent gold-shimmer">apa hari ini?</span>
+      <p class="hero-desc">Pilih produk, cek total harga, lalu pantau pesananmu di sini.</p>
       <p id="storeNotice" role="status" hidden></p>
       <div class="hero-cta">
         <button id="heroAction" class="btn-hero-primary" onclick="document.getElementById('produk-section').scrollIntoView({behavior:'smooth'})">
@@ -1211,7 +1249,7 @@
   </section>
 
   <!-- FEATURES STRIP -->
-  <section class="features-strip" style="padding-top:60px;">
+  <section class="features-strip">
     <div class="features-grid">
       <div class="feature-card">
         <div class="feature-icon"><i class="fas fa-bolt"></i></div>
@@ -1235,7 +1273,7 @@
   <!-- POPULAR GAMES — rendered by topup.js via renderGameList() -->
   <section class="section" id="produk-section">
     <div class="section-header">
-      <h2 class="section-title"><i class="fas fa-fire" style="color:#EBC166;margin-right:8px;"></i>Sedang Populer</h2>
+      <h2 class="section-title"><i class="fas fa-fire" style="color:#EBC166;margin-right:8px;"></i>Pilih produk</h2>
     </div>
     <div class="storefront-toolbar">
       <div class="storefront-search">
@@ -1702,7 +1740,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=34"></script>
+<script src="/web/js/topup.js?v=35"></script>
 
 <script>
 /* ===================================================
