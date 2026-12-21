@@ -1,3 +1,6 @@
+import re
+import secrets
+import asyncio
 import hashlib
 import html
 import json
@@ -10,10 +13,12 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
-from app.services import catalog_routing
+from app.services import catalog_routing, google_identity
 from app.core.settings import settings
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.promotions.engine import (
@@ -1485,6 +1490,82 @@ class PlnInquiryRequest(BaseModel):
     customer_no: str = Field(..., min_length=3, max_length=80)
 
 
+class GoogleCustomerRequest(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+    phone: Optional[str] = Field(default=None, max_length=30)
+
+
+@router.get("/api/customer/google/config")
+async def google_customer_config():
+    origin = settings.google_login_origin
+    if not settings.google_client_id or not origin.startswith("https://"):
+        return {"enabled": False}
+    secret = secrets.token_urlsafe(32)
+    response = JSONResponse({
+        "enabled": True,
+        "client_id": settings.google_client_id,
+        "origin": origin,
+        "nonce": google_identity.nonce(secret),
+    }, headers={"Cache-Control": "no-store"})
+    response.set_cookie(google_identity.COOKIE, secret, max_age=600, path="/",
+                        secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@router.post("/api/customer/google")
+async def google_customer_login(request: Request, payload: GoogleCustomerRequest):
+    client_id = settings.google_client_id
+    origin = settings.google_login_origin
+    if not client_id or not origin.startswith("https://"):
+        raise HTTPException(503, "Login Google belum aktif.")
+    secret = request.cookies.get(google_identity.COOKIE)
+    if request.headers.get("origin") != origin or not secret:
+        raise HTTPException(403, "Buka ulang halaman akun untuk masuk dengan Google.")
+    identity = await google_identity.verify(payload.credential, client_id, secret)
+    subject = identity["sub"]
+    email = identity["email"].strip().lower()
+    # Bind by the immutable Google subject only, never by user-editable email or phone.
+    query = """
+        SELECT c.id, c.name, c.phone, c.email, c.password, c.active, c.created_at, c.updated_at
+        FROM customer_google_identities g JOIN customer_accounts c ON c.id=g.customer_id
+        WHERE g.subject=:subject
+    """
+    conflict = "Nomor HP atau email sudah terdaftar. Masuk dengan metode yang kamu gunakan sebelumnya."
+    try:
+        async with db_transaction() as conn:
+            rows = await db_query(query, {"subject": subject}, connection=conn)
+            if not rows:
+                if await db_query("SELECT id FROM customer_accounts WHERE lower(email)=:email",
+                                  {"email": email}, connection=conn):
+                    raise HTTPException(409, conflict)
+                if payload.phone is None:
+                    return {"needs_phone": True, "email": email}
+                phone = _normalize_phone(payload.phone)
+                if not re.fullmatch(r"(?:0|[+]?62)8[0-9]{7,12}", phone):
+                    raise HTTPException(400, "Masukkan nomor HP Indonesia yang valid.")
+                name = (str(identity.get("name") or "").strip() or "Pelanggan")[:120]
+                password = await asyncio.to_thread(hash_password, secrets.token_urlsafe(48))
+                customer_id = await conn.scalar(text("""
+                    INSERT INTO customer_accounts (name, phone, email, password, active)
+                    VALUES (:name, :phone, :email, :password, 1) RETURNING id
+                """), {"name": name, "phone": phone, "email": email, "password": password})
+                await conn.execute(text("""
+                    INSERT INTO customer_google_identities (subject, customer_id)
+                    VALUES (:subject, :customer_id)
+                """), {"subject": subject, "customer_id": customer_id})
+                rows = await db_query(query, {"subject": subject}, connection=conn)
+    except IntegrityError:
+        raise HTTPException(409, conflict) from None
+    row = rows[0]
+    if not row[5]:
+        raise HTTPException(403, "Akun customer nonaktif")
+    customer = _customer_public_dict(row, await _wallet_balance(int(row[0])))
+    token = create_access_token({"customer_id": row[0], "sub": row[2], "role": "customer"})
+    response = JSONResponse({"success": True, "token": token, "customer": jsonable_encoder(customer)})
+    response.delete_cookie(google_identity.COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return response
+
+
 @router.post("/api/customer/register")
 async def customer_register(payload: CustomerRegisterRequest) -> Dict[str, Any]:
     phone = _normalize_phone(payload.phone)
@@ -1498,7 +1579,7 @@ async def customer_register(payload: CustomerRegisterRequest) -> Dict[str, Any]:
     existing = await db_query(
         """
         SELECT id FROM customer_accounts
-        WHERE phone=:phone OR (:email IS NOT NULL AND email=:email)
+        WHERE phone=:phone OR email=:email
         """,
         {"phone": phone, "email": email},
     )

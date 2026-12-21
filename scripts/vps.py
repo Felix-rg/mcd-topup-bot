@@ -20,6 +20,7 @@ from sqlalchemy.engine import make_url
 
 from app.core.database import get_engine, init_db
 from app.core.auto_schema import install_auto_schema
+from app.services.google_identity import install_google_schema
 from app.core.security import hash_password
 from app.core.settings import settings
 from app.services.media import UPLOAD_ROOT
@@ -323,6 +324,10 @@ async def main(command):
                 await asyncio.to_thread(backup)
                 await install_auto_schema(get_engine())
                 await check()
+            elif command == "migrate-google":
+                await asyncio.to_thread(backup)
+                await install_google_schema(get_engine())
+                print("Tabel identitas Google siap.")
             elif command == "backup":
                 await asyncio.to_thread(backup)
             elif command == "export":
@@ -341,5 +346,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

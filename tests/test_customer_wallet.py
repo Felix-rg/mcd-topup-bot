@@ -63,6 +63,74 @@ class CustomerWalletTests(unittest.TestCase):
         if os.path.exists(self.temp_db.name):
             os.remove(self.temp_db.name)
 
+    def test_google_signup_login_and_conflicts(self):
+        from unittest.mock import patch
+        from app.services import google_identity
+
+        cfg = "/api/customer/google/config"
+        endpoint = "/api/customer/google"
+        origin = "https://shop.example"
+        credential = {"credential": "test-token"}
+        headers = {"Origin": origin}
+        identity = {"sub": "stable", "email": "buyer@example.com", "name": "Pelanggan"}
+        with TestClient(self.app, base_url=origin) as client, patch.object(
+            self.topup_routes.settings, "google_client_id", ""
+        ), patch.object(self.topup_routes.settings, "google_login_origin", origin):
+            self.assertFalse(client.get(cfg).json()["enabled"])
+            self.assertEqual(client.post(endpoint, json=credential).status_code, 503)
+            self.topup_routes.settings.google_client_id = "client-id"
+            self.assertEqual(client.post(endpoint, json=credential, headers=headers).status_code, 403)
+            self.assertTrue(client.get(cfg).json()["nonce"])
+            self.assertEqual(client.post(endpoint, json=credential).status_code, 403)
+            self.assertEqual(client.post(endpoint, json=credential, headers=headers).status_code, 401)
+            with patch.object(google_identity, "verify", AsyncMock(return_value=identity)):
+                self.assertTrue(client.post(endpoint, json=credential, headers=headers).json()["needs_phone"])
+                signup = client.post(endpoint, json={**credential, "phone": "081234567890"}, headers=headers)
+                self.assertEqual(signup.status_code, 200, signup.text)
+                self.assertEqual(client.post(endpoint, json=credential, headers=headers).status_code, 403)
+                client.get(cfg)
+                identity["sub"] = "other"
+                self.assertEqual(client.post(endpoint, json=credential, headers=headers).status_code, 409)
+                identity["email"] = "another@example.com"
+                self.assertEqual(client.post(endpoint, json={**credential, "phone": "081234567890"},
+                                             headers=headers).status_code, 409)
+                identity["sub"] = "stable"
+                login = client.post(endpoint, json=credential, headers=headers).json()
+                self.assertEqual(login["customer"]["id"], signup.json()["customer"]["id"])
+                self.assertNotIn("password", login["customer"])
+                self.assertEqual(client.get("/api/customer/me", headers={"customer-token": login["token"]}).status_code, 200)
+                asyncio.run(self.topup_routes.db_execute("UPDATE customer_accounts SET active=0"))
+                client.get(cfg)
+                self.assertEqual(client.post(endpoint, json=credential, headers=headers).status_code, 403)
+
+    def test_google_identity_checks_signature_nonce_audience_and_verified_email(self):
+        from time import time
+        from unittest.mock import patch
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from cryptography.hazmat.primitives import serialization
+        from fastapi import HTTPException
+        from jose import jwt, jwk
+        from app.services import google_identity
+
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+        signing_key = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        claims = dict(sub="123", aud="app", iss="https://accounts.google.com", exp=int(time()) + 300,
+                      iat=int(time()), email_verified=True, email="test@example.com", nonce=google_identity.nonce("secret"))
+        with patch.object(google_identity, "_signing_keys", AsyncMock(return_value={
+            "test": jwk.construct(public, algorithm="RS256").to_dict()
+        })):
+            def check(**changes):
+                token = jwt.encode({**claims, **changes}, signing_key, algorithm="RS256", headers={"kid": "test"})
+                return asyncio.run(google_identity.verify(token, "app", "secret"))
+
+            self.assertEqual(check()["sub"], "123")
+            for invalid in (dict(aud="other"), dict(iss="wrong"), dict(nonce="wrong"),
+                            dict(email_verified=False), dict(exp=123), dict(azp="other")):
+                with self.assertRaises(HTTPException) as caught:
+                    check(**invalid)
+                self.assertEqual(caught.exception.status_code, 401)
+
     def admin_token(self):
         response = self.client.post(
             "/admin/login",

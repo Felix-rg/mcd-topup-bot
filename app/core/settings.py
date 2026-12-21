@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_access_token_expire_minutes: int = 480
 
+    google_client_id: str = ""
+    google_login_origin: str = ""
     digiflazz_username: str = ""
     digiflazz_api_key: str = ""
     digiflazz_webhook_secret: str = ""

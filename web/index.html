@@ -595,7 +595,7 @@
   .game-hero-banner {
     background: linear-gradient(135deg, #0d0d0d 0%, #1a1200 50%, #0d0d0d 100%);
     border-bottom: 1px solid var(--border);
-    padding: 30px 5% 28px;
+    padding: 16px 5%;
     display: flex; align-items: center; justify-content: space-between;
     position: relative; overflow: hidden;
   }
@@ -603,19 +603,17 @@
     content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 40%;
     background: linear-gradient(90deg, transparent, rgba(193,155,50,0.05));
   }
-  .game-hero-banner::after {
-    content: '>>>'; position: absolute; right: 5%; top: 50%; transform: translateY(-50%);
-    font-size: 80px; color: rgba(193,155,50,0.08); font-weight: 900; letter-spacing: -10px;
-  }
   .game-hero-left { display: flex; align-items: center; gap: 20px; position: relative; z-index: 2; }
   .game-hero-icon {
-    width: 72px; height: 72px; border-radius: 18px;
+    width: 54px; height: 54px; flex: none; border-radius: 14px;
     display: flex; align-items: center; justify-content: center;
     border: 2px solid rgba(193,155,50,0.3); box-shadow: 0 0 20px rgba(193,155,50,0.1);
     overflow: hidden; background: #1e1e2f;
   }
   .game-hero-icon img { width: 100%; height: 100%; object-fit: cover; }
-  .game-hero-info h2 { font-size: 26px; font-weight: 800; color: #FFF; margin-bottom: 6px; }
+  .game-hero-icon:has(img[hidden]) { display:none; }
+  .game-hero-info { overflow-wrap:anywhere; min-width:0; }
+  .game-hero-info h2 { font-size: clamp(18px,2vw,23px); font-weight: 800; color: #FFF; margin-bottom: 6px; }
   .game-hero-badges { display: flex; gap: 8px; flex-wrap: wrap; }
   .hero-badge-item { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
   .hero-badge-item i { color: var(--gold); font-size: 11px; }
@@ -623,10 +621,9 @@
   /* ===== ORDER VIEW LAYOUT ===== */
   .order-container {
     padding: 24px 5% 60px;
-    display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px;
+    display: grid; grid-template-columns: minmax(0,1.45fr) minmax(350px,1fr); gap: 18px; max-width: 1440px; margin: auto;
   }
-  .order-left { display: flex; flex-direction: column; gap: 20px; }
-  .order-right { display: flex; flex-direction: column; gap: 20px; }
+  .order-left, .order-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
   /* ===== TXN PANEL ===== */
   .txn-panel {
@@ -634,7 +631,7 @@
     border-radius: 14px; overflow: hidden;
   }
   .txn-panel-header {
-    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    padding: 14px 16px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 12px;
   }
   .step-badge {
@@ -643,7 +640,21 @@
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
   .txn-panel-header h3 { font-size: 15px; font-weight: 700; color: #FFF; margin: 0; }
-  .txn-panel-body { padding: 20px; }
+  .txn-panel-body { padding: 16px; }
+  .txn-panel-body > .form-group-custom:last-of-type { margin-bottom: 0; }
+  #order-view .form-label-custom { color: #ddd; letter-spacing: normal; }
+  #order-view input.form-control, #order-view .form-input-custom {
+    font-size: 16px !important; min-height: 46px; padding: 10px 12px !important; min-width: 0;
+  }
+  #order-view input::placeholder { font-size: 13px; }
+  #nickname-box { overflow-wrap: anywhere; margin-top: 12px; }
+  #order-view .order-left .form-group-custom { margin-bottom: 0; }
+  .order-hint { font-size: 12px; color: #bbb; margin: 6px 0 0; }
+  .promo-input-group .btn { font-size: 13px; }
+  #promo_code_feedback:empty { display: none; }
+  #promo_code_feedback { overflow-wrap: anywhere; font-size: 12px; }
+  #order-view :is(button,a):focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; }
+
 
   /* ===== FORM ELEMENTS ===== */
   .form-group-custom { margin-bottom: 18px; }
@@ -718,9 +729,9 @@
   .nominal-card {
     background: rgba(255,255,255,0.03);
     border: 1.5px solid var(--border);
-    border-radius: 8px; padding: 12px 14px;
-    cursor: pointer; transition: all 0.2s;
-    position: relative; text-align: center; height: 100%; width: 100%;
+    border-radius: 12px; padding: 12px; min-height: 76px;
+    cursor: pointer; transition: border-color .2s, background .2s;
+    position: relative; text-align: left; height: 100%; width: 100%;
     color: inherit; font: inherit; appearance: none; overflow-wrap: anywhere;
   }
   .nominal-card:hover { border-color: var(--gold); background: rgba(193,155,50,0.05); }
@@ -737,14 +748,27 @@
   .nominal-card .name { font-size: 0.85rem; font-weight: 700; color: #FFF; }
   .nominal-card .price { font-size: 0.82rem; color: var(--gold-light); font-weight: 700; margin-top: 5px; }
 
-  /* nominal-grid wrapper override */
-  #nominal-grid { display: flex; flex-wrap: wrap; gap: 10px; }
-  #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
+  #nominal-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); gap: 10px; margin: 0; }
+  #nominal-grid > div { width: auto; min-width: 0; margin: 0; padding: 0; }
+  #nominal-grid > .col-12 { grid-column: 1 / -1; }
+  .nominal-card .name { padding-right: 18px; font-size: 13px; line-height: 1.45; }
+  .nominal-card .small { font-size: 11px; }
+  .nominal-card .text-muted { color: #bbb !important; }
+  .nominal-card:disabled { cursor: not-allowed; opacity: .75 !important; }
+  .nominal-card:disabled .text-danger { color:#ffa3a3 !important; }
+  @media (max-width: 540px) {
+    #nominal-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+    .txn-panel-header { padding: 12px 14px; gap: 9px; }
+    .txn-panel-body { padding: 13px; }
+    .nominal-card { padding: 10px; }
+    .nominal-card .name { font-size: 12px; padding-right: 13px; }
+    .nominal-card.active::after { right: 4px; top: 5px; width: 15px; height: 15px; }
+  }
 
   /* ===== PAYMENT CARDS (ORDER VIEW) ===== */
   .payment-option-txn {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 13px 16px;
+    padding: 11px 12px; gap: 10px; min-height: 50px;
     border: 1.5px solid var(--border);
     border-radius: 8px; margin-bottom: 8px;
     cursor: pointer; transition: all 0.2s; width: 100%;
@@ -760,10 +784,10 @@
     display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere;
   }
   .payment-option-right-txn {
-    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+    max-width: 46%; display: flex; align-items: center; gap: 12px; flex-shrink: 0;
   }
   .payment-option-fee {
-    font-size: 12px; font-weight: 700; color: var(--gold-light); white-space: nowrap;
+    font-size: 12px; font-weight: 700; color: var(--gold-light); overflow-wrap:anywhere; text-align:right;
   }
   .payment-option-fee.muted {
     color: #7f8898;
@@ -846,14 +870,18 @@
     margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
   }
   .summary-total strong { color: var(--gold-light); font-size: 18px; }
-  .order-trust-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px;
-  }
-  .order-trust-item {
-    border: 1px solid var(--border); border-radius: 8px; padding: 10px 8px;
-    text-align: center; color: var(--muted); font-size: 11px; background: rgba(255,255,255,0.025);
-  }
-  .order-trust-item i { display: block; color: var(--gold-light); margin-bottom: 6px; }
+  .live-summary-title, .summary-total { flex-wrap: wrap; gap: 6px; }
+  .live-summary-title span { text-transform: none; font-weight: 500; }
+  .summary-total strong { overflow-wrap: anywhere; }
+  .summary-row .label { max-width: 45%; }
+  #summary_discount { color: #92dbb0; }
+  .summary-panel .live-summary-card { background: none; border: 0; padding: 0; }
+  .summary-panel { background: linear-gradient(155deg,#211e16,#101010 64%); }
+  .summary-panel .btn-pay-custom { font-size: 14px; padding: 14px; border-radius: 12px; }
+  .btn-pay-custom:disabled { opacity: .6; cursor: not-allowed; }
+  .btn-pay-custom:disabled:hover { transform: none; box-shadow: none; }
+  .checkout-back { border: 0; background: none; color: #ccc; padding: 10px; width: 100%; font-size: 13px; }
+  .checkout-back:hover { color: var(--gold-light); }
 
   /* ===== CONFIRM MODAL (Bootstrap override) ===== */
   #confirmModal .modal-content {
@@ -861,11 +889,11 @@
     color: var(--body-text);
   }
   #confirmModal .modal-header {
-    background: linear-gradient(135deg, #9E6710, #C19B32, #EBC166, #C19B32);
+    background: #211d14;
     border-radius: 19px 19px 0 0; border: none;
   }
-  #confirmModal .modal-title { color: var(--black); font-weight: 800; }
-  #confirmModal .btn-close-white { filter: brightness(0); opacity: 0.7; }
+  #confirmModal .modal-title { color: var(--gold-light); font-size: 18px; font-weight: 700; }
+  #confirmModal .btn-close-white { opacity: .85; }
   #confirmModal .card {
     background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 10px;
   }
@@ -900,6 +928,13 @@
   #confirmModal #conf-promo { color: var(--gold-light) !important; }
   #confirmModal #conf-fee { color: #ffb37e !important; }
   #confirmModal #conf-price { color: var(--gold-light) !important; }
+  #confirmModal .confirm-summary { font-size: 13px; }
+  #confirmModal .confirm-summary .fs-5 { font-size: 16px !important; }
+  #confirmModal .modal-body { padding: 16px !important; }
+  #confirmModal .modal-body > p { margin-bottom: 12px !important; }
+  #statusModal .modal-content { background: var(--card-bg); color: #eee; overflow-wrap: anywhere; }
+  #statusModal #status-desc { color: #ccc !important; }
+  #statusModal #qris-image { max-width: min(100%,250px) !important; }
   #confirmModal hr { border-color: var(--border); }
   #confirmModal #btnEksekusi {
     background: var(--gradient); border: none;
@@ -948,6 +983,25 @@
     color: var(--black) !important; font-weight: 700 !important;
   }
   #hasil_cek_pesanan { background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 10px; }
+
+  #customerAccountModal:has(#customer_auth_panel:not([hidden])) .modal-dialog {
+    max-width: min(440px,calc(100% - 24px)); margin-inline: auto;
+  }
+  #customerAccountModal .modal-title { font-size: 18px; }
+  #customer_auth_panel { padding: 0 4px 4px; font-size: 14px; overflow-wrap: anywhere; }
+  .auth-caption { color: #bbb; margin-bottom: 16px; font-size: 13px; }
+  .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #111; padding: 4px; border-radius: 14px; }
+  #customer_auth_panel .nav-link { border-radius: 11px; font-weight: 600; }
+  #customer_auth_panel label { display: block; margin: 13px 0 5px; font-size: 13px; font-weight: 500; }
+  #customer_auth_panel label span { color: #bbb; }
+  #customer_auth_panel .form-control { height: 45px; font-size: 16px; }
+  #customer_auth_panel .form-control::placeholder { font-size: 14px; }
+  .auth-submit { margin-top: 20px; border: 0; border-radius: 12px; background: var(--gradient); color: black; min-height: 46px; width: 100%; font-weight: 700; }
+  .auth-submit:disabled { opacity: .6; }
+  .auth-divider { display: flex; gap: 12px; align-items: center; color: #bbb; font-size: 12px; margin: 14px 0; }
+  .auth-divider::before,.auth-divider::after { content: ""; background: var(--border); height: 1px; flex: 1; }
+  #googleButton { display: flex; justify-content: center; min-height: 40px; }
+  #authFeedback:not(:empty) { color: #ffaba5; margin-top: 12px; font-size: 13px; }
 
   #customerAccountModal .modal-content {
     background: var(--card-bg); border: 1px solid var(--gold); color: var(--body-text);
@@ -1076,9 +1130,12 @@
   @keyframes shimmer { to { background-position: 200% center; } }
 
   /* ===== RESPONSIVE ===== */
+  @media (max-width: 920px) {
+    .order-container { grid-template-columns: minmax(0,1fr); max-width: 720px; gap: 14px; }
+  }
   @media (max-width: 1100px) {
     .games-grid { grid-template-columns: repeat(3, 1fr); }
-    .order-container { grid-template-columns: 1fr; }
+
     .order-left { order: 1; }
     .order-right { order: 2; }
   }
@@ -1110,21 +1167,20 @@
     .category-filter-bar { justify-content: flex-start; }
     .promo-banner-grid { grid-template-columns: 1fr; }
     .steps-grid { grid-template-columns: 1fr; }
-    #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
     .order-container { padding: 16px 4% 50px; }
     .game-hero-banner { flex-direction: column; align-items: flex-start; gap: 16px; }
   }
   @media (max-width: 480px) {
     .features-grid { grid-template-columns: 1fr; }
 
-    #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
-    .payment-option-txn { align-items: flex-start; gap: 10px; padding: 12px; }
+    .payment-option-txn { gap: 8px; padding: 10px; }
+    .payment-option-left-txn { gap: 7px; }
+    .payment-option-left-txn img { max-width: 38px !important; }
     .payment-option-right-txn { gap: 7px; }
     .payment-option-fee { white-space: normal; text-align: right; }
     .summary-row .value { max-width: 62%; }
   }
   @media (max-width: 360px) {
-    #nominal-grid > div { flex-basis: 100%; }
     .promo-input-group .btn { padding-left: 10px; padding-right: 10px; }
   }
 
@@ -1220,7 +1276,7 @@
 
 <!-- ===== SCROLL TO TOP ===== -->
 <button aria-label="Kembali ke atas" class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})">
-  <i class="fas fa-chevron-up"></i>
+  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m4 13 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>
 </button>
 
 <!-- ===== TOAST ===== -->
@@ -1403,13 +1459,7 @@
       </div>
       <div class="game-hero-info">
         <h2 id="game-title">Nama Game</h2>
-        <div class="game-hero-badges">
-          <span class="hero-badge-item"><i class="fas fa-bolt"></i> Proses otomatis</span>
-          <span class="hero-badge-item" style="color:rgba(255,255,255,0.2)">&middot;</span>
-          <span class="hero-badge-item"><i class="fas fa-shield-alt"></i> Aman</span>
-          <span class="hero-badge-item" style="color:rgba(255,255,255,0.2)">&middot;</span>
-          <span class="hero-badge-item"><i class="fas fa-check-circle"></i> Status transparan</span>
-        </div>
+        <span class="hero-badge-item">Isi tujuan, pilih nominal, lalu cek totalnya.</span>
       </div>
     </div>
   </div>
@@ -1424,15 +1474,16 @@
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">1</div>
-          <h3>Masukkan Data Akun</h3>
+          <h3>Tujuan pembelian</h3>
         </div>
         <div class="txn-panel-body">
           <!-- dynamic-input-container: diisi topup.js berdasarkan game (ML: user_id + zone_id, else: user_id) -->
           <div id="dynamic-input-container" class="row g-2 mb-3"></div>
 
           <div class="form-group-custom">
-            <label class="form-label-custom" for="wa_pembeli">Nomor WhatsApp pembeli</label>
-            <input type="tel" inputmode="numeric" autocomplete="tel" id="wa_pembeli" class="form-input-custom" placeholder="Contoh: 08123456789">
+            <label class="form-label-custom" for="wa_pembeli">WhatsApp pembeli</label>
+            <input type="tel" inputmode="numeric" autocomplete="tel" id="wa_pembeli" aria-describedby="waHint" class="form-input-custom" placeholder="Contoh: 08123456789">
+            <p class="order-hint" id="waHint">Untuk bantuan pesanan dan validasi promo.</p>
           </div>
 
           <!-- Nickname box: diisi topup.js via cekNicknameOtomatis() -->
@@ -1446,7 +1497,7 @@
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">2</div>
-          <h3>Pilih Nominal Top Up</h3>
+          <h3>Pilih nominal</h3>
         </div>
         <div class="txn-panel-body">
           <!-- nominal-grid: diisi topup.js via renderNominals() dengan class nominal-card -->
@@ -1459,11 +1510,11 @@
     <!-- RIGHT COLUMN -->
     <div class="order-right">
 
-      <!-- STEP 3: Pilih Pembayaran -->
+      <!-- STEP 3: Metode pembayaran -->
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">3</div>
-          <h3>Pilih Pembayaran</h3>
+          <h3>Metode pembayaran</h3>
         </div>
         <div class="txn-panel-body">
           <!-- Hidden input method — dibaca topup.js via document.getElementById("method").value -->
@@ -1474,58 +1525,39 @@
           </div>
 
           <div class="form-group-custom mt-3 mb-0">
-            <label class="form-label-custom" for="promo_code">Kode Promo (Opsional)</label>
+            <label class="form-label-custom" for="promo_code">Kode promo (opsional)</label>
             <div class="input-group promo-input-group">
-              <input type="text" id="promo_code" class="form-input-custom" placeholder="Contoh: IDULFITRI2026" autocomplete="off" aria-describedby="promo_code_feedback">
-              <button class="btn btn-outline-warning" id="applyPromoButton" type="button" disabled aria-disabled="true">Apply</button>
+              <input type="text" id="promo_code" class="form-input-custom" placeholder="Masukkan kode" autocomplete="off" aria-describedby="promo_code_feedback">
+              <button class="btn btn-outline-warning" id="applyPromoButton" type="button" disabled aria-disabled="true">Pakai</button>
             </div>
             <div id="promo_code_feedback" class="small mt-2" style="color: var(--muted);" role="status" aria-live="polite"></div>
-            <button class="btn btn-sm btn-outline-warning mt-2" id="retryQuoteButton" type="button" hidden disabled>Coba Lagi Hitung Harga</button>
+            <button class="btn btn-sm btn-outline-warning mt-2" id="retryQuoteButton" type="button" hidden disabled>Hitung ulang</button>
           </div>
         </div>
       </div>
 
       <!-- KEMBALI + LANJUT BAYAR -->
-      <div class="txn-panel">
+      <div class="txn-panel summary-panel">
         <div class="txn-panel-body">
           <div class="live-summary-card" aria-live="polite" aria-atomic="true">
             <div class="live-summary-title">
-              <div><i class="fas fa-receipt"></i> Ringkasan Pesanan</div>
+              <div><i class="fas fa-receipt"></i> Ringkasan pesanan</div>
               <span id="summary_status_label" role="status">Belum lengkap</span>
             </div>
-            <div class="summary-row"><span class="label">Provider</span><span class="value" id="summary_provider">-</span></div>
+            <div class="summary-row"><span class="label">Layanan</span><span class="value" id="summary_provider">-</span></div>
             <div class="summary-row"><span class="label">Nominal</span><span class="value" id="summary_item">Pilih nominal</span></div>
             <div class="summary-row"><span class="label">Metode</span><span class="value" id="summary_method">-</span></div>
             <div class="summary-row"><span class="label">Subtotal</span><span class="value" id="summary_base_price">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Diskon Promo</span><span class="value" id="summary_discount">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Biaya Pembayaran</span><span class="value" id="summary_fee">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Promo Terpakai</span><span class="value" id="summary_promo">-</span></div>
-            <div class="summary-total"><span>Total Bayar</span><strong id="summary_total">Rp 0</strong></div>
-            <div class="order-trust-grid">
-              <div class="order-trust-item"><i class="fas fa-lock"></i> Aman</div>
-              <div class="order-trust-item"><i class="fas fa-sync-alt"></i> Realtime</div>
-              <div class="order-trust-item"><i class="fas fa-headset"></i> Support</div>
-            </div>
+            <div class="summary-row"><span class="label">Diskon promo</span><span class="value" id="summary_discount">Rp 0</span></div>
+            <div class="summary-row"><span class="label">Biaya pembayaran</span><span class="value" id="summary_fee">Rp 0</span></div>
+            <div class="summary-row"><span class="label">Promo terpakai</span><span class="value" id="summary_promo">-</span></div>
+            <div class="summary-total"><span>Total bayar</span><strong id="summary_total">Rp 0</strong></div>
           </div>
-          <button onclick="showHome()" style="
-            width:100%;padding:11px;background:transparent;
-            border:1.5px solid var(--border);border-radius:8px;
-            color:var(--muted);font-size:13px;font-weight:600;
-            cursor:pointer;font-family:'Poppins',sans-serif;
-            transition:all 0.2s;margin-bottom:10px;
-          " onmouseover="this.style.borderColor='var(--gold)';this.style.color='var(--gold-light)'"
-             onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--muted)'">
-            <i class="fas fa-arrow-left"></i> Kembali ke Beranda
-          </button>
-
           <!-- Tombol ini memanggil validasiSebelumBeli() dari topup.js -->
           <button id="continuePaymentButton" data-needs-checkout disabled onclick="validasiSebelumBeli()" class="btn-pay-custom">
-            LANJUTKAN PEMBAYARAN <i class="fas fa-chevron-right"></i>
+            Tinjau pesanan <i class="fas fa-chevron-right"></i>
           </button>
-          <div class="secure-note">
-            <i class="fas fa-lock"></i>
-            <span>Periksa tujuan dan total sebelum membayar</span>
-          </div>
+          <button type="button" class="checkout-back" onclick="showHome()">Kembali ke beranda</button>
         </div>
       </div>
 
@@ -1540,15 +1572,15 @@
      MODAL: Konfirmasi Pesanan
      (ID & struktur dipertahankan persis untuk topup.js)
      ======================================== -->
-<div class="modal fade" id="confirmModal" tabindex="-1">
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmTitle">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 rounded-4 shadow-lg">
-      <div class="modal-header bg-primary text-white border-0 rounded-top-4">
-        <h5 class="modal-title fw-bold"><i class="bi bi-cart-check"></i> Konfirmasi Pesanan</h5>
+      <div class="modal-header border-0 rounded-top-4">
+        <h2 class="modal-title" id="confirmTitle">Konfirmasi pesanan</h2>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup konfirmasi"></button>
       </div>
       <div class="modal-body p-4">
-        <p class="text-muted mb-4 text-center">Pastikan data akun dan pesanan Anda sudah benar.</p>
+        <p class="text-muted mb-4 text-center">Cek lagi tujuan dan total sebelum lanjut.</p>
         <div class="card confirm-summary border-0 p-3 mb-3">
           <div class="d-flex justify-content-between mb-2">
             <span class="text-muted">Layanan</span><strong id="conf-game"></strong>
@@ -1582,8 +1614,8 @@
             <span class="fw-bold fs-5">Total bayar</span><strong id="conf-price" class="text-primary fs-5"></strong>
           </div>
         </div>
-        <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn btn-success w-100 py-3 rounded-pill fw-bold fs-5">
-          BAYAR SEKARANG
+        <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn w-100 py-3 rounded-3 fw-bold">
+          Bayar sekarang
         </button>
       </div>
     </div>
@@ -1641,37 +1673,54 @@
 
 
 <!-- MODAL: Akun saya -->
-<div class="modal fade" id="customerAccountModal" tabindex="-1">
-  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+<div class="modal fade" id="customerAccountModal" tabindex="-1" aria-labelledby="accountHeading">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header border-secondary">
-        <h5 class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"></i> Akun saya</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <h5 id="accountHeading" class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"></i> Akun saya</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
       </div>
       <div class="modal-body">
         <div id="customer_auth_panel">
-          <ul class="nav nav-pills mb-3" role="tablist">
-            <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#customerLoginTab" type="button">Login</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#customerRegisterTab" type="button">Daftar</button></li>
-          </ul>
-          <div class="tab-content">
-            <div class="tab-pane fade show active" id="customerLoginTab">
-              <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">No. HP</label><input id="customer_login_phone" class="form-control" placeholder="08123456789"></div>
-                <div class="col-md-6"><label class="form-label">Password</label><input id="customer_login_password" type="password" class="form-control" placeholder="Minimal 8 karakter"></div>
-              </div>
-              <button class="btn btn-warning fw-bold mt-3" onclick="customerLogin()">Login Customer</button>
+          <p class="auth-caption">Lacak pesanan dan kelola profilmu di satu tempat.</p>
+          <div id="passwordAccess">
+            <div class="nav nav-pills auth-tabs" role="tablist" aria-label="Akses akun">
+              <button id="loginTab" class="nav-link active" data-bs-toggle="pill" data-bs-target="#customerLoginTab" type="button" role="tab" aria-controls="customerLoginTab" aria-selected="true">Masuk</button>
+              <button id="registerTab" class="nav-link" data-bs-toggle="pill" data-bs-target="#customerRegisterTab" type="button" role="tab" aria-controls="customerRegisterTab" aria-selected="false">Daftar</button>
             </div>
-            <div class="tab-pane fade" id="customerRegisterTab">
-              <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">Nama</label><input id="customer_register_name" class="form-control" placeholder="Nama kamu"></div>
-                <div class="col-md-6"><label class="form-label">No. HP</label><input id="customer_register_phone" class="form-control" placeholder="08123456789"></div>
-                <div class="col-md-6"><label class="form-label">Email</label><input id="customer_register_email" type="email" class="form-control" placeholder="opsional"></div>
-                <div class="col-md-6"><label class="form-label">Password</label><input id="customer_register_password" type="password" class="form-control" placeholder="Minimal 8 karakter"></div>
-              </div>
-              <button class="btn btn-warning fw-bold mt-3" onclick="customerRegister()">Daftar Customer</button>
+            <div class="tab-content">
+              <form class="tab-pane fade show active" id="customerLoginTab" role="tabpanel" aria-labelledby="loginTab">
+                <label for="customer_login_phone">Nomor HP</label>
+                <input id="customer_login_phone" class="form-control" type="tel" autocomplete="username" placeholder="081234567890" minlength="8" maxlength="30" required>
+                <label for="customer_login_password">Kata sandi</label>
+                <input id="customer_login_password" type="password" class="form-control" autocomplete="current-password" placeholder="Masukkan kata sandi" minlength="8" required>
+                <button class="auth-submit" type="submit">Masuk</button>
+              </form>
+              <form class="tab-pane fade" id="customerRegisterTab" role="tabpanel" aria-labelledby="registerTab">
+                <label for="customer_register_name">Nama</label>
+                <input id="customer_register_name" class="form-control" autocomplete="name" placeholder="Nama kamu" minlength="2" maxlength="120" required>
+                <label for="customer_register_phone">Nomor HP</label>
+                <input id="customer_register_phone" class="form-control" type="tel" autocomplete="tel" placeholder="081234567890" minlength="8" maxlength="30" required>
+                <label for="customer_register_email">Email <span>(opsional)</span></label>
+                <input id="customer_register_email" type="email" class="form-control" autocomplete="email" placeholder="nama@email.com" maxlength="255">
+                <label for="customer_register_password">Kata sandi</label>
+                <input id="customer_register_password" type="password" class="form-control" autocomplete="new-password" placeholder="Minimal 8 karakter" minlength="8" required>
+                <button class="auth-submit" type="submit">Buat akun</button>
+              </form>
+            </div>
+            <div id="googleAccess" hidden>
+              <div class="auth-divider">atau</div>
+              <div id="googleButton"></div>
             </div>
           </div>
+          <form id="googleComplete" hidden>
+            <p>Lengkapi akun Google <strong id="googleEmail"></strong> dengan nomor HP untuk pesananmu.</p>
+            <label for="googlePhone">Nomor HP</label>
+            <input type="tel" class="form-control" id="googlePhone" autocomplete="tel" placeholder="081234567890" maxlength="30" required>
+            <button class="auth-submit" type="submit">Buat akun dengan Google</button>
+            <button type="button" class="checkout-back" id="googleCancel">Kembali</button>
+          </form>
+          <div id="authFeedback" role="alert"></div>
         </div>
 
         <div id="customer_dashboard_panel" style="display:none;">
@@ -1735,7 +1784,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=36"></script>
+<script src="/web/js/topup.js?v=37"></script>
 
 <script>
 /* ===================================================

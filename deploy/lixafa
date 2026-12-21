@@ -11,7 +11,7 @@ case "${1:-}" in
     compose run --rm ops initialize
     ;;
   owner) compose run --rm ops owner ;;
-  migrate-catalog|check|backup|verify|report) compose run --rm -T ops "$1" ;;
+  migrate-catalog|migrate-google|check|backup|verify|report) compose run --rm -T ops "$1" ;;
   start)
     compose up -d --wait db
     compose run --rm -T ops check
@@ -31,5 +31,5 @@ case "${1:-}" in
     tar -tf "$dest/snapshots.tar" >/dev/null
     echo "$dest/snapshots.tar"
     ;;
-  *) echo 'config DOMAIN | build | initialize | owner | migrate-catalog | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
+  *) echo 'config DOMAIN | build | initialize | owner | migrate-catalog | migrate-google | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
 esac

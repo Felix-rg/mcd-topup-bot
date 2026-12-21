@@ -66,6 +66,7 @@ RATE_LIMIT_RULES: tuple[RateRule, ...] = (
     ("POST", "/api/pln/inquiry", 30, 60),
     ("POST", "/check-nickname", 60, 60),
     ("POST", "/api/customer/register", 5, 300),
+    ("POST", "/api/customer/google", 10, 300),
     ("POST", "/api/customer/login", 12, 60),
     ("POST", "/api/customer/wallet/open-payment", 10, 60),
     ("POST", "/api/customer/wallet/sync-open-payment", 20, 60),
