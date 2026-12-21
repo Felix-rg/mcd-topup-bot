@@ -2571,21 +2571,23 @@ async def update_site_settings(
         "logo_url": payload.logo_url,
         "footer_text": payload.footer_text,
     }
-    for key, raw_value in values.items():
-        if raw_value is None:
-            continue
-        value = raw_value.strip()
-        await db_execute(
-            """
-            INSERT INTO site_settings (key, value, updated_by)
-            VALUES (:key, :value, :updated_by)
-            ON CONFLICT(key) DO UPDATE SET
-                value = EXCLUDED.value,
-                updated_by = EXCLUDED.updated_by,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            {"key": key, "value": value, "updated_by": admin["username"]},
-        )
+    async with db_transaction() as connection:
+        for key, raw_value in values.items():
+            if raw_value is None:
+                continue
+            value = raw_value.strip()
+            await db_execute(
+                """
+                INSERT INTO site_settings (key, value, updated_by)
+                VALUES (:key, :value, :updated_by)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_by = EXCLUDED.updated_by,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                {"key": key, "value": value, "updated_by": admin["username"]},
+                connection=connection,
+            )
     return {"success": True, "message": "Pengaturan website berhasil diperbarui"}
 
 

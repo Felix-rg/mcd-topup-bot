@@ -623,8 +623,8 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('id="promo_simulation_customer_id"', dashboard_html)
         self.assertIn('id="edit_promo_simulation_identity_mode"', dashboard_html)
         self.assertIn('id="edit_promo_simulation_customer_id"', dashboard_html)
-        self.assertIn('/web/css/admin.css?v=15', dashboard_html)
-        self.assertIn('/web/js/dashboard.js?v=catalog-auto-v1', dashboard_html)
+        self.assertIn('/web/css/admin.css?v=16', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=admin-v2', dashboard_html)
         self.assertIn('/web/js/topup.js?v=37', storefront_html)
 
     def test_promo_save_uses_json_and_dashboard_has_unique_ids(self):
@@ -659,7 +659,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertEqual(runtime_collisions, [], f"Runtime promo IDs collide with base HTML: {runtime_collisions}")
         self.assertIn('<option value="banner">Konten banner</option>', dashboard_js)
         self.assertIn('<option value="payment_method">Promo metode pembayaran</option>', dashboard_js)
-        self.assertIn('/web/js/dashboard.js?v=catalog-auto-v1', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=admin-v2', dashboard_html)
 
     def test_catalog_dashboard_uses_the_reviewed_preview_apply_surface(self):
         root = Path(__file__).resolve().parents[1]

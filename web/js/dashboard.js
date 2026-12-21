@@ -536,13 +536,15 @@ async function api(url, options = {}) {
     const headers = { ...(options.headers || {}), token };
     const res = await fetch(url, { ...options, headers });
     const raw = await res.text();
+    let unreadable = false;
     let data = {};
 
     if (raw) {
         try {
             data = JSON.parse(raw);
         } catch (error) {
-            data = { detail: raw };
+            unreadable = true;
+            data = { detail: `Respons server tidak terbaca (HTTP ${res.status}). Muat ulang untuk memeriksa hasilnya.` };
         }
     }
 
@@ -553,7 +555,7 @@ async function api(url, options = {}) {
         throw new Error("Sesi admin habis. Silakan login ulang.");
     }
 
-    if (!res.ok) {
+    if (!res.ok || unreadable) {
         const requestError = new Error(detailToMessage(data.detail || data.error || data.message) || "Request gagal diproses.");
         requestError.status = res.status;
         requestError.data = data;
@@ -579,6 +581,8 @@ function ensurePermission(permission) {
 }
 
 function setActiveMenu(menuId) {
+    byId("stats_cards")?.classList.toggle("workspace-hidden", menuId !== "nav-orders");
+    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos"].includes(menuId));
     document.querySelectorAll(".sidebar .nav-link, .offcanvas .nav-link").forEach((el) => {
         el.classList.remove("active");
     });
@@ -763,10 +767,11 @@ async function applyBranding() {
 
         document.querySelectorAll("[data-brand-logo]").forEach((node) => {
             node.innerHTML = "";
-            const logoUrl = safeMediaUrl(data.logo_url);
+            const logoUrl = safeMediaUrl(data.logo_url) || "/web/lixafa.webp";
             if (logoUrl) {
                 node.classList.add("has-image");
                 const img = document.createElement("img");
+                img.addEventListener("error", () => { img.src = "/web/lixafa.webp"; }, {once: true});
                 img.src = logoUrl;
                 img.alt = siteName;
                 node.appendChild(img);
@@ -1590,28 +1595,66 @@ window.applyCatalogRun = async function(runId) {
     }
 };
 
-const PROMO_WIZARD_STEPS = [
-    "Informasi Dasar",
-    "Jenis & Nilai",
-    "Target Promo",
-    "Syarat & Batas",
-    "Jadwal",
-    "Tampilan Website",
-    "Simulasi & Review"
+const PROMO_WIZARD_STEPS = ["Promo", "Target", "Aturan", "Tinjau"];
+const PROMO_GUIDE = [
+    ["Apa yang ditawarkan?", "Pilih jenis promo dan beri nama."],
+    ["Siapa yang bisa pakai?", "Atur produk, pelanggan, dan metode pembayaran yang berlaku."],
+    ["Kapan dan berapa kali?", "Kosongkan tanggal jika promo tidak dibatasi waktu."],
+    ["Periksa sebelum menyimpan", "Simpan sebagai draf untuk mencoba dulu. Pilih Aktif jika sudah siap."]
 ];
+
+function arrangePromoFields(prefix, panes, body) {
+    const grid = n => panes[n].querySelector(".promo-step-grid");
+    const field = key => byId(`${prefix}_${key}`);
+    const block = key => promoFieldBlock(field(key), body);
+    const move = (destination, keys) => {
+        for (const key of keys.split(" ")) {
+            const node = block(key);
+            if (node) destination.append(node);
+        }
+    };
+    const group = (step, title, keys) => {
+        const details = document.createElement("details");
+        details.className = "promo-more col-12";
+        details.innerHTML = '<summary></summary><div class="row g-3"></div>';
+        details.firstElementChild.textContent = title;
+        move(details.lastElementChild, keys);
+        grid(step).append(details);
+        return details;
+    };
+    block("active").hidden = true;
+    block("rule_type").hidden = true;
+    move(grid(1), "promo_type title code discount_type discount_value special_price max_discount minimum_transaction");
+    group(1, "Pembulatan dan catatan internal", "rounding_rule internal_code internal_description admin_notes");
+    move(grid(2), "target_scope target_value");
+    group(2, "Beberapa target atau pengecualian", "target_values target_exclusions");
+    grid(2).append(field("target_impact").parentElement);
+    for (const node of body.querySelectorAll("[data-promo-legacy-segment],[data-promo-eligibility-builder],[data-promo-customer-target]")) grid(2).append(node);
+    group(2, "Batasi metode pembayaran", "payment_method_search").dataset.paymentOptions = "";
+    move(grid(3), "starts_at ends_at timezone usage_mode usage_limit budget_limit max_per_customer");
+    group(3, "Hari dan jam tertentu", "daily_start daily_end active_days");
+    group(3, "Batas harian, nomor HP, dan tujuan", "quota_daily max_per_customer_daily max_per_phone max_per_target");
+    group(3, "Gabungan promo dan prioritas", "stackable exclusive priority max_promotions_per_order");
+    move(grid(4), "status show_on_website customer_description");
+    group(4, "Gambar, tombol, dan posisi di website", "badge image_url cta_preset cta_text cta_url allow_external_cta display_order placements");
+    move(grid(4), "customer_preview review");
+    group(4, "Simulasikan transaksi", "simulation_result");
+    field("status").addEventListener("change", () => { field("active").checked = field("status").value === "active"; });
+    field("code").addEventListener("input", event => { event.target.value = event.target.value.toUpperCase(); });
+}
 
 function promoWizardExtraMarkup(prefix, step) {
     if (step === 1) {
         return `
             <div class="col-md-4"><label class="form-label" for="${prefix}_internal_code">Kode internal</label><input id="${prefix}_internal_code" class="form-control" autocomplete="off" placeholder="ID internal, tidak tampil ke pelanggan"><div class="form-text">Berbeda dari kode voucher pelanggan.</div></div>
-            <div class="col-md-4"><label class="form-label" for="${prefix}_status">Status lifecycle</label><select id="${prefix}_status" class="form-select"><option value="draft">Draft</option><option value="active">Aktif</option><option value="paused">Dijeda</option><option value="ended">Diakhiri</option><option value="disabled">Dinonaktifkan</option><option value="archived">Diarsipkan</option></select><div class="form-text">Promo dengan waktu mulai di masa depan otomatis berstatus Dijadwalkan saat runtime.</div></div>
+            <div class="col-md-4"><label class="form-label" for="${prefix}_status">Status promo</label><select id="${prefix}_status" class="form-select"><option value="draft">Draft</option><option value="active">Aktif</option><option value="paused">Dijeda</option><option value="ended">Diakhiri</option><option value="disabled">Dinonaktifkan</option><option value="archived">Diarsipkan</option></select><div class="form-text">Promo aktif dengan tanggal mulai mendatang akan dijadwalkan.</div></div>
             <div class="col-12"><label class="form-label" for="${prefix}_internal_description">Deskripsi internal</label><textarea id="${prefix}_internal_description" class="form-control" rows="2" placeholder="Tujuan bisnis dan catatan singkat untuk tim"></textarea></div>
-            <div class="col-12"><div class="d-flex align-items-center justify-content-between gap-2"><label class="form-label" for="${prefix}_customer_description">Deskripsi pelanggan</label><button type="button" class="btn btn-sm btn-outline-primary" data-promo-autofill>Isi otomatis</button></div><textarea id="${prefix}_customer_description" class="form-control" rows="3" placeholder="Benefit dan syarat singkat yang aman ditampilkan"></textarea></div>
+            <div class="col-12"><div class="d-flex align-items-center justify-content-between gap-2"><label class="form-label" for="${prefix}_customer_description">Deskripsi pelanggan</label><button type="button" class="btn btn-sm btn-outline-primary" data-promo-autofill>Isi otomatis</button></div><textarea id="${prefix}_customer_description" class="form-control" rows="3" placeholder="Tulis manfaat dan syarat promo untuk pelanggan"></textarea></div>
             <div class="col-12"><label class="form-label" for="${prefix}_admin_notes">Catatan admin</label><textarea id="${prefix}_admin_notes" class="form-control" rows="2" placeholder="Tidak ditampilkan ke pelanggan"></textarea></div>`;
     }
     if (step === 2) {
         return `
-            <div class="col-md-6"><label class="form-label" for="${prefix}_promo_type">Jenis promo terstruktur</label><select id="${prefix}_promo_type" class="form-select"><option value="banner">Konten banner</option><option value="automatic">Diskon otomatis</option><option value="voucher">Kode voucher</option><option value="special_price">Harga khusus produk</option><option value="payment_method">Promo metode pembayaran</option></select></div>
+            <div class="col-md-6"><label class="form-label" for="${prefix}_promo_type">Jenis promo</label><select id="${prefix}_promo_type" class="form-select"><option value="banner">Konten banner</option><option value="automatic">Diskon otomatis</option><option value="voucher">Kode voucher</option><option value="special_price">Harga khusus produk</option><option value="payment_method">Promo metode pembayaran</option></select></div>
             <div class="col-md-6" data-promo-pricing><label class="form-label" for="${prefix}_minimum_transaction">Minimum transaksi</label><input type="number" min="0" step="1" id="${prefix}_minimum_transaction" class="form-control" placeholder="0 = tanpa minimum"></div>
             <div class="col-md-6" data-promo-special-price><label class="form-label" for="${prefix}_special_price">Harga khusus</label><input type="number" min="0" step="1" id="${prefix}_special_price" class="form-control" placeholder="Harga jual setelah promo"></div>
             <div class="col-md-6" data-promo-pricing><label class="form-label" for="${prefix}_rounding_rule">Pembulatan</label><select id="${prefix}_rounding_rule" class="form-select"><option value="none">Tanpa pembulatan</option><option value="floor_100">Turun ke Rp100</option><option value="ceil_100">Naik ke Rp100</option><option value="floor_500">Turun ke Rp500</option><option value="ceil_500">Naik ke Rp500</option><option value="floor_1000">Turun ke Rp1.000</option><option value="ceil_1000">Naik ke Rp1.000</option></select></div>`;
@@ -1629,8 +1672,8 @@ function promoWizardExtraMarkup(prefix, step) {
             <div class="col-md-4" data-promo-legacy-segment><label class="form-label" for="${prefix}_customer_segment">Target pelanggan</label><select id="${prefix}_customer_segment" class="form-select" aria-describedby="${prefix}_customer_segment_help">${promoCustomerSegmentOptionMarkup()}</select><div class="form-text" id="${prefix}_customer_segment_help">Promo dapat digunakan oleh guest maupun member yang login.</div></div>
             <div class="col-12 promo-eligibility-builder" data-promo-eligibility-builder hidden>
                 <div class="promo-eligibility-toolbar">
-                    <div><label class="form-label" for="${prefix}_eligibility_preset">Preset pelanggan</label><select id="${prefix}_eligibility_preset" class="form-select">${promoEligibilityPresetOptionMarkup()}</select><div class="form-text" id="${prefix}_eligibility_preset_help">Preset mengisi daftar syarat dan tetap dapat diperiksa atau disesuaikan.</div></div>
-                    <div><label class="form-label" for="${prefix}_eligibility_operator">Penuhi</label><select id="${prefix}_eligibility_operator" class="form-select"><option value="all">SEMUA syarat (DAN)</option><option value="any">SALAH SATU syarat (ATAU)</option></select><div class="form-text">Satu grup aturan tanpa nested condition.</div></div>
+                    <div><label class="form-label" for="${prefix}_eligibility_preset">Kelompok pelanggan</label><select id="${prefix}_eligibility_preset" class="form-select">${promoEligibilityPresetOptionMarkup()}</select><div class="form-text" id="${prefix}_eligibility_preset_help">Preset mengisi daftar syarat dan tetap dapat diperiksa atau disesuaikan.</div></div>
+                    <div><label class="form-label" for="${prefix}_eligibility_operator">Penuhi</label><select id="${prefix}_eligibility_operator" class="form-select"><option value="all">SEMUA syarat (DAN)</option><option value="any">SALAH SATU syarat (ATAU)</option></select><div class="form-text">Berlaku jika ada beberapa syarat pelanggan.</div></div>
                 </div>
                 <div id="${prefix}_eligibility_legacy_notice" class="alert alert-info py-2 mt-3 mb-0" hidden>Aturan legacy yang dikonversi untuk tampilan. Promo live belum berubah; aturan baru baru disimpan saat form ini disubmit.</div>
                 <div id="${prefix}_eligibility_blocked_notice" class="alert alert-danger py-2 mt-3 mb-0" hidden></div>
@@ -1673,7 +1716,7 @@ function promoWizardExtraMarkup(prefix, step) {
     }
     if (step === 7) {
         return `
-            <div class="col-12"><h6 class="promo-section-subtitle">Preview pelanggan</h6><div id="${prefix}_customer_preview" class="promo-customer-preview" aria-live="polite"></div></div>
+            <div class="col-12"><h6 class="promo-section-subtitle">Tampilan pelanggan</h6><div id="${prefix}_customer_preview" class="promo-customer-preview" aria-live="polite"></div></div>
             <div class="col-12"><h6 class="promo-section-subtitle">Ringkasan sebelum disimpan</h6><div id="${prefix}_review" class="promo-review-panel" aria-live="polite"></div></div>`;
     }
     return "";
@@ -1720,7 +1763,7 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         pane.dataset.promoStep = String(step);
         pane.setAttribute("role", "tabpanel");
         pane.hidden = step !== 1;
-        pane.innerHTML = `<div class="promo-section-heading"><span>Tahap ${step}</span><h6>${escapeHtml(label)}</h6></div><div class="row g-3 promo-step-grid"></div>`;
+        pane.innerHTML = `<div class="promo-section-heading"><h6>${PROMO_GUIDE[index][0]}</h6><p>${PROMO_GUIDE[index][1]}</p></div><div class="row g-3 promo-step-grid"></div>`;
         panes[step] = pane;
         content.appendChild(pane);
     });
@@ -1730,13 +1773,10 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
     body.prepend(nav);
 
     const fieldsByStep = {
-        1: ["title", "code", "badge", "description"],
-        2: ["rule_type", "discount_type", "discount_value", "max_discount"],
-        3: ["target_scope", "target_value", "payment_method_search"],
-        4: ["usage_mode", "usage_limit", "budget_limit", "max_per_customer", "max_per_phone", "max_per_target", "stackable", "priority"],
-        5: ["starts_at", "ends_at"],
-        6: ["cta_preset", "cta_text", "cta_url", "image_url", "show_on_website", "active"],
-        7: ["simulation_result"]
+        1: ["title", "code", "badge", "description", "rule_type", "discount_type", "discount_value", "max_discount"],
+        2: ["target_scope", "target_value", "payment_method_search"],
+        3: ["usage_mode", "usage_limit", "budget_limit", "max_per_customer", "max_per_phone", "max_per_target", "stackable", "priority", "starts_at", "ends_at"],
+        4: ["cta_preset", "cta_text", "cta_url", "image_url", "show_on_website", "active", "simulation_result"]
     };
     const moved = new Set();
     Object.entries(fieldsByStep).forEach(([step, suffixes]) => {
@@ -1751,14 +1791,17 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
 
     const hiddenId = byId(`${prefix}_id`);
     if (hiddenId) panes[1].appendChild(hiddenId);
-    Object.entries(panes).forEach(([step, pane]) => {
-        pane.querySelector(".promo-step-grid").insertAdjacentHTML("beforeend", promoWizardExtraMarkup(prefix, Number(step)));
+    const groups = [[1, 2], [3], [4, 5], [6, 7]];
+    groups.forEach((sections, index) => {
+        const grid = panes[index + 1].querySelector(".promo-step-grid");
+        for (const section of sections) grid.insertAdjacentHTML("beforeend", promoWizardExtraMarkup(prefix, section));
     });
+    arrangePromoFields(prefix, panes, body);
 
     Array.from(body.children).forEach((child) => {
         if ([nav, feedback, content].includes(child)) return;
         if (child.matches(".row") && !child.children.length) child.remove();
-        else panes[7].querySelector(".promo-step-grid").appendChild(child);
+        else panes[4].querySelector(".promo-step-grid").appendChild(child);
     });
 
     const legacyDescription = byId(`${prefix}_description`);
@@ -1780,8 +1823,8 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         footer.classList.add("promo-wizard-footer");
         footer.innerHTML = `
             <button type="button" class="btn btn-outline-secondary" data-promo-wizard-cancel data-bs-dismiss="modal">Batal</button>
-            <div class="promo-wizard-footer-status"><span id="${prefix}_step_label">Tahap 1 dari 7</span></div>
-            <button type="button" class="btn btn-outline-primary" data-promo-step-prev disabled>Sebelumnya</button>
+            <div class="promo-wizard-footer-status"><span id="${prefix}_step_label">Tahap 1 dari 4</span></div>
+            <button type="button" class="btn btn-outline-primary" data-promo-step-prev disabled>Kembali</button>
             <button type="button" class="btn btn-primary" data-promo-step-next>Berikutnya</button>
             <button type="button" class="btn btn-primary" data-promo-save hidden>Simpan Promo</button>`;
         footer.querySelector("[data-promo-step-prev]")?.addEventListener("click", () => setPromoWizardStep(prefix, Number(body.dataset.currentStep || 1) - 1));
@@ -1807,7 +1850,14 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         if (!event.target.checked && statusField.value === "active") statusField.value = "disabled";
         updatePromoConditionalFields(prefix);
     });
-    body.addEventListener("input", () => renderPromoReview(prefix));
+    body.addEventListener("input", event => {
+        if (event.target.getAttribute("aria-invalid") === "true") {
+            event.target.removeAttribute("aria-invalid");
+            feedback.classList.remove("show");
+            feedback.textContent = "";
+        }
+        renderPromoReview(prefix);
+    });
     body.addEventListener("change", () => renderPromoReview(prefix));
     setPromoWizardStep(prefix, 1);
     updatePromoConditionalFields(prefix);
@@ -1819,6 +1869,7 @@ function setPromoWizardStep(prefix, requestedStep) {
     if (!body) return;
     const step = Math.max(1, Math.min(PROMO_WIZARD_STEPS.length, Number(requestedStep || 1)));
     body.dataset.currentStep = String(step);
+    body.scrollTop = 0;
     body.querySelectorAll("[data-promo-step]").forEach((pane) => {
         const active = Number(pane.dataset.promoStep) === step;
         pane.hidden = !active;
@@ -1872,6 +1923,19 @@ function updatePromoConditionalFields(prefix) {
     const body = byId(prefix === "promo" ? "addPromoModal" : "editPromoModal")?.querySelector(".modal-body");
     body?.querySelectorAll("[data-promo-pricing]").forEach((node) => node.hidden = !pricingEnabled);
     body?.querySelectorAll("[data-promo-special-price]").forEach((node) => node.hidden = promoType !== "special_price");
+    const voucherBlock = promoFieldBlock(byId(`${prefix}_code`), body);
+    if (voucherBlock) voucherBlock.hidden = promoType !== "voucher";
+    const methods = body?.querySelector("[data-payment-options]");
+    if (methods && (promoType === "payment_method" || selectedMultiValues(`${prefix}_payment_methods`).length)) methods.open = true;
+    const typeHelp = {
+        banner: "Hanya menampilkan informasi tanpa mengubah harga.",
+        automatic: "Potongan langsung berlaku saat syarat terpenuhi.",
+        voucher: "Pelanggan harus memasukkan kode saat checkout.",
+        payment_method: "Pilih metode yang mendapat diskon di langkah Target.",
+        special_price: "Masukkan harga akhir produk setelah promo."
+    };
+    const hint = body?.querySelector(".promo-section-heading p");
+    if (hint) hint.textContent = typeHelp[promoType];
     if (!pricingEnabled) {
         if (byId(`${prefix}_discount_type`)) byId(`${prefix}_discount_type`).value = "";
         if (byId(`${prefix}_discount_value`)) byId(`${prefix}_discount_value`).value = "";
@@ -1886,7 +1950,7 @@ function updatePromoConditionalFields(prefix) {
     const maxDiscount = byId(`${prefix}_max_discount`);
     if (maxDiscount) {
         const block = promoFieldBlock(maxDiscount, body);
-        if (block) block.hidden = !pricingEnabled || discountType !== "percent";
+        if (block) block.hidden = !pricingEnabled || promoType === "special_price" || discountType !== "percent";
     }
     ["discount_type", "discount_value"].forEach((suffix) => {
         const node = byId(`${prefix}_${suffix}`);
@@ -1906,6 +1970,7 @@ function updatePromoConditionalFields(prefix) {
     const usageMode = byId(`${prefix}_usage_mode`)?.value || "unlimited";
     const usageLimit = byId(`${prefix}_usage_limit`);
     if (usageLimit) {
+        promoFieldBlock(usageLimit, body).hidden = usageMode !== "limited";
         usageLimit.disabled = usageMode !== "limited";
         if (usageMode !== "limited") usageLimit.value = "";
     }
@@ -1955,7 +2020,7 @@ function renderPromoReview(prefix) {
     const title = byId(`${prefix}_title`)?.value || "Promo belum diberi nama";
     const badge = byId(`${prefix}_badge`)?.value || "Promo";
     const customerDescription = byId(`${prefix}_customer_description`)?.value || byId(`${prefix}_description`)?.value || "Deskripsi promo akan tampil di sini.";
-    const code = byId(`${prefix}_code`)?.value || "";
+    const code = byId(`${prefix}_promo_type`)?.value === "voucher" ? byId(`${prefix}_code`)?.value : "";
     const scope = byId(`${prefix}_target_scope`)?.value || "all";
     const target = selectedMultiLabels(`${prefix}_target_values`).join(", ") || byId(`${prefix}_target_value`)?.selectedOptions?.[0]?.textContent?.trim() || "Semua produk";
     const methods = selectedMultiValues(`${prefix}_payment_methods`);
@@ -1973,7 +2038,24 @@ function renderPromoReview(prefix) {
         preview.innerHTML = `${imageUrl ? `<img class="promo-preview-image" src="${escapeHtml(imageUrl)}" alt="Preview ${escapeHtml(title)}">` : ""}<div class="promo-preview-badge">${escapeHtml(badge)}</div><h5>${escapeHtml(title)}</h5><p>${escapeHtml(customerDescription)}</p>${code ? `<div class="promo-preview-code">Kode: <strong>${escapeHtml(code)}</strong></div>` : ""}<button type="button" class="btn btn-sm btn-warning" disabled>${escapeHtml(ctaText)}</button>`;
     }
     if (review) {
-        review.innerHTML = `<dl><div><dt>Status</dt><dd>${escapeHtml(status)}</dd></div><div><dt>Jenis</dt><dd>${escapeHtml(byId(`${prefix}_promo_type`)?.value || "content")}</dd></div><div><dt>Target</dt><dd>${escapeHtml(scope)} - ${escapeHtml(target)}</dd></div><div><dt>Syarat pelanggan</dt><dd>${escapeHtml(customerEligibility)}</dd></div><div><dt>Pembayaran</dt><dd>${escapeHtml(methods.length ? methods.join(", ") : "Semua metode")}</dd></div><div><dt>Diskon</dt><dd>${escapeHtml(promoDiscountText(prefix))}</dd></div><div><dt>Periode</dt><dd>${escapeHtml(byId(`${prefix}_starts_at`)?.value || "langsung")} s.d. ${escapeHtml(byId(`${prefix}_ends_at`)?.value || "tanpa batas")}</dd></div></dl>`;
+        const value = key => byId(prefix + "_" + key)?.value;
+        const rows = [
+            ["Status", byId(prefix + "_status")?.selectedOptions?.[0]?.textContent || status],
+            ["Jenis", byId(prefix + "_promo_type")?.selectedOptions?.[0]?.textContent || "—"],
+            ["Target", scope === "all" ? "Semua produk" : target],
+            ["Syarat pelanggan", customerEligibility],
+            ["Pembayaran", methods.length ? methods.join(", ") : "Semua metode"],
+            ["Diskon", promoDiscountText(prefix)],
+            ["Kuota", value("usage_mode") === "limited" ? (value("usage_limit") || "Belum diisi") : "Tanpa batas"],
+            ["Anggaran", Number(value("budget_limit")) > 0 ? formatCurrency(value("budget_limit")) : "Tanpa batas"],
+            ["Periode", (value("starts_at") || "Langsung") + " s.d. " + (value("ends_at") || "tanpa batas")],
+            ["Tampil saat aktif", byId(prefix + "_show_on_website")?.checked ? "Ya" : "Tidak"]
+        ];
+        review.innerHTML = "<dl>" + rows.map(([label, text]) =>
+            `<div><dt>${label}</dt><dd>${escapeHtml(text)}</dd></div>`
+        ).join("") + "</dl>";
+        const save = review.closest(".modal")?.querySelector("[data-promo-save]");
+        if (save && !save.disabled) save.textContent = status === "draft" ? "Simpan draf" : "Simpan promo";
     }
 }
 
@@ -3494,7 +3576,7 @@ function promoDiscountText(prefix) {
 
 window.autofillPromoDescription = function(prefix = "promo") {
     const title = byId(`${prefix}_title`)?.value || "Promo LIXAFA";
-    const code = byId(`${prefix}_code`)?.value || "";
+    const code = byId(`${prefix}_promo_type`)?.value === "voucher" ? byId(`${prefix}_code`)?.value : "";
     const scope = byId(`${prefix}_target_scope`)?.value || "all";
     const target = byId(`${prefix}_target_value`)?.value || "";
     const methods = selectedMultiValues(`${prefix}_payment_methods`);
@@ -4015,6 +4097,9 @@ function normalizedPromoFormStatus(promo = {}, isNew = false) {
 function fillPromoForm(prefix, source = {}) {
     const promo = source || {};
     const isNew = !promo.id;
+    const editor = byId(prefix === "promo" ? "addPromoModal" : "editPromoModal");
+    editor.querySelectorAll("details.promo-more").forEach(node => node.open = false);
+    editor.querySelectorAll("[aria-invalid]").forEach(node => node.removeAttribute("aria-invalid"));
     promoEligibilityStates.delete(prefix);
     const defaults = {
         rule_type: "content", target_scope: "all", stackable: true, priority: 0,
@@ -4103,7 +4188,11 @@ function validatePromoForm(prefix) {
     let message = "";
     let step = 1;
     let invalidField = byId(`${prefix}_title`);
-    if (!title) message = "Nama/judul promo wajib diisi.";
+    if (!title) message = "Isi nama promo terlebih dahulu.";
+    else if (byId(`${prefix}_usage_mode`)?.value === "limited" && !(Number(byId(`${prefix}_usage_limit`)?.value) > 0)) {
+        message = "Masukkan kuota minimal satu atau pilih Tidak dibatasi.";
+        invalidField = byId(`${prefix}_usage_limit`);
+    }
     else if (promoType === "voucher" && !byId(`${prefix}_code`)?.value.trim()) {
         message = "Kode voucher pelanggan wajib diisi untuk promo voucher.";
         invalidField = byId(`${prefix}_code`);
@@ -4154,7 +4243,7 @@ function validatePromoForm(prefix) {
                     message = "Diskon persentase tidak boleh lebih dari 100%.";
                 }
             }
-            if (message) {
+            if (message && discountType) {
                 step = 2;
                 invalidField = byId(`${prefix}_discount_value`);
             }
@@ -4185,7 +4274,12 @@ function validatePromoForm(prefix) {
         feedback.classList.toggle("show", !!message);
     }
     if (message) {
-        setPromoWizardStep(prefix, step);
+        const fallback = {1:1, 2:1, 3:2, 4:3, 5:3, 6:4, 7:4};
+        if (invalidField === byId(`${prefix}_title`) && title) invalidField = null;
+        const pane = invalidField?.closest("[data-promo-step]");
+        setPromoWizardStep(prefix, Number(pane?.dataset.promoStep) || fallback[step]);
+        const details = invalidField?.closest("details");
+        if (details) details.open = true;
         invalidField?.setAttribute("aria-invalid", "true");
         invalidField?.focus();
     }
@@ -5422,56 +5516,120 @@ window.loadApiMonitor = async function() {
     }
 };
 
+let savedSite, logoPreview;
+const siteInput = key => byId("site_" + key + "_input");
+const siteDefaults = "/web/lixafa.webp";
+function readSite() {
+    return {
+        site_name: siteInput("name").value.trim(),
+        logo_url: siteInput("logo_url").value.trim(),
+        footer_text: siteInput("footer_text").value.trim()
+    };
+}
+
+function siteNotice(text, error = false) {
+    const notice = byId("site_notice");
+    notice.textContent = text;
+    notice.classList.toggle("text-danger", error);
+}
+
+function previewSite(event) {
+    const file = siteInput("logo_file");
+    const url = siteInput("logo_url");
+    if (event?.target === url) file.value = "";
+    if (event?.target === file && file.files.length) url.value = "";
+    const data = readSite();
+    const upload = file.files[0];
+    let error = "";
+    if (!data.site_name) error = "Isi nama website dulu.";
+    if (upload && (upload.size > 5242880 || !/\.(png|jpe?g|gif|webp)$/i.test(upload.name))) error = "Pilih gambar yang sesuai format dan ukuran.";
+    if (data.logo_url && (!/^https?:\/\/|^\/(?!\/)/i.test(data.logo_url) || !safeMediaUrl(data.logo_url))) error = "Periksa alamat logo.";
+    if (logoPreview) URL.revokeObjectURL(logoPreview);
+    logoPreview = upload && !error ? URL.createObjectURL(upload) : "";
+    const img = byId("site_image");
+    const src = logoPreview || (!error && data.logo_url) || siteDefaults;
+    if (img.getAttribute("src") !== src) img.src = src;
+    byId("site_title").textContent = data.site_name || "LIXAFA";
+    byId("site_footer").textContent = data.footer_text || "Top up game & produk digital dengan pembayaran praktis dan status pesanan yang jelas.";
+    const dirty = upload || Object.keys(data).some(key => data[key] !== savedSite[key]);
+    byId("site_save").disabled = !dirty || !!error;
+    byId("site_cancel").disabled = !dirty;
+    siteNotice(error || (dirty ? "Perubahan belum disimpan" : ""), !!error);
+}
+
+function restoreSite() {
+    siteInput("name").value = savedSite.site_name;
+    siteInput("logo_url").value = savedSite.logo_url;
+    siteInput("footer_text").value = savedSite.footer_text;
+    siteInput("logo_file").value = "";
+    previewSite();
+}
+
 window.loadSettings = async function() {
     if (!ensurePermission("settings:manage")) return;
     hideWorkspace();
     setActiveMenu("nav-settings");
-    byId("page-title").innerText = "Identitas Website";
+    byId("page-title").innerText = "Pengaturan website";
     byId("settings_container").style.display = "block";
-
+    if (savedSite && !byId("site_cancel").disabled) return;
+    const fields = byId("site_fields");
+    if (fields.dataset.busy) return;
+    fields.dataset.busy = "1";
+    fields.disabled = true;
+    siteNotice("Memuat pengaturan…");
     try {
-        const data = await api("/admin/api/site-settings");
-        byId("site_name_input").value = data.site_name || "";
-        byId("site_logo_url_input").value = data.logo_url || "";
-        byId("site_footer_text_input").value = data.footer_text || "";
-    } catch (error) {
-        showError(error, "Gagal memuat pengaturan website.");
-    }
+        savedSite = await api("/admin/api/site-settings");
+        byId("site_editor").onsubmit = e => { e.preventDefault(); window.saveSiteSettings(); };
+        fields.oninput = previewSite;
+        byId("site_image").onerror = function() {
+            if (this.getAttribute("src") !== siteDefaults) {
+                this.src = siteDefaults;
+                siteNotice("Logo gagal dimuat. Periksa gambar sebelum menyimpan.", true);
+                byId("site_save").disabled = true;
+            }
+        };
+        byId("site_default").onclick = () => {
+            siteInput("logo_file").value = siteInput("logo_url").value = "";
+            previewSite();
+        };
+        byId("site_cancel").onclick = restoreSite;
+        restoreSite();
+        fields.disabled = false;
+    } catch {
+        siteNotice("Gagal memuat pengaturan. Buka kembali menu Website.", true);
+    } finally { delete fields.dataset.busy; }
 };
 
 window.saveSiteSettings = async function() {
-    if (!ensurePermission("settings:manage")) return;
-    let logoUrl = byId("site_logo_url_input").value.trim();
-    const fileInput = byId("site_logo_file_input");
-
+    const fields = byId("site_fields");
+    if (!ensurePermission("settings:manage") || fields.disabled || byId("site_save").disabled) return;
+    const data = readSite();
+    const file = siteInput("logo_file").files[0];
+    fields.dataset.busy = "1";
+    fields.disabled = byId("site_save").disabled = byId("site_cancel").disabled = true;
+    siteNotice("Menyimpan…");
     try {
-        if (fileInput.files && fileInput.files[0]) {
-            const formData = new FormData();
-            formData.append("file", fileInput.files[0]);
-            formData.append("folder", "logos");
-            const uploaded = await api("/admin/upload-image", {
-                method: "POST",
-                body: formData
-            });
-            logoUrl = uploaded.url || logoUrl;
-            byId("site_logo_url_input").value = logoUrl;
+        if (file) {
+            const form = new FormData();
+            form.append("folder", "logos");
+            form.append("file", file);
+            const uploaded = await api("/admin/upload-image", { method: "POST", body: form });
+            if (!uploaded.url) throw new Error("Logo gagal diunggah.");
+            data.logo_url = uploaded.url;
         }
-
         await api("/admin/api/site-settings", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                site_name: byId("site_name_input").value,
-                logo_url: logoUrl,
-                footer_text: byId("site_footer_text_input").value
-            })
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
         });
-
-        fileInput.value = "";
+        savedSite = data;
+        restoreSite();
+        siteNotice("Pengaturan tersimpan.");
         await applyBranding();
-        alert("Pengaturan website berhasil disimpan.");
     } catch (error) {
-        showError(error, "Gagal menyimpan pengaturan website.");
+        previewSite();
+        siteNotice(error.message || "Gagal menyimpan pengaturan.", true);
+    } finally {
+        delete fields.dataset.busy;
+        fields.disabled = false;
     }
 };
 
