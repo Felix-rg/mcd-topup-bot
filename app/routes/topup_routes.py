@@ -18,7 +18,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
-from app.services import catalog_routing, google_identity
+from app.services import finance, catalog_routing, dana_qris, google_identity
 from app.core.settings import settings
 from app.services.media import promo_card_url
 from app.services.information import PAGES, read_information
@@ -272,23 +272,41 @@ async def _validated_payment_channel(method: str, amount: int) -> Dict[str, Any]
 
 
 async def _quote_payment_fee(base_amount: Any, method: str) -> tuple[int, str]:
+    fee, source, _ = await _fee_components(base_amount, method)
+    return fee, source
+
+
+async def _fee_components(base_amount, method):
     normalized_method = (method or "").strip().upper()
     amount = _int_value(base_amount)
     if amount <= 0:
-        return 0, "free_checkout"
+        return 0, "free_checkout", 0
     if normalized_method == "WALLET":
-        return 0, "wallet"
+        return 0, "wallet", 0
 
+    if normalized_method=="QRIS" and dana_qris.enabled() and settings.dana_minimum<=amount<=settings.dana_maximum:
+        dana_fee=dana_qris.fee(amount)
+        try:
+            tripay=await _tripay_fees(normalized_method,amount)
+        except HTTPException:
+            return 0,"dana",dana_fee
+        if tripay[2] is None or dana_fee<=tripay[2]:
+            return 0,"dana",dana_fee
+        return tripay
+    return await _tripay_fees(normalized_method,amount)
+
+
+async def _tripay_fees(normalized_method,amount):
     channel = await _validated_payment_channel(normalized_method, amount)
     response = await calculate_fee(normalized_method, amount)
     if isinstance(response, dict) and response.get("success"):
         parsed_fee = parse_tripay_fee(response, amount=amount)
         if parsed_fee.valid:
-            return parsed_fee.customer_fee, "tripay"
+            return parsed_fee.customer_fee, "tripay", parsed_fee.merchant_fee if parsed_fee.merchant_known else None
 
     channel_fee = parse_tripay_fee(channel.get("raw") or {}, amount=amount)
     if channel_fee.valid:
-        return channel_fee.customer_fee, "tripay_channel"
+        return channel_fee.customer_fee, "tripay_channel", channel_fee.merchant_fee if channel_fee.merchant_known else None
 
     raise _payment_channel_exception(
         503,
@@ -307,6 +325,9 @@ def _checked_invoice_outcome(response: Any, order_id: str, total: int) -> str:
     # Invoice line items exclude channel fees. Only show an invoice when the
     # gross amount returned by the gateway matches the customer's confirmation.
     outcome = classify_tripay_invoice_response(response)
+    if (isinstance(response, dict) and response.get("_gateway") == "DANA"
+            and response.get("qr_url") and response.get("_invoice_outcome") == "SUCCESS"):
+        outcome = TRIPAY_INVOICE_OUTCOME_SUCCESS
     if outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
         return outcome
     raw = response.get("raw") or response
@@ -1712,6 +1733,10 @@ async def customer_wallet(customer: Dict[str, Any] = Depends(_require_customer))
 async def payment_channels() -> Any:
     response = await get_payment_channels()
     channels = _provider_channel_items(response)
+    if dana_qris.enabled():
+        channels = [item for item in channels if item.get("code")!="QRIS"]
+        channels.insert(0,dict(code="QRIS",name="QRIS",group="QRIS",icon_url="",active=True,maintenance=False,
+                               minimum_amount=settings.dana_minimum,maximum_amount=settings.dana_maximum,raw={}))
     if not channels:
         return JSONResponse(
             status_code=503,
@@ -1866,7 +1891,7 @@ async def customer_wallet_open_payment(
     method = (payload.method or "QRIS").strip().upper()
     deposit_amount = int(_float_value(payload.amount))
     if deposit_amount > 0:
-        fee, fee_source = await _quote_payment_fee(deposit_amount, method)
+        fee, fee_source, _ = await _tripay_fees(method, deposit_amount)
         total = int(deposit_amount + fee)
         merchant_ref = f"WALLETDEP-{customer['id']}-{uuid4().hex[:10].upper()}"
         await db_execute(
@@ -2341,7 +2366,7 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
     free_checkout = discounted_amount <= 0
     wallet_payment = wallet_requested and not free_checkout
     effective_payment_method = "FREE_PROMO" if free_checkout else method
-    fee, fee_source = (0, "free_checkout") if free_checkout else await _quote_payment_fee(discounted_amount, method)
+    fee, fee_source, merchant_fee = await _fee_components(discounted_amount, method)
     total_bayar = discounted_amount + fee
     if payload.preview_only:
         return {
@@ -2413,6 +2438,9 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
                 "note": inquiry_data.get("message") or f"Postpaid inquiry. Fee source: {fee_source}",
             },
         )
+        await finance.capture(connection, order_id, sku, product.get("category") or "", provider_cost,
+                              confirmed_quote.final_price, confirmed_quote.discount_amount,
+                              effective_payment_method, merchant_fee, False, "DANA" if fee_source=="dana" else "Tripay")
         if wallet_payment and customer:
             await wallet_add_entry(
                 customer_id=int(customer["id"]),
@@ -2482,7 +2510,7 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
     tripay_res: Any = None
     try:
         public_base_url = resolve_public_base_url(request)
-        tripay_res = await create_invoice(
+        tripay_res = await (dana_qris.invoice if fee_source=="dana" else create_invoice)(
             order_id=order_id,
             amount=discounted_amount,
             method=method,
@@ -2496,7 +2524,7 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
         )
     except Exception as exc:
         logger.warning(
-            "Pembuatan invoice Tripay postpaid belum pasti order=%s error_type=%s",
+            "Pembuatan invoice postpaid belum pasti order=%s error_type=%s",
             order_id,
             type(exc).__name__,
         )
@@ -2609,7 +2637,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     if wallet_payment and _normalize_phone(wa_pembeli) != _normalize_phone(customer["phone"]):
         raise HTTPException(status_code=400, detail="Nomor WA order harus sama dengan akun customer untuk pembayaran wallet")
 
-    admin_fee, fee_source = (0, "free_checkout") if free_checkout else await _quote_payment_fee(price_val, method)
+    admin_fee, fee_source, merchant_fee = await _fee_components(price_val, method)
     total_bayar = int(price_val + admin_fee)
     _ensure_checkout_confirmation(total_bayar, data.confirmed_total, idempotency_key)
     order_id = create_order_id()
@@ -2667,6 +2695,9 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             },
         )
         await catalog_routing.lock_quote(connection, order_id, sku, product_cost, original_price_val)
+        await finance.capture(connection, order_id, sku, product.get("category") or "", product_cost,
+                              confirmed_quote.final_price, confirmed_quote.discount_amount,
+                              payment_method, merchant_fee, True, "DANA" if fee_source=="dana" else "Tripay")
         if wallet_payment and customer:
             await wallet_add_entry(
                 customer_id=int(customer["id"]),
@@ -2751,7 +2782,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     try:
         # WAJIB AWAIT
         public_base_url = resolve_public_base_url(request)
-        tripay_res = await create_invoice(
+        tripay_res = await (dana_qris.invoice if fee_source=="dana" else create_invoice)(
             order_id=order_id,
             amount=price_val,
             method=method,
@@ -2766,7 +2797,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
 
     except Exception as exc:
         logger.warning(
-            "Pembuatan invoice Tripay prepaid belum pasti order=%s error_type=%s",
+            "Pembuatan invoice prepaid belum pasti order=%s error_type=%s",
             order_id,
             type(exc).__name__,
         )
@@ -3749,6 +3780,9 @@ async def tripay_callback(request: Request):
         return {"success": False, "message": "Event tidak didukung"}
     if not merchant_ref.strip() or not isinstance(data.get("reference"), str) or not data["reference"].strip():
         return {"success": False, "message": "Referensi pembayaran tidak lengkap"}
+
+    if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":merchant_ref}):
+        return {"success":False,"message":"Penyedia pembayaran berbeda"}
 
     open_payment_rows = await db_query(
         "SELECT customer_id FROM customer_open_payments WHERE merchant_ref=:merchant_ref AND active=1 LIMIT 1",

@@ -24,7 +24,7 @@ from app.engine import (
     claim_provider_status_reconciliation,
     release_provider_status_reconciliation,
 )
-from app.services import catalog_automation, catalog_routing
+from app.services import finance, catalog_automation, catalog_routing
 from app.services.catalog_rules import Policy
 from app.security import create_access_token, decode_access_token, verify_password
 from app.services.digiflazz_service import (
@@ -1855,8 +1855,8 @@ def _order_select_sql() -> str:
             t.sn,
             t.note,
             t.created_at,
-            COALESCE(t.price, p.price, 0),
-            COALESCE(t.product_cost, p.cost_price, 0),
+            COALESCE(t.price, t.amount - COALESCE(t.payment_fee, 0), 0),
+            COALESCE(t.product_cost, 0),
             COALESCE(t.payment_fee, 0),
             t.promo_code,
             t.payment_method,
@@ -1881,8 +1881,10 @@ def _order_select_sql() -> str:
             t.provider_price,
             t.provider_selling_price,
             t.provider_last_balance,
-            t.provider_payload
+            t.provider_payload, t.tripay_payload, fq.merchant_fee, fs.fee
         FROM topup t
+        LEFT JOIN finance_quotes fq ON fq.order_id=t.id
+        LEFT JOIN finance_settlements fs ON fs.order_id=t.id
         LEFT JOIN products p ON p.sku = t.nominal
     """
 
@@ -1943,8 +1945,14 @@ def _order_dict(row: tuple[Any, ...]) -> Dict[str, Any]:
     product_cost = _float_value(row[12])
     payment_status = row[6] or ""
     topup_status = row[7] or ""
-    estimated_profit = amount - product_cost if payment_status == "PAID" else 0.0
-    realized_profit = amount - product_cost if payment_status == "PAID" and topup_status == "SUCCESS" else 0.0
+    merchant_fee = 0
+    if len(row)>40:
+        merchant_fee = row[40] if row[40] is not None else finance.invoice_fee(row[38],row[39] or 0)
+    if topup_status=="SUCCESS" and _float_value(row[34])>0:
+        product_cost = _float_value(row[34])
+    contribution = _float_value(row[11]) - product_cost - float(merchant_fee)
+    estimated_profit = contribution if payment_status == "PAID" and row[19]!="REFUNDED" else 0.0
+    realized_profit = estimated_profit if topup_status == "SUCCESS" else 0.0
 
     return {
         "id": row[0],
@@ -3333,6 +3341,8 @@ async def sync_order_tripay(
         raise HTTPException(status_code=404, detail="Order tidak ditemukan")
     if str(before.get("topup_status") or "").upper() in {"SUCCESS", "FAILED"}:
         raise HTTPException(status_code=409, detail="Order terminal tidak dapat disinkronkan ulang ke Tripay")
+    if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":order_id}):
+        raise HTTPException(409, "Pesanan DANA diperiksa oleh rekonsiliasi otomatis")
     reference = before.get("payment_reference")
     if not reference:
         raise HTTPException(status_code=400, detail="Order belum memiliki reference Tripay")
@@ -6227,3 +6237,32 @@ async def delete_promo(
             connection=connection,
         )
     return {"success": True, "archived": True, "message": "Promo diarsipkan; histori tetap tersimpan"}
+
+
+@router.get("/api/finance/overview")
+async def finance_overview(
+    period: finance.Month | None = None, cash: int = Query(0, ge=0, le=10**12),
+    search: str = Query("", max_length=100), market: int = Query(0, ge=0, le=10**12),
+    sample: int = Query(10000, ge=1, le=10**12),
+    _: dict = Depends(_require_permission("finance:view")),
+):
+    return await finance.report(period or finance.month(), cash, search, market, sample)
+
+
+@router.post("/api/finance/policy")
+async def finance_policy(payload: finance.Change, admin: dict = Depends(_require_catalog_apply)):
+    return await finance.configure(payload, admin.get("username") or admin["sub"])
+
+
+@router.post("/api/finance/settle")
+async def finance_settle(payload: finance.Settlement, admin: dict = Depends(_require_catalog_apply)):
+    return await finance.reconcile(payload, admin.get("username") or admin["sub"])
+
+
+@router.get("/api/finance/export")
+async def export_finance_month(period: finance.Month, _: dict = Depends(_require_permission("finance:view"))):
+    data = await finance.report(period)
+    return Response(content=await asyncio.to_thread(finance.workbook, data),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="LIXAFA-{period}.xlsx"',
+                             "Cache-Control": "no-store"})

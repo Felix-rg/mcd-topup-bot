@@ -159,7 +159,7 @@ def _prepare(row):
     return item
 
 
-def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, manual=None, metrics=None):
+def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, manual=None, metrics=None, pricing=None):
     """Evaluate an entire feed together, independent of provider response order."""
     previous, manual, metrics, decisions = previous or {}, manual or set(), metrics or {}, decisions or {}
     rules = {r.category: r for r in policy.rules}
@@ -225,6 +225,17 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             title = f"{brand[1]} {n} {brand[2]}" if category == "Games" else f"{brand[1]} Rp{n:,}".replace(",", ".")
         public_sku = PREFIX + sha256_json(group)[:24]
         price = rule.selling_price(item["cost"])
+        if pricing:
+            from app.services.finance import recommend
+            policy_finance, overhead = pricing
+            rec = recommend(policy_finance, overhead, public_sku, category, item["cost"])
+            price = rec["price"]
+            old = previous.get(public_sku)
+            if not rec["safe"] or (old and abs(price-old)*100 > old*policy_finance.max_change
+                                   and price != decision.get("approved_price")):
+                item.update(product=public_sku, price=price, title=title, status="review",
+                            reason="Periksa margin atau batas perubahan harga", previous=old)
+                continue
         item.update(product=public_sku, price=price, title=title, status="reserve", reason="Alternatif tersedia")
         if (public_sku in manual or (clean(brand[1]), clean(title)) in manual
                 or (brand[1], brand[2], n) in manual):

@@ -1,6 +1,7 @@
 """Additive catalog migration, independent of the existing manual preview workflow."""
 from sqlalchemy import text
 
+from app.services.finance import DDL as FINANCE_DDL
 DDL = (
     """CREATE TABLE IF NOT EXISTS catalog_auto_state (
         id INTEGER PRIMARY KEY, revision INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 0,
@@ -42,5 +43,5 @@ DDL = (
 
 async def install_auto_schema(engine):
     async with engine.begin() as conn:
-        for statement in DDL:
+        for statement in DDL + FINANCE_DDL:
             await conn.execute(text(statement))

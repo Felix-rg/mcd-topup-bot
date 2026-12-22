@@ -1560,7 +1560,7 @@ function renderPaymentGuide(data = {}) {
     const paymentMethod = data.payment_method || data.method || "";
     const total = Number(data.total || data.amount || 0);
     const payCode = String(data.pay_code || "").trim();
-    const qrUrl = safeMediaUrl(data.qr_url);
+    const qrUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.qr_url || "") ? data.qr_url : safeMediaUrl(data.qr_url);
     const qrString = String(data.qr_string || "").trim();
     const payUrl = safeHref(data.pay_url || "");
     const expiredAt = formatPaymentExpiry(data.payment_expired_at || data.expired_time || data.expired_at);

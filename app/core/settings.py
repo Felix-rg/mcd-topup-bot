@@ -3,7 +3,7 @@ from ipaddress import ip_address
 from typing import List
 from urllib.parse import urlsplit
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import SecretStr, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -17,6 +17,17 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    dana_environment: str = ""
+    dana_qris_enabled: bool = False
+    dana_private_key: SecretStr = SecretStr("")
+    dana_merchant_id: str = ""
+    dana_store_id: str = ""
+    dana_channel_id: str = ""
+    dana_partner_id: str = ""
+    dana_fee_flat: int = Field(0, ge=0, le=1000000)
+    dana_fee_bps: int | None = Field(None, ge=0, le=9999)
+    dana_minimum: int = Field(1000, ge=1)
+    dana_maximum: int = Field(5000000, ge=1)
     app_name: str = "LIXAFA"
     app_env: str = "development"
     app_base_url: str = "http://127.0.0.1:8000"

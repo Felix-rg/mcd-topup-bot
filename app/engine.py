@@ -37,6 +37,7 @@ from app.services.digiflazz_service import (
     pay_postpaid,
 )
 from app.services.provider_settings import get_provider_runtime_settings
+from app.services import dana_qris
 from app.services.tripay_service import (
     paid_total,
     check_transaction_status,
@@ -488,7 +489,10 @@ async def reconcile_payment_engine() -> None:
 
         checked_count += 1
         try:
-            if payment_reference:
+            if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":order_id}):
+                tripay_data=await dana_qris.query(str(order_id),payment_reference,int(expected_amount))
+                response={"data":tripay_data}
+            elif payment_reference:
                 response = await check_transaction_status(str(payment_reference))
                 tripay_data = _tripay_data(response)
             else:
@@ -629,7 +633,7 @@ async def reconcile_payment_engine() -> None:
                                 "event_key": f"WHATSAPP:topup:{order_id}:Pembayaran diterima",
                             },
                         )
-                print(f"OK Order {order_id} PAID dari rekonsiliasi Tripay.")
+                print(f"OK Order {order_id} PAID dari rekonsiliasi pembayaran.")
             elif status in {"EXPIRED", "FAILED", "REFUND"}:
                 updated = await db_execute_rowcount(
                     """
@@ -673,7 +677,7 @@ async def reconcile_payment_engine() -> None:
                 )
         except Exception as exc:
             logging.error(
-                "Error rekonsiliasi Tripay order=%s error_type=%s",
+                "Error rekonsiliasi pembayaran order=%s error_type=%s",
                 order_id,
                 type(exc).__name__,
             )

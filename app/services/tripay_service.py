@@ -55,6 +55,7 @@ def classify_tripay_invoice_response(response: Any) -> str:
 class TripayFeeBreakdown:
     customer_fee: int = 0
     merchant_fee: int = 0
+    merchant_known: bool = False
     total_fee: int = 0
     minimum_fee: int = 0
     maximum_fee: Optional[int] = None
@@ -218,6 +219,7 @@ def parse_tripay_fee(payload: Any, *, amount: Any = None) -> TripayFeeBreakdown:
     return TripayFeeBreakdown(
         customer_fee=customer_fee,
         merchant_fee=merchant_fee,
+        merchant_known=merchant_recognized,
         total_fee=total_fee,
         minimum_fee=minimum_fee,
         maximum_fee=maximum_fee,

@@ -4676,6 +4676,7 @@ window.loadReports = async function() {
     setActiveMenu("nav-reports");
     byId("page-title").innerText = "Laporan Finance";
     byId("report_container").style.display = "block";
+    window.financeLab?.(byId("finance_lab"), currentAdmin?.role === "owner");
     const content = byId("report_content");
     content.innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat laporan...</div>`;
 

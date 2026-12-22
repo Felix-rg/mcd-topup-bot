@@ -171,10 +171,10 @@ async def _publish(conn, choices, old, valid_until, bridge):
     return len(removed)
 
 
-def _compute(rows, policy, now, decisions, old, manual, metrics, allowed):
+def _compute(rows, policy, now, decisions, old, manual, metrics, allowed, pricing=None):
     items, choices, boundary = plan(rows, policy, now.replace(tzinfo=timezone.utc), decisions=decisions,
                                     previous={k: int(v["price"]) for k, v in old.items()},
-                                    manual=manual, metrics=metrics)
+                                    manual=manual, metrics=metrics, pricing=pricing)
     # Membership follows the storefront SKU, so a supplier switch is not a new product.
     if allowed is not None:
         for sku in set(choices).difference(allowed):
@@ -222,8 +222,11 @@ async def _apply(conn, state, actor, action, rows=None):
     if not state["publish_new"]:
         approved = await conn.execute(text("SELECT sku FROM catalog_auto_approvals"))
         allowed = set(old).union(approved.scalars())
+    from app.services import finance
+    revision, config, overhead, _ = await finance.current(conn)
+    pricing = (config, overhead) if config.publish else None
     offers, choices, counts, boundary = await asyncio.to_thread(
-        _compute, rows, policy, now, decisions, old, manual, metrics, allowed)
+        _compute, rows, policy, now, decisions, old, manual, metrics, allowed, pricing)
     source = stamp(state["source_at"])
     expiry = _expires(source, policy) if source else now
     if source and expiry <= now and state["enabled"]:
@@ -241,6 +244,13 @@ async def _apply(conn, state, actor, action, rows=None):
     # Expiry is also enforced at checkout if the scheduler is stopped.
     if state["enabled"] or any(r["active"] for r in old.values()):
         counts["hidden"] = await _publish(conn, choices if state["enabled"] else {}, old, expiry, bool(bridge))
+        if state["enabled"]:
+            history = [dict(sku=k,old=old[k]["price"] if k in old else None,price=v["price"],
+                            cost=v["cost"],rev=revision,actor=actor)
+                       for k,v in choices.items() if k not in old or old[k]["price"]!=v["price"]]
+            if history:
+                await _many(conn, """INSERT INTO finance_prices(sku,old_price,price,cost,revision,actor)
+                    VALUES(:sku,:old,:price,:cost,:rev,:actor)""", history)
         # An approval is consumed on publication. Future increases need a new decision.
         await conn.execute(text("UPDATE catalog_auto_decisions SET approved_price=0 WHERE approved_price>0"))
     await conn.execute(text("DELETE FROM catalog_auto_offers"))
