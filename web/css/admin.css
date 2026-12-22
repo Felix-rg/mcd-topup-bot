@@ -1357,3 +1357,19 @@ body {
 #info_preview p { color:#cdc9c1; }
 #info_preview h5 { margin-top:24px; font-size:18px; }
 @media(max-width:850px) { .info-columns { grid-template-columns:1fr; } .site-tabs button { padding:9px; } }
+
+#lf-config fieldset, #lf-config [data-row] {
+  min-width: 0;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  background: #ffffff05;
+  padding: clamp(12px, 2vw, 22px);
+  margin: 12px 0;
+}
+#lf-config legend {float:none;width:auto;font-size:1.1rem;color:#f6ce78;padding:0 8px}
+#lf-config :is(p,small,label) {font-size:.9rem;line-height:1.55}
+#lf-config :is(input:not([type=checkbox]),select) {margin-top:5px;font-size:16px}
+#lf-config fieldset > :is(label,small,details) {display:block;margin:14px 0}
+#lf-config output {display:block;color:#ffda87;background:#dfac3012;padding:12px;border-radius:10px}
+#lf-config summary {color:#ffda87;cursor:pointer;padding:10px 0}
+#lf-config button[type=submit] {width:100%;padding:12px}

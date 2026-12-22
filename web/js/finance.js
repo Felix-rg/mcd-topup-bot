@@ -33,9 +33,23 @@ window.financeLab = function (root, owner) {
     `<details class="border-bottom py-3"><summary class="fw-bold">${title}</summary><div class="pt-3">${html}</div></details>`;
   const form = (id, html, action) =>
     `<form id="lf-${id}"><div class="row g-2">${html}</div>${btn(action)}</form>`;
-  const row = (kind, v) => {
+  const percent = (key, title, value = 0) =>
+    `<label class="col-sm-4">${title} (%)<input class="form-control" name="${key}" inputmode="decimal" required value="${String(value / 100).replace(".", ",")}"></label>`;
+  function basis(input) {
+    const value = input.value.trim().replace(",", ".");
+    const limit = input.name === "bps" ? 90 : 50;
+    if (!/^\d+([.]\d{1,2})?$/.test(value) || Number(value) > limit) {
+      input.focus();
+      throw new Error("Isi persentase 0–" + limit + " dengan maksimal dua desimal, misalnya 0,75.");
+    }
+    return Math.round(Number(value) * 100);
+  }
+  const row = (kind, v, locked = false) => {
+    if (["categories","products"].includes(kind))
+      return `<div data-row="${kind}" class="row g-2">${field("key", kind === "categories" ? "Kategori (mis. Pulsa)" : "Kode SKU", v.key, "text")}
+      ${ruleFields(v.rule)}<div><button type="button" data-delete class="btn btn-outline-danger btn-sm">Hapus aturan</button></div></div>`;
     const exp = kind === "expenses";
-    return `<div class="row g-2 mb-1" data-row="${kind}">${field("name", exp ? "Biaya" : "Penyedia", v.name, "text")}
+    return `<div class="row g-2 mb-1" data-row="${kind}">${field("name", exp ? "Nama biaya" : "Penyedia", v.name, "text").replace("<input ", locked ? "<input readonly " : "<input " )}
             ${field("amount", exp ? "Nominal (Rp)" : "Biaya tetap (Rp)", exp ? v.amount : v.flat)}
             ${
               exp
@@ -49,10 +63,10 @@ window.financeLab = function (root, owner) {
                         `<option value="${k}" ${k === v.period ? "selected" : ""}>${l}</option>`,
                     )
                     .join("")}</select></label>`
-                : field("bps", "Tarif (70 = 0,7%)", v.bps)
+                : percent("bps", "Tarif", v.bps)
             }
-            ${exp ? "" : check("available", "Sertakan di simulasi", v.available)}
-            <div><button type="button" data-delete class="btn btn-sm btn-outline-danger">Hapus baris</button></div></div>`;
+            ${exp || locked ? "" : check("available", "Sertakan di simulasi", v.available)}
+            ${locked ? '<input type="checkbox" name="available" checked hidden>' : '<div><button type="button" data-delete class="btn btn-sm btn-outline-danger">Hapus baris</button></div>'}</div>`;
   };
   function trend(data) {
     const max = Math.max(1, ...Object.values(data).map(Math.abs));
@@ -64,23 +78,7 @@ window.financeLab = function (root, owner) {
       )
       .join("");
   }
-  function setup(p) {
-    const json = (name, title, v) =>
-      `<label>${title}<textarea class="form-control font-monospace" rows="4" name="${name}">${esc(JSON.stringify(v, null, 2))}</textarea></label>`;
-    return form(
-      "config",
-      `<p>Baris pertama wajib bernama Tripay. Gunakan Tripay:QRIS atau Tripay:BRIVA untuk tarif per metode jika biaya merchant belum tersedia. Tarif aktual diutamakan. Menambah nama penyedia hanya untuk simulasi, tanpa mengaktifkan koneksi.</p>
-            ${["expenses", "rates"].map((k, i) => `<div><div data-rows="${k}">${p[k].map((v) => row(k, v)).join("")}</div><button class="btn btn-outline-secondary" type="button" data-add="${k}">+ ${i ? "Penyedia" : "Biaya"}</button></div>`).join("")}
-            <label class="col-sm-6">Tarif untuk usulan harga<select name="pricing_rate" class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
-            <label class="col-sm-6">Kategori harga otomatis<select name="scope" class="form-select">
-              <option value="">Semua kategori Digiflazz</option>
-              ${["Games","Pulsa"].map(c => `<option ${p.auto_categories.length === 1 && p.auto_categories[0] === c ? "selected" : ""}>${c}</option>`).join("")}
-            </select></label>
-            ${field("volume", "Pesanan sukses per bulan", p.volume)}
-            ${field("budget", "Batas diskon bulanan (0 = tanpa batas)", p.budget)}
-            ${field("max_change", "Batas perubahan harga (%)", p.max_change)}
-            ${check("history", "Pakai volume bulan lalu bila tersedia", p.history)}
-            <label>Strategi umum<select name="mode" class="form-select">${Object.entries(
+  const ruleFields = r => `            <label>Strategi<select name="mode" class="form-select">${Object.entries(
               {
                 balanced: "Seimbang",
                 competitive: "Laba minimum",
@@ -90,27 +88,59 @@ window.financeLab = function (root, owner) {
             )
               .map(
                 ([k, v]) =>
-                  `<option value="${k}" ${p.rule.mode === k ? "selected" : ""}>${v}</option>`,
+                  `<option value="${k}" ${r.mode === k ? "selected" : ""}>${v}</option>`,
               )
               .join("")}</select></label>
             ${Object.entries({
               minimum: "Laba minimum",
               target: "Target laba",
-              target_bps: "Margin (100 = 1%)",
+              target_bps: "Target margin",
               step: "Pembulatan",
               reserve: "Cadangan",
               manual: "Harga manual",
             })
-              .map(([k, v]) => field(k, v, p.rule[k]))
+              .map(([k, v]) => k === "target_bps" ? percent(k, v, r[k]) : field(k, v + " (Rp)", r[k]))
               .join("")}
-            <p>Prioritas aturan SKU, kategori, lalu umum. Contoh aturan lengkap per kategori {"Pulsa":{"minimum":300,"target":750,"step":100,"reserve":50}}. Kolom yang kosong memakai nilai bawaan.</p>
-            ${json("categories", "Aturan kategori (JSON)", p.categories)}${json("products", "Aturan SKU (JSON)", p.products)}
-            ${splits.map((s, i) => field("share" + i, s + " (%)", p.allocation[i])).join("")}
+`;
+  function setup(p) {
+    const group = (kind, title, items) => `
+      <div data-rows="${kind}">${items.map((v,i) => row(kind,v,kind === "rates" && !i)).join("")}</div>
+      <div><button type="button" class="btn btn-outline-warning btn-sm" data-add="${kind}">+ ${title}</button></div>`;
+    return form("config", `
+      <fieldset><legend>1 · Biaya toko</legend>
+      <p>Masukkan tagihan sesuai periode aslinya. Contoh, VPS bulanan dan domain tahunan. Kosongkan daftar jika belum ada biaya.</p>
+      ${group("expenses","Tambah biaya",p.expenses)}
+      ${field("volume","Perkiraan pesanan sukses per bulan",p.volume)}
+      ${check("history","Gunakan jumlah bulan lalu jika tersedia",p.history)}
+      <output id="lf-cost"></output></fieldset>
+      <fieldset><legend>2 · Biaya pembayaran</legend>
+      <p>Contoh tarif Rp750 + 0,75%. Isi 750 di biaya tetap dan 0,75 di tarif. Gunakan angka dari akun merchant Anda.</p>
+      ${group("rates","Tambah tarif",p.rates)}
+      <small>Tripay wajib aktif. Untuk metode tertentu gunakan nama seperti Tripay:QRIS. Tarif aktual diprioritaskan. Menambah tarif tidak menghubungkan akun.</small>
+                  <label class="col-sm-6">Tarif untuk usulan harga<select name="pricing_rate" class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+
+      </fieldset><fieldset><legend>3 · Harga jual</legend>
+      <p>Atur laba per produk. Pembulatan Rp100 membuat harga naik ke kelipatan 100 berikutnya jika perlu.</p>
+      <div class="row g-2" data-general>${ruleFields(p.rule)}</div>
+      <details><summary>Aturan khusus per kategori dan SKU (${Object.keys(p.categories).length + Object.keys(p.products).length})</summary>
+      <p>Aturan SKU menggantikan aturan kategori. Aturan kategori menggantikan aturan umum. Baris baru menyalin angka saat ini.</p>
+      ${group("categories","Tambah kategori",Object.entries(p.categories).map(([key,rule])=>({key,rule})))}
+      ${group("products","Tambah SKU",Object.entries(p.products).map(([key,rule])=>({key,rule})))}</details></fieldset>
+      <fieldset><legend>4 · Pembagian laba</legend>
+      <div class="row g-2">            ${splits.map((s, i) => field("share" + i, s + " (%)", p.allocation[i])).join("")}
+</div><output id="lf-total"></output></fieldset>
+      <fieldset><legend>5 · Diskon dan penerapan</legend>
+                  <label class="col-sm-6">Kategori harga otomatis<select name="scope" class="form-select">
+              <option value="">Semua kategori Digiflazz</option>
+              ${["Games","Pulsa"].map(c => `<option ${p.auto_categories.length === 1 && p.auto_categories[0] === c ? "selected" : ""}>${c}</option>`).join("")}
+            </select></label>
+            ${field("budget", "Batas diskon bulanan Rp (0 = tanpa batas)", p.budget)}
+            ${field("max_change", "Batas perubahan harga (%)", p.max_change)}
             ${check("guard", "Periksa batas laba dan anggaran saat checkout", p.guard)}
             ${check("subsidy", "Izinkan diskon di bawah margin dengan anggaran terbatas", p.subsidy)}
             ${check("publish", "Terapkan Smart Pricing saat pengambilan harga Digiflazz berikutnya", p.publish)}
             <p>Di luar kategori terpilih atau saat fitur mati, harga mengikuti aturan katalog biasa pada pengambilan berikutnya. Tagihan aktif tetap sama. Proteksi checkout berlaku segera setelah disimpan.</p>
-            <div id="lf-preview" role="status"></div>`,
+            </fieldset><div id="lf-preview" role="status"></div>`,
       "Pratinjau sebelum simpan",
     );
   }
@@ -121,6 +151,32 @@ window.financeLab = function (root, owner) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+  function readRule(container) {
+    const values = {};
+    for (const input of container.querySelectorAll("select,input")) {
+      const k = input.name;
+      if (k !== "key") values[k] = k === "mode" ? input.value :
+        k === "target_bps" ? basis(input) : Number(input.value);
+    }
+    return values;
+  }
+  function updateGuide() {
+    const f = find("#lf-config");
+    if (!f) return;
+    for (const input of f.querySelectorAll("input:not([type=checkbox])")) input.required = true;
+    for (const mode of f.querySelectorAll('[name=mode]')) {
+      const manual = mode.closest(".row").querySelector("[name=manual]");
+      manual.closest("label").hidden = mode.value !== "manual";
+      manual.min = mode.value === "manual" ? 1 : 0;
+    }
+    const fixed = Array.from(f.querySelectorAll('[data-row=expenses]')).reduce((sum,r) =>
+      sum + Math.ceil(Number(r.querySelector("[name=amount]").value) /
+        (r.querySelector("select").value === "year" ? 12 : 1)),0);
+    const volume = Number(f.elements.volume.value);
+    find("#lf-cost").textContent = rp(fixed) + " per bulan" + (volume ? " · " + rp(Math.ceil(fixed / volume)) + " per pesanan berdasarkan perkiraan" : "");
+    const total = splits.reduce((sum,_,i)=>sum + Number(f.elements["share"+i].value),0);
+    find("#lf-total").textContent = "Total " + total + "% · " + (total === 100 ? "Pas" : total < 100 ? "Kurang " + (100-total) + "%" : "Lebih " + (total-100) + "%");
+  }
   function refreshRates() {
     const pick = find('[name="pricing_rate"]');
     if (!pick) return;
@@ -175,6 +231,7 @@ window.financeLab = function (root, owner) {
         x.estimate ? "Ya" : "Tidak",
       ]);
       root.innerHTML = `<h4>Harga dan keuangan</h4>
+                ${owner && cur === d.period ? section("Atur harga dan biaya · 5 langkah · revisi " + d.revision, setup(d.policy)) : ""}
                 ${form("filter", field("period", "Bulan pesanan (WIB)", d.period, "month") + field("search", "Cari SKU atau nama", params.get("search") || "", "text") + field("market", "Harga pesaing (opsional)", params.get("market")) + field("sample", "Contoh tagihan", params.get("sample") || 10000) + field("cash", "Kas bebas setelah kewajiban", params.get("cash")), "Hitung ulang")}
                 <h3>${rp(t.profit)} <small class="fs-6">estimasi sebelum pajak · ${fmt(t.margin)}%</small></h3>
                 <p>${t.success} sukses dari ${t.attempts} pesanan. Biaya tetap ${rp(t.fixed)} untuk ${fmt(d.volume)} pesanan atau ${rp(d.overhead)} per pesanan.</p>
@@ -307,10 +364,12 @@ window.financeLab = function (root, owner) {
                       d.changes.map((r) => [r.created_at, r.actor, r.revision]),
                     ),
                 )}
-                ${owner && cur === d.period ? section("Aturan harga dan biaya · revisi " + d.revision, setup(d.policy)) : ""}
+
                 <h5 class="mt-5">Laporan transaksi lama sebelum biaya operasional</h5>`;
-      let approvedPreview = "";
+      updateGuide();
+      let approvedPreview = "", editVersion = 0;
       function invalidate() {
+        editVersion++;
         approvedPreview = "";
         const panel = find("#lf-preview");
         if (panel) {
@@ -320,18 +379,23 @@ window.financeLab = function (root, owner) {
       }
       root.oninput = e => {
         if (!e.target.closest("#lf-config")) return;
-        invalidate();
+        invalidate(); updateGuide();
         if (e.target.closest('[data-row="rates"]')) refreshRates();
       };
       root.onclick = async (e) => {
         const a = e.target.dataset;
+        if (a.add && ["categories","products"].includes(a.add)) {
+          try { readRule(find("[data-general]")); } catch (err) { return alert(err.message); }
+        }
         if (a.add)
           find('[data-rows="' + a.add + '"]').insertAdjacentHTML(
             "beforeend",
-            row(a.add, { name: "", available: true }),
+            row(a.add, ["categories","products"].includes(a.add)
+              ? { key: "", rule: readRule(find("[data-general]")) }
+              : { name: "", available: true, flat: 0, amount: 0 }),
           );
         if ("delete" in a) e.target.closest("[data-row]").remove();
-        if (a.add || "delete" in a) { invalidate(); refreshRates(); }
+        if (a.add || "delete" in a) { invalidate(); refreshRates(); updateGuide(); }
         if ("xlsx" in a) {
           try {
             const response = await fetch(
@@ -409,10 +473,15 @@ window.financeLab = function (root, owner) {
             for (const k of ["volume", "budget", "max_change"]) p[k] = val(k);
             for (const k of ["history", "guard", "publish", "subsidy"])
               p[k] = data.has(k);
-            for (const k of Object.keys(p.rule))
-              p.rule[k] = k === "mode" ? data.get(k) : val(k);
-            for (const k of ["categories", "products"])
-              p[k] = JSON.parse(data.get(k));
+            p.rule = readRule(find("[data-general]"));
+            for (const k of ["categories","products"]) {
+              const entries = Array.from(f.querySelectorAll("[data-row="+k+"]"), r =>
+                [r.querySelector("[name=key]").value.trim(),readRule(r)]);
+              p[k] = Object.fromEntries(entries);
+              if (entries.length !== Object.keys(p[k]).length) throw new Error("Ada kategori atau SKU yang sama dua kali.");
+            }
+            if (p.publish && !p.guard) throw new Error("Aktifkan pemeriksaan batas laba sebelum menerapkan harga otomatis.");
+            if (p.subsidy && !p.budget) throw new Error("Isi batas diskon bulanan untuk subsidi.");
             p.allocation = splits.map((_, i) => val("share" + i));
             for (const k of ["expenses", "rates"])
               p[k] = Array.from(
@@ -426,14 +495,16 @@ window.financeLab = function (root, owner) {
                   : {
                       name,
                       flat: amount,
-                      bps: Number(v("bps").value),
+                      bps: basis(v("bps")),
                       available: v("available").checked,
                     };
               });
+            if (p.allocation.reduce((a,b)=>a+b,0) !== 100) throw new Error("Pembagian laba harus tepat 100%. Cek langkah 4.");
             const signature = JSON.stringify(p);
             if (approvedPreview !== signature) {
+              const version = editVersion;
               const result = await post("preview", {revision:d.revision, policy:p});
-              if (n !== request || !f.isConnected) return;
+              if (version !== editVersion || n !== request || !f.isConnected) return;
               const {same, change, review} = result.totals;
               const panel = find("#lf-preview");
               panel.innerHTML = `<div class="border rounded p-3 my-2">
