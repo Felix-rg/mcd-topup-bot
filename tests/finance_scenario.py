@@ -214,6 +214,31 @@ async def scenario():
             assert await db.db_query(
                 "SELECT count(*) FROM topup WHERE payment_creation_outcome='SENT_UNKNOWN'"
             ) == [(1,)]
+        # Price and costs stay locked even if the current product changes.
+        await db.db_execute(
+            "UPDATE topup SET topup_status='SUCCESS' WHERE id=:id", {"id": oid}
+        )
+        await db.db_execute("UPDATE products SET cost_price=20000 WHERE sku='f_test'")
+        d = await get()
+        original = next(item for item in d["ledger"] if item["id"] == oid)
+        assert (original["cost"], original["fee"], original["gateway"]) == (
+            9850,
+            77,
+            "DANA",
+        )
+        assert (
+            await c.post(
+                base + "policy",
+                headers=h,
+                json={"revision": 1, "policy": {"guard": True, "publish": True}},
+            )
+        ).status_code == 422
+        p.update(publish=True, subsidy=True, budget=5000)
+        assert (
+            await c.post(base + "policy", headers=h, json={"revision": 1, "policy": p})
+        ).status_code == 200
+        await order("approved", 9900, 1000)
+        assert (await get())["revision"] == 2
         print("Finance scenario passed")
     await get_engine().dispose()
 

@@ -347,8 +347,13 @@ window.financeLab = function (root, owner) {
         const f = e.target,
           data = new FormData(f),
           val = (k) => Number(data.get(k));
-        if (f.id === "lf-filter")
-          return load(new URLSearchParams(data).toString());
+        if (f.id === "lf-filter") {
+          const params = new URLSearchParams(data);
+          for (const key of ["period", "cash", "market", "sample"]) {
+            if (!params.get(key)) params.delete(key);
+          }
+          return load(params.toString());
+        }
         const submit = f.querySelector('[type="submit"]');
         submit.disabled = true;
         try {
@@ -411,6 +416,12 @@ window.financeLab = function (root, owner) {
       };
     } catch (err) {
       root.textContent = err.message;
+      const retry = document.createElement("button");
+      retry.className = "btn btn-outline-secondary ms-2";
+      retry.textContent = "Kembali ke bulan ini";
+      retry.type = "button";
+      retry.onclick = () => load();
+      root.append(retry);
     }
   }
   return load();

@@ -97,6 +97,8 @@ class Policy(Model):
             raise ValueError(
                 "Total alokasi harus 100% dan publikasi memerlukan proteksi"
             )
+        if self.publish and not (self.rates[0].flat or self.rates[0].bps):
+            raise ValueError("Isi asumsi biaya pembayaran sebelum publikasi otomatis")
         if self.rates[0].name != "Tripay" or not self.rates[0].available:
             raise ValueError("Tarif pertama harus Tripay aktif")
         if any(
@@ -544,6 +546,7 @@ def _aggregate(
         week = datetime.fromisoformat(day).strftime("%G-W%V")
         totals["weekly"][week] = totals["weekly"].get(week, 0) + value
     totals["profit"] = contribution - p.fixed()
+
     totals["margin"] = (
         round(100 * totals["profit"] / totals["sales"], 2) if totals["sales"] else None
     )
