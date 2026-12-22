@@ -666,7 +666,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         dashboard_js = (root / "web" / "js" / "dashboard.js").read_text(encoding="utf-8")
         dashboard_html = (root / "web" / "admin-dashboard.html").read_text(encoding="utf-8")
 
-        self.assertEqual(dashboard_html.count("Catalog Provider"), 2)  # desktop and mobile navigation
+        self.assertEqual(dashboard_html.count("Katalog Digiflazz"), 2)  # desktop and mobile navigation
         self.assertIn('id="catalog_container"', dashboard_html)
         self.assertIn('data-permission="catalog:preview"', dashboard_html)
         self.assertIn('window.loadCatalog = async function()', dashboard_js)

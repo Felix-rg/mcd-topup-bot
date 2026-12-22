@@ -61,7 +61,7 @@ window.loadAutoCatalog = async function (root, owner) {
                 ${raw.desc && raw.desc !== item.name ? `<small>${esc(raw.desc)}</small>` : ""}
             </div>
             <div><strong>${esc(item.seller || "Tanpa pemasok")}</strong>
-                <small>Stok ${raw.unlimited_stock ? "tidak terbatas" : raw.stock ?? "?"}</small>
+                <small>Stok ${raw.unlimited_stock ? "tidak terbatas" : esc(String(raw.stock ?? "?"))}</small>
                 <small>${item.samples ? `${item.success}% sukses dari ${item.samples}${item.seconds != null ? " · "+item.seconds+" dtk" : ""}` : "Belum ada statistik"}</small>
             </div>
             <div>Modal ${rupiah(item.cost)}
@@ -85,15 +85,21 @@ window.loadAutoCatalog = async function (root, owner) {
             <button data-action="reload">Muat ulang</button>
             ${owner ? `<button data-action="refresh" ${!data.available || data.busy || cooling ? "disabled" : ""}>${data.busy ? "Mengambil…" : "Ambil harga"}</button>
                 <button class="ca-primary" data-action="${data.enabled ? "pause" : "activate"}"
-                ${!data.enabled && (!data.available || !s.selected || data.busy) ? "disabled" : ""}>${data.enabled ? "Jeda penjualan" : "Aktifkan otomatis"}</button>` : ""}
+                ${!data.enabled && (!data.available || !s.selected || data.busy) ? "disabled" : ""}>${data.enabled ? "Jeda produk otomatis" : "Terbitkan & aktifkan otomatis"}</button>` : ""}
         </header>
         <p>Terakhir diambil ${date(data.source_at)}${data.next_fetch ? " · "+(data.enabled ? "Jadwal berikutnya " : "Bisa diambil lagi ")+ date(data.next_fetch) : ""}</p>
         ${!data.available ? '<p class="ca-note">Akses harga belum aktif di server. Aktifkan DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED untuk membaca daftar akun buyer.</p>' : ""}
         ${data.error || s.expired ? `<p class="ca-note" role="alert">${esc(data.error)} ${s.expired ? "Harga kedaluwarsa. Penjualan produk otomatis ditahan." : ""}</p>` : ""}
-        <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Tayang",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
+        <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
+        <div class="ca-guide">
+            <strong>${data.enabled ? "Sinkronisasi aktif" : data.busy ? "Mengambil penawaran…" : !data.source_at ? "1 · Ambil harga dari Digiflazz" : !s.selected ? "2 · Periksa aturan dan alasan penolakan" : "3 · Periksa harga jual sebelum terbit"}</strong>
+            <p>${data.enabled ? "Saat harga diperbarui, pilihan yang lolos langsung masuk ke Produk. Cek status Tayang di sana. Produk manual tidak berubah."
+                : "Ambil harga hanya membuat pratinjau. Periksa kategori, margin dan pemasok. Setelah owner menerbitkan, produk terpilih masuk ke Produk dan diperbarui berkala."}</p>
+            ${hasPermission("products:manage") ? '<button type="button" data-action="products">Lihat produk Digiflazz di toko</button>' : ""}
+        </div>
         ${data.enabled ? `<p>Perhitungan terakhir mengubah ${s.repriced || 0} harga, mengganti ${s.switched || 0} pemasok dan menyembunyikan ${s.hidden || 0} produk.</p>` :
-            "<p>Periksa hasilnya sebelum mengaktifkan penjualan. Produk manual tetap terpisah.</p>"}
+            ""}
         ${owner ? settings() : ""}
         <form id="ca-filter" class="ca-row">
             <input aria-label="Cari penawaran" type="search" class="ca-grow" placeholder="Cari produk, SKU atau pemasok" name="q" maxlength="150" value="${esc(q)}">
@@ -177,6 +183,7 @@ window.loadAutoCatalog = async function (root, owner) {
             if (action !== "reload") root.querySelector("#ca-filter").scrollIntoView({block:"start"});
             return;
         }
+        if (action === "products") return void window.loadProducts(true);
         if (!owner) return;
         if (action === "refresh") return void load("refresh");
         const item = data.items[button.dataset.row];

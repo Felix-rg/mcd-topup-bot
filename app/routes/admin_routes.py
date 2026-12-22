@@ -3021,7 +3021,9 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
                 SELECT COUNT(*)
                 FROM topup t
                 WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
-            ) AS success_count
+            ) AS success_count,
+            NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
+                        AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         FROM products p
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.name
         """
@@ -3060,12 +3062,18 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
             provider_description,
             order_count,
             success_count,
+            listing_valid,
         ) = row
+        managed = catalog_routing.managed(sku)
+        visible = bool(active and listing_valid) and (
+            not managed or catalog_routing.open_for_sale(start_cut_off, end_cut_off)
+        )
         cat_name = category or "Lainnya"
         provider_name = provider or "Lainnya"
         grouped.setdefault(cat_name, {}).setdefault(provider_name, []).append(
             {
-                "catalog_managed": catalog_routing.managed(sku),
+                "catalog_managed": managed,
+                "storefront_visible": visible,
                 "sku": sku,
                 "provider": provider_name,
                 "name": name,

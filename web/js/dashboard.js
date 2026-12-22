@@ -1122,49 +1122,81 @@ window.saveBulkMarkup = async function() {
     }
 };
 
-window.loadProducts = async function() {
+let productRequest = 0;
+window.loadProducts = async function(onlyAuto = false) {
     if (!ensurePermission("products:manage")) return;
+    const request = ++productRequest;
     hideWorkspace();
     setActiveMenu("nav-products");
-    byId("page-title").innerText = "Manajemen Produk";
-    byId("product_actions").style.display = "block";
-    byId("category_nav").style.display = "block";
-    byId("product_container").style.display = "block";
-    byId("product_container").innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat produk...</div>`;
-
+    const search = document.querySelector(".admin-search-row");
+    if (search) search.style.display = "none";
+    byId("page-title").innerText = "Produk toko";
+    const container = byId("product_container");
+    byId("product_actions").style.display = container.style.display = "block";
+    const canPreview = hasPermission("catalog:preview");
+    byId("px-source").hidden = !canPreview;
+    const note = byId("px-status");
+    note.textContent = "";
+    container.textContent = "Memuat produk…";
+    if (canPreview) {
+        api("/admin/api/catalog/auto?page=1").then(data => {
+            if (request !== productRequest) return;
+            note.textContent = !data.available ? "Akses harga Digiflazz belum aktif di server."
+                : data.enabled ? "Digiflazz aktif. Produk terpilih diperbarui otomatis. Atur margin di Katalog Digiflazz."
+                : data.source_at ? "Pratinjau Digiflazz · " + (data.summary.selected || 0) + " terpilih. Owner perlu menerbitkan pilihan dari Katalog Digiflazz agar tampil di toko."
+                : "Mulai dari Kelola Digiflazz untuk mengambil harga. Produk manual bisa ditambahkan terpisah.";
+            if (data.error) note.textContent += " " + data.error;
+        }).catch(() => { if (request === productRequest) note.textContent = "Status Digiflazz belum terbaca. Periksa Katalog Digiflazz."; });
+    }
     try {
-        allGroupedProducts = await api("/admin/api/products");
-        const categories = Object.keys(allGroupedProducts);
-        const navContainer = document.querySelector("#category_nav ul");
-        navContainer.innerHTML = "";
-
-        if (!categories.length) {
-            byId("product_container").innerHTML = `<div class="alert alert-info">Belum ada produk di database.</div>`;
-            return;
+        const grouped = await api("/admin/api/products");
+        if (request !== productRequest) return;
+        allGroupedProducts = grouped;
+        const products = Object.values(grouped).flatMap(group => Object.values(group).flat());
+        const [query, category, origin, live] = ["query","category","origin","live"].map(k => byId("px-"+k));
+        const previous = category.value;
+        category.replaceChildren(new Option("Semua kategori",""), ...Object.keys(grouped).map(k => new Option(k,k)));
+        if (Object.hasOwn(grouped,previous)) category.value = previous;
+        let page = 1;
+        function render() {
+            const term = query.value.trim().toLowerCase();
+            const matches = products.filter(p =>
+                (!category.value || p.category === category.value) &&
+                (!origin.value || p.catalog_managed === (origin.value === "auto")) &&
+                (!live.value || p.storefront_visible === (live.value === "yes")) &&
+                [p.name,p.provider,p.sku].some(value => String(value).toLowerCase().includes(term)));
+            const pages = Math.max(1, Math.ceil(matches.length / 30));
+            const visible = matches.filter(p => p.storefront_visible).length;
+            container.innerHTML = '<div class="px-count" role="status">'+matches.length+' produk · '+visible+' tayang · '+(matches.length-visible)+' tidak tayang</div>';
+            if (!matches.length) {
+                container.insertAdjacentHTML("beforeend", '<p>'+(products.length ? "Tidak ada hasil. Coba reset filter." : "Belum ada produk toko. Penawaran pratinjau ada di Katalog Digiflazz.")+'</p>');
+                return;
+            }
+            matches.slice((page-1)*30,page*30).forEach(p => container.append(productCard(p,canPreview)));
+            if (pages > 1) {
+                const footer = document.createElement("div");
+                footer.className = "px-toolbar";
+                footer.innerHTML = '<button>Sebelumnya</button><span>'+page+' / '+pages+'</span><button>Berikutnya</button>';
+                footer.querySelectorAll("button").forEach((button,i) => {
+                    button.disabled = i ? page === pages : page === 1;
+                    button.onclick = () => { page += i ? 1 : -1; render(); byId("category_nav").scrollIntoView(); };
+                });
+                container.append(footer);
+            }
         }
-
-        categories.forEach((category, index) => {
-            const li = document.createElement("li");
-            li.className = "nav-item";
-            const button = document.createElement("button");
-            button.className = `nav-link ${index === 0 ? "active" : ""}`;
-            button.textContent = category;
-            button.addEventListener("click", () => window.switchCategory(category, button));
-            li.appendChild(button);
-            navContainer.appendChild(li);
-        });
-
-        renderByKategori(categories[0]);
+        const refresh = () => { page = 1; render(); };
+        for (const input of [query,category,origin,live]) input.oninput = refresh;
+        byId("px-reset").onclick = () => { query.value = category.value = origin.value = live.value = ""; refresh(); };
+        if (onlyAuto === true) {
+            query.value = category.value = live.value = "";
+            origin.value = "auto";
+        }
+        byId("category_nav").style.display = "block";
+        render();
     } catch (error) {
-        byId("product_container").innerHTML = `<div class="alert alert-danger">Gagal memuat produk.</div>`;
+        if (request === productRequest) container.textContent = "Gagal memuat produk. Buka kembali menu Produk.";
         console.error(error);
     }
-};
-
-window.switchCategory = function(category, button) {
-    document.querySelectorAll("#category_nav .nav-link").forEach((item) => item.classList.remove("active"));
-    button.classList.add("active");
-    renderByKategori(category);
 };
 
 function findProductBySku(sku) {
@@ -1177,63 +1209,32 @@ function findProductBySku(sku) {
     return null;
 }
 
-function renderByKategori(category) {
-    const container = byId("product_container");
-    container.innerHTML = "";
-    const providers = allGroupedProducts[category] || {};
-
-    if (!Object.keys(providers).length) {
-        container.innerHTML = `<div class="alert alert-info">Belum ada produk di kategori ${escapeHtml(category)}.</div>`;
-        return;
+function productCard(p, canPreview) {
+    const card = document.createElement("article");
+    card.className = "px-card";
+    card.innerHTML = `<div><small>${escapeHtml(p.provider)} · ${p.catalog_managed ? "Digiflazz" : "Manual"}</small>
+        <strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.sku)} · Urutan ${Number(p.display_order || 0)}</small>
+        ${p.description || p.promo_text ? "<small>"+escapeHtml(p.description || p.promo_text)+"</small>" : ""}
+        ${p.promo_badge ? "<small>"+escapeHtml(p.promo_badge)+"</small>" : ""}</div>
+        <div><small>Harga jual dasar</small><strong>${formatCurrency(p.price)}</strong>
+        <small>Modal ${formatCurrency(p.cost)} · Laba ${formatCurrency(p.profit)}</small></div>
+        <div><b class="${p.storefront_visible ? "px-on" : "px-off"}">${p.storefront_visible ? "Tayang" : "Tidak tayang"}</b>
+        <small>${Number(p.success_count || 0)} sukses dari ${Number(p.order_count || 0)} pesanan</small></div>
+        <div class="px-toolbar"></div>`;
+    function action(label, handler) {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.onclick = () => handler(p.sku);
+        card.lastElementChild.append(button);
     }
-
-    Object.entries(providers).forEach(([providerName, products]) => {
-        const rows = products.map((product) => {
-            const statusBadge = product.active ? `<span class="badge bg-success">Aktif</span>` : `<span class="badge bg-secondary">Mati</span>`;
-            const mediaBadge = product.logo_url || product.image_url ? `<span class="badge bg-info text-dark">Media</span>` : "";
-            const promoBadge = product.promo_badge ? `<span class="badge bg-warning text-dark">${escapeHtml(product.promo_badge)}</span>` : "";
-            return `
-                <tr>
-                    <td>
-                        <code>${escapeHtml(product.sku)}</code>
-                        <div class="small text-muted">Urutan ${Number(product.display_order || 0).toLocaleString("id-ID")}</div>
-                    </td>
-                    <td>
-                        <div class="fw-bold">${escapeHtml(product.name)}</div>
-                        <div class="small text-muted">${escapeHtml(product.description || product.promo_text || "-")}</div>
-                    </td>
-                    <td class="small">${formatCurrency(product.cost)}</td>
-                    <td class="text-primary fw-bold">${formatCurrency(product.price)}</td>
-                    <td class="text-success small">${formatCurrency(product.profit)}</td>
-                    <td>
-                        ${statusBadge} ${mediaBadge} ${promoBadge}
-                        <div class="small text-muted mt-1">${Number(product.order_count || 0).toLocaleString("id-ID")} order / ${Number(product.success_count || 0).toLocaleString("id-ID")} sukses</div>
-                    </td>
-                    <td class="text-center">
-                        ${product.catalog_managed ? `<button class="btn btn-sm btn-outline-primary" onclick="loadCatalog()">Katalog otomatis</button>` : `
-                        <button class="btn btn-sm btn-outline-primary" onclick="showEditModal('${escapeJs(product.sku)}')"><i class="bi bi-pencil-square"></i></button>
-                        <button class="btn btn-sm ${product.active ? "btn-outline-warning" : "btn-outline-success"}" onclick="toggleProduct('${escapeJs(product.sku)}')"><i class="bi bi-power"></i></button>
-                        <button class="btn btn-sm btn-outline-danger" onclick="deleteProduct('${escapeJs(product.sku)}')"><i class="bi bi-trash"></i></button>`}
-                    </td>
-                </tr>`;
-        }).join("");
-
-        container.innerHTML += `
-            <div class="card border-0 shadow-sm mb-4 rounded-3 overflow-hidden">
-                <div class="card-header bg-dark text-white fw-bold d-flex justify-content-between align-items-center p-3">
-                    <span><i class="bi bi-tag-fill me-2 text-warning"></i> ${escapeHtml(providerName.toUpperCase())}</span>
-                    <span class="badge bg-secondary">${products.length} Item</span>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light small">
-                            <tr><th>SKU</th><th>Item</th><th>Modal</th><th>Jual</th><th>Profit</th><th>Status & Performa</th><th class="text-center">Aksi</th></tr>
-                        </thead>
-                        <tbody>${rows}</tbody>
-                    </table>
-                </div>
-            </div>`;
-    });
+    if (p.catalog_managed) {
+        if (canPreview) action("Atur di Digiflazz", window.loadCatalog);
+    } else {
+        action("Edit", window.showEditModal);
+        action(p.active ? "Nonaktifkan" : "Aktifkan", window.toggleProduct);
+        action("Hapus", window.deleteProduct);
+    }
+    return card;
 }
 
 window.showAddProductModal = function() {
@@ -1404,7 +1405,7 @@ function renderCatalogWorkspace() {
         </tr>`).join("") || `<tr><td colspan="6" class="catalog-empty">Belum ada preview katalog.</td></tr>`;
     const active = catalogState.activeRun;
     container.innerHTML = `
-        <section class="catalog-workspace" aria-label="Catalog Provider">
+        <section class="catalog-workspace" aria-label="Katalog Digiflazz">
             <div class="catalog-toolbar">
                 <div class="catalog-intro"><p class="mb-0">Preview hanya menyimpan kandidat provider. Apply tidak mengaktifkan produk, mengubah harga jual, atau memilih supplier checkout.</p></div>
                 <button type="button" class="btn catalog-action catalog-action--primary" ${previewAllowed ? "" : "disabled"} onclick="previewDigiflazzCatalog()"><i class="bi bi-eye me-1"></i> Preview Digiflazz</button>
@@ -1458,7 +1459,7 @@ window.loadCatalog = async function() {
     if (!ensurePermission("catalog:preview")) return;
     hideWorkspace();
     setActiveMenu("nav-catalog");
-    byId("page-title").innerText = "Catalog Provider";
+    byId("page-title").innerText = "Katalog Digiflazz";
     const search = document.querySelector(".admin-search-row");
     if (search) search.style.display = "none";
     const wrapper = byId("catalog_container");
@@ -1479,7 +1480,7 @@ window.loadCatalog = async function() {
 
 async function loadManualCatalog() {
     const container = byId("manualCatalog");
-    container.innerHTML = `<section class="catalog-workspace catalog-loading-panel p-4 text-center" aria-label="Catalog Provider"><div class="spinner-border catalog-spinner" role="status"><span class="visually-hidden">Memuat</span></div><div class="mt-2">Memuat status catalog...</div></section>`;
+    container.innerHTML = `<section class="catalog-workspace catalog-loading-panel p-4 text-center" aria-label="Katalog Digiflazz"><div class="spinner-border catalog-spinner" role="status"><span class="visually-hidden">Memuat</span></div><div class="mt-2">Memuat status catalog...</div></section>`;
     try {
         const [status, runs] = await Promise.all([
             api("/admin/api/catalog/status"),
@@ -5816,12 +5817,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         byId(`${prefix}_cta_preset`)?.addEventListener("change", () => updatePromoCtaFromPreset(prefix));
         byId(`${prefix}_image_file`)?.addEventListener("change", () => uploadPromoImage(prefix));
     });
-
-    const btnSync = byId("btnSync");
-    if (btnSync) {
-        btnSync.disabled = true;
-        btnSync.title = "Legacy sync dikunci sampai Preview/Apply katalog tersedia";
-    }
 
     await applyBranding();
     await loadAdminContext();

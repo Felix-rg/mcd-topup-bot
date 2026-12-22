@@ -84,3 +84,49 @@
 }
 .admin-shell > .row { --bs-gutter-x: 0; }
 .admin-shell:has(#nav-catalog.active) #stats_cards { display: none; }
+
+/* Produk toko */
+.admin-shell:has(#nav-products.active) #stats_cards { display:none; }
+#product_actions, #category_nav, #product_container { color:#f8f3e8; color-scheme:dark; font-size:14px; min-width:0; }
+.px-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.px-toolbar :is(button,input,select) {
+    font:inherit; padding:9px 12px; min-height:42px; min-width:0; max-width:100%;
+    border-radius:10px; border:1px solid #494439; background:#191917; color:#faf4e6;
+}
+.px-toolbar button:hover:not(:disabled) { border-color:#ebc166; color:#ffda8b; }
+.px-toolbar button:disabled { opacity:.55; }
+#px-source { background:#ebc166; color:#211700; font-weight:700; }
+#px-query { flex:1 1 230px; }
+#px-status:not(:empty), #autoCatalog .ca-guide {
+    border:1px solid #53452c; border-radius:12px; background:#231f16; color:#ffe2a2;
+    padding:14px 16px; margin:14px 0; line-height:1.55; overflow-wrap:anywhere;
+}
+#autoCatalog .ca-guide p { margin:5px 0 10px; color:#eee7d9; }
+.px-count { color:#d5c7aa; margin-bottom:12px; }
+#product_container { container-type:inline-size; }
+.px-card {
+    display:grid; grid-template-columns:1.5fr 1.25fr 1fr 1fr; gap:14px; align-items:center;
+    border:1px solid #37342c; border-radius:14px; padding:16px; background:#141412; margin-bottom:10px;
+}
+.px-card > div { min-width:0; overflow-wrap:anywhere; }
+.px-card small { display:block; color:#c9c4b9; margin:3px 0; font-size:13px; }
+.px-card strong { font-size:16px; }
+.px-card > :nth-child(2) strong { color:#ffda8b; }
+.px-card .px-toolbar button { padding:7px 10px; }
+.px-card .px-toolbar button:nth-child(3) { color:#ffaaa5; }
+.px-on { color:#8ee2b7; }
+.px-off { color:#ffcb89; }
+@container (max-width:900px) {
+    .px-card { grid-template-columns:1fr 1fr; }
+}
+@container (max-width:480px) {
+    .px-card { grid-template-columns:1fr; gap:9px; }
+    .px-card > div:nth-child(3) { border-top:1px solid #37342c; padding-top:10px; }
+}
+@media(max-width:640px){
+    #category_nav select, #product_actions button { flex:1 1 135px; }
+    #category_nav input, #px-source { flex-basis:100%; }
+    #autoCatalog .ca-offer { grid-template-columns:1fr; gap:8px; }
+    #autoCatalog header > button { flex:1 1 auto; }
+    #autoCatalog header > button.ca-primary { flex-basis:100%; }
+}

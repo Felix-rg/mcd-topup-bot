@@ -89,12 +89,19 @@ async def run():
             assert sorted(r.status_code for r in calls) in ([200, 409], [200, 429]), [r.text for r in calls]
             buyer.assert_awaited_once()
             assert (await client.post(base+"/refresh", headers=owner)).status_code == 429
+            async def visible_admin_skus():
+                response = await client.get("/admin/api/products", headers=owner)
+                assert response.status_code == 200
+                return {p["sku"] for group in response.json().values() for items in group.values()
+                        for p in items if p["catalog_managed"] and p["storefront_visible"]}
+
             preview = await overview()
             assert preview["summary"]["total"] == 5 and preview["summary"]["selected"] == 1
             assert "do-not-retain" not in str(preview)
             assert (await overview(status="selected", q="seller b"))["items"][0]["sku"] == "B"
             assert (await overview(q="%"))["total"] == 0
             assert not await public()
+            assert not await visible_admin_skus()
             await change("activate", 409, revision=0)
             await change("policy", 422, policy={"rules": []})
             await change("activate")
@@ -102,6 +109,7 @@ async def run():
             assert len(products) == 1 and products[0]["price"] == 21000, products
             assert not {"seller", "cost", "source_sku", "cost_price"} & products[0].keys()
             sku = products[0]["sku"]
+            assert await visible_admin_skus() == {sku}
             assert (await client.put("/admin/api/products/"+sku+"/toggle", headers=owner)).status_code == 409
             review_key = (await overview(status="review"))["items"][0]["key"]
             await change("separate", key=review_key)
@@ -189,7 +197,9 @@ async def run():
             assert (await public())[0]["price"] == 19500
             await db.db_execute("UPDATE catalog_auto_listings SET valid_until='2000-01-01 00:00:00'")
             assert not await public()
+            assert not await visible_admin_skus()
             await change("pause")
+            assert not await visible_admin_skus()
             assert not await public()
             assert await db.db_query("SELECT price,active FROM products WHERE sku='ml_10k'") == [(10000,1)]
     await get_engine().dispose()
