@@ -8,6 +8,14 @@ DDL = (
         last_error TEXT, fetch_id TEXT, lease_until TIMESTAMP, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     )""",
     """INSERT INTO catalog_auto_state(id) VALUES(1) ON CONFLICT(id) DO NOTHING""",
+    """CREATE TABLE IF NOT EXISTS catalog_auto_controls (
+        id INTEGER PRIMARY KEY, sync_enabled INTEGER NOT NULL, publish_new INTEGER NOT NULL
+    )""",
+    """INSERT INTO catalog_auto_controls(id,sync_enabled,publish_new)
+        SELECT id,enabled,enabled FROM catalog_auto_state WHERE id=1 ON CONFLICT(id) DO NOTHING""",
+    """CREATE TABLE IF NOT EXISTS catalog_auto_approvals (
+        sku TEXT PRIMARY KEY, actor TEXT NOT NULL, approved_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )""",
     """CREATE TABLE IF NOT EXISTS catalog_auto_offers (
         position INTEGER PRIMARY KEY, decision_key TEXT NOT NULL, status TEXT NOT NULL,
         search_text TEXT NOT NULL, detail TEXT NOT NULL

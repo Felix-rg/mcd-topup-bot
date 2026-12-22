@@ -1,7 +1,7 @@
 // Provider data is untrusted. Escape strings, bind actions by index and send only decision keys.
 window.loadAutoCatalog = async function (root, owner) {
     const endpoint = "/admin/api/catalog/auto";
-    const labels = {selected:"Terpilih", reserve:"Cadangan", review:"Perlu dicek", excluded:"Disisihkan", blocked:"Diblokir"};
+    const labels = {pending:"Menunggu persetujuan", selected:"Terpilih", reserve:"Cadangan", review:"Perlu dicek", excluded:"Disisihkan", blocked:"Diblokir"};
     const esc = escapeHtml;
     const rupiah = value => value == null ? "–" : "Rp" + Number(value).toLocaleString("id-ID");
     const date = value => value ? new Date(value).toLocaleString("id-ID", {
@@ -50,6 +50,7 @@ window.loadAutoCatalog = async function (root, owner) {
         const raw = item.raw;
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
         const controls = owner ? [
+            item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
             item.separate ? btn("separate","Jual terpisah") : "",
             item.previous ? btn("approve_price","Setujui kenaikan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
@@ -75,27 +76,50 @@ window.loadAutoCatalog = async function (root, owner) {
         </article>`;
     }
 
+    function controls() {
+        const cards = [
+            ["sync", "Sinkronisasi harga", data.sync_enabled,
+                data.sync_enabled ? "Ambil harga dan stok setiap "+data.policy.interval_minutes+" menit." : "Ambil harga manual. Produk disembunyikan saat harga kedaluwarsa."],
+            ["publish", "Publikasi produk baru", data.publish_new,
+                data.publish_new ? "Produk baru yang lolos otomatis disetujui." : "Produk baru perlu persetujuan. Produk lama tetap dikelola."],
+            ["sales", "Penjualan Digiflazz", data.enabled,
+                data.enabled ? "Produk yang disetujui dan masih valid bisa tayang." : "Semua produk Digiflazz disembunyikan. Produk manual tetap terpisah."],
+        ];
+        return '<div class="ca-controls">'+cards.map(([key,title,on,hint]) => {
+            const disabled = !on && (!data.available || (key !== "sync" && data.busy)
+                || (key === "sales" && (!data.summary.selected || data.stale)));
+            return `<section><strong>${title}</strong>
+                ${owner ? `<button type="button" role="switch" aria-label="${title}" aria-checked="${!!on}"
+                    data-action="${key}_${on ? "off" : "on"}" ${disabled ? "disabled" : ""}>
+                    ${on ? "Aktif" : "Mati"}</button>` : `<span>${on ? "Aktif" : "Mati"}</span>`}
+                <small>${hint}</small></section>`;
+        }).join("")+"</div>";
+    }
+
     function render() {
         const s = data.summary;
         const pages = Math.max(1, Math.ceil(data.total / 40));
         const cooling = data.next_fetch && Date.parse(data.next_fetch) > Date.now();
         root.innerHTML = `<header class="ca-row">
             <div class="ca-grow"><div class="ca-kicker">DIGIFLAZZ &nbsp; / &nbsp; PRABAYAR</div>
-            <h2>Katalog otomatis <span class="ca-status ${data.enabled ? "ca-selected" : ""}">${data.enabled ? "Aktif" : "Pratinjau"}</span></h2></div>
+            <h2>Kontrol katalog</h2></div>
             <button data-action="reload">Muat ulang</button>
-            ${owner ? `<button data-action="refresh" ${!data.available || data.busy || cooling ? "disabled" : ""}>${data.busy ? "Mengambil…" : "Ambil harga"}</button>
-                <button class="ca-primary" data-action="${data.enabled ? "pause" : "activate"}"
-                ${!data.enabled && (!data.available || !s.selected || data.busy) ? "disabled" : ""}>${data.enabled ? "Jeda produk otomatis" : "Terbitkan & aktifkan otomatis"}</button>` : ""}
+            ${owner ? `<button data-action="refresh" class="ca-primary" ${!data.available || data.busy || cooling ? "disabled" : ""}>${data.busy ? "Mengambil…" : "Ambil harga"}</button>` : ""}
         </header>
-        <p>Terakhir diambil ${date(data.source_at)}${data.next_fetch ? " · "+(data.enabled ? "Jadwal berikutnya " : "Bisa diambil lagi ")+ date(data.next_fetch) : ""}</p>
+        ${controls()}
+        <p>Terakhir diambil ${date(data.source_at)}${data.next_fetch ? " · "+(data.sync_enabled ? "Jadwal berikutnya " : "Bisa diambil lagi ")+ date(data.next_fetch) : ""}${data.valid_until ? " · Harga berlaku sampai "+date(data.valid_until) : ""}</p>
         ${!data.available ? '<p class="ca-note">Akses harga belum aktif di server. Aktifkan DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED untuk membaca daftar akun buyer.</p>' : ""}
-        ${data.error || s.expired ? `<p class="ca-note" role="alert">${esc(data.error)} ${s.expired ? "Harga kedaluwarsa. Penjualan produk otomatis ditahan." : ""}</p>` : ""}
+        ${data.error || data.stale ? `<p class="ca-note" role="alert">${esc(data.error)} ${data.stale ? "Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang." : ""}</p>` : ""}
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
         <div class="ca-guide">
-            <strong>${data.enabled ? "Sinkronisasi aktif" : data.busy ? "Mengambil penawaran…" : !data.source_at ? "1 · Ambil harga dari Digiflazz" : !s.selected ? "2 · Periksa aturan dan alasan penolakan" : "3 · Periksa harga jual sebelum terbit"}</strong>
-            <p>${data.enabled ? "Saat harga diperbarui, pilihan yang lolos langsung masuk ke Produk. Cek status Tayang di sana. Produk manual tidak berubah."
-                : "Ambil harga hanya membuat pratinjau. Periksa kategori, margin dan pemasok. Setelah owner menerbitkan, produk terpilih masuk ke Produk dan diperbarui berkala."}</p>
+            <strong>${!data.available ? "Akses harga belum aktif" : data.busy ? "Mengambil penawaran…" : !data.source_at || data.stale ? "Ambil harga terbaru untuk mulai" :
+                !s.selected && s.pending ? "Setujui produk atau aktifkan publikasi otomatis" :
+                !s.selected ? "Periksa aturan kategori dan pemasok" :
+                !data.enabled ? "Aktifkan Penjualan Digiflazz untuk menampilkan produk terpilih" :
+                !data.sync_enabled ? "Penjualan aktif dengan harga terakhir" : "Harga produk lama diperbarui otomatis"}</strong>
+            ${!owner ? "<p>Hanya owner yang bisa mengubah kontrol dan menyetujui produk.</p>" : ""}
+            ${s.pending ? `<button type="button" data-action="pending">Menunggu persetujuan (${s.pending})</button>` : ""}
             ${hasPermission("products:manage") ? '<button type="button" data-action="products">Lihat produk Digiflazz di toko</button>' : ""}
         </div>
         ${data.enabled ? `<p>Perhitungan terakhir mengubah ${s.repriced || 0} harga, mengganti ${s.switched || 0} pemasok dan menyembunyikan ${s.hidden || 0} produk.</p>` :
@@ -183,13 +207,23 @@ window.loadAutoCatalog = async function (root, owner) {
             if (action !== "reload") root.querySelector("#ca-filter").scrollIntoView({block:"start"});
             return;
         }
+        if (action === "pending") {
+            q = ""; page = 1; status = "pending";
+            void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
+            return;
+        }
         if (action === "products") return void window.loadProducts(true);
         if (!owner) return;
         if (action === "refresh") return void load("refresh");
         const item = data.items[button.dataset.row];
         const prompts = {
-            activate:"Terbitkan "+data.summary.selected+" produk dan perbarui secara berkala?",
-            pause:"Sembunyikan semua produk otomatis dan hentikan sinkronisasi? Pesanan yang belum terkirim akan menunggu.",
+            sync_on:"Perbarui harga dan stok berkala? Pengaturan publikasi dan penjualan tetap sama.",
+            sync_off:"Hentikan pengambilan berkala? Produk lama tetap tayang selama harga valid. Ambil harga manual sebelum kedaluwarsa.",
+            publish_on:"Setujui otomatis semua produk baru yang lolos, termasuk yang menunggu? Jika penjualan aktif, produk valid bisa langsung tayang.",
+            publish_off:"Minta persetujuan untuk produk baru? Produk yang sudah terbit tetap mengikuti pengaturan penjualan.",
+            sales_on:"Tayangkan "+data.summary.selected+" produk terpilih yang valid?"+(data.sync_enabled ? "" : " Sinkronisasi mati, harga harus diperbarui manual."),
+            sales_off:"Sembunyikan semua produk Digiflazz? Pesanan yang belum terkirim bisa tertahan. Sinkronisasi dan produk manual tidak berubah.",
+            approve_new:"Setujui "+item?.name+" dengan harga saat ini "+rupiah(item?.price)+"? Jika penjualan aktif, produk bisa langsung tayang. Harga dan pemasok bisa berubah mengikuti aturan.",
             separate:"Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
             block:"Keluarkan SKU "+item?.sku+" dari pilihan pemasok?",
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",

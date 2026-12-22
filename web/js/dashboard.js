@@ -1142,9 +1142,10 @@ window.loadProducts = async function(onlyAuto = false) {
         api("/admin/api/catalog/auto?page=1").then(data => {
             if (request !== productRequest) return;
             note.textContent = !data.available ? "Akses harga Digiflazz belum aktif di server."
-                : data.enabled ? "Digiflazz aktif. Produk terpilih diperbarui otomatis. Atur margin di Katalog Digiflazz."
-                : data.source_at ? "Pratinjau Digiflazz · " + (data.summary.selected || 0) + " terpilih. Owner perlu menerbitkan pilihan dari Katalog Digiflazz agar tampil di toko."
-                : "Mulai dari Kelola Digiflazz untuk mengambil harga. Produk manual bisa ditambahkan terpisah.";
+                : [data.enabled ? "Penjualan Digiflazz aktif" : "Penjualan Digiflazz dijeda",
+                   data.sync_enabled ? "Sinkronisasi aktif" : "Harga diperbarui manual",
+                   data.publish_new ? "Publikasi otomatis" : (data.summary.pending || 0)+" menunggu persetujuan",
+                   data.stale ? "Harga kedaluwarsa. Ambil harga baru." : ""].filter(Boolean).join(" · ");
             if (data.error) note.textContent += " " + data.error;
         }).catch(() => { if (request === productRequest) note.textContent = "Status Digiflazz belum terbaca. Periksa Katalog Digiflazz."; });
     }

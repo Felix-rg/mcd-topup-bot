@@ -2819,7 +2819,8 @@ async def admin_login(payload: AdminLoginRequest) -> Dict[str, Any]:
 
 class AutoCatalogChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["policy", "activate", "pause", "block", "separate", "approve_price", "reset"]
+    action: Literal["policy", "activate", "pause", "block", "separate", "approve_price", "reset",
+                    "sync_on", "sync_off", "publish_on", "publish_off", "sales_on", "sales_off", "approve_new"]
     revision: int = Field(ge=0)
     policy: Optional[Policy] = None
     key: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
@@ -2827,7 +2828,7 @@ class AutoCatalogChange(BaseModel):
 
 @router.get("/api/catalog/auto")
 async def auto_catalog_status(
-    status: Literal["", "selected", "reserve", "excluded", "blocked", "review"] = "",
+    status: Literal["", "pending", "selected", "reserve", "excluded", "blocked", "review"] = "",
     q: str = Query(default="", max_length=150), page: int = Query(default=1, ge=1, le=100_000),
     _: Dict[str, Any] = Depends(_require_permission("catalog:preview")),
 ):

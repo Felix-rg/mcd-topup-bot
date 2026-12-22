@@ -38,11 +38,22 @@ async def _state(conn, write=False):
     if write:
         # A write acquires the same serialization point on PostgreSQL and SQLite.
         await conn.execute(text("UPDATE catalog_auto_state SET id=id WHERE id=1"))
-    return dict((await conn.execute(text("SELECT * FROM catalog_auto_state WHERE id=1"))).mappings().one())
+    return dict((await conn.execute(text("""
+        SELECT s.*, c.sync_enabled, c.publish_new FROM catalog_auto_state s
+        JOIN catalog_auto_controls c ON c.id=s.id WHERE s.id=1
+    """))).mappings().one())
+
+
+def _controls(state):
+    return {key: bool(state[key]) for key in ("enabled", "sync_enabled", "publish_new")}
 
 
 def _policy(state):
     return Policy.model_validate_json(state["policy"]) if state["policy"] else Policy()
+
+
+def _expires(source, policy):
+    return source + timedelta(minutes=2 * policy.interval_minutes + 5)
 
 
 def _iso(value):
@@ -61,8 +72,12 @@ async def overview(status="", q="", page=1):
         published = await conn.scalar(text("""
             SELECT count(*) FROM catalog_auto_listings WHERE active=1 AND valid_until>CURRENT_TIMESTAMP
         """))
+        policy = _policy(state)
+        source = stamp(state["source_at"])
         return dict(
-            policy=_policy(state).model_dump(), enabled=bool(state["enabled"]), available=available(),
+            valid_until=_iso(_expires(source, policy)) if source else None,
+            stale=bool(source and _expires(source, policy) <= now_utc()),
+            policy=policy.model_dump(), **_controls(state), available=available(),
             revision=state["revision"], summary=json.loads(state["summary"] or "{}"),
             source_at=_iso(state["source_at"]), next_fetch=_iso(state["next_fetch"]),
             busy=bool(state["fetch_id"] and stamp(state["lease_until"]) > now_utc()),
@@ -156,10 +171,14 @@ async def _publish(conn, choices, old, valid_until, bridge):
     return len(removed)
 
 
-def _compute(rows, policy, now, decisions, old, manual, metrics):
+def _compute(rows, policy, now, decisions, old, manual, metrics, allowed):
     items, choices, boundary = plan(rows, policy, now.replace(tzinfo=timezone.utc), decisions=decisions,
                                     previous={k: int(v["price"]) for k, v in old.items()},
                                     manual=manual, metrics=metrics)
+    # Membership follows the storefront SKU, so a supplier switch is not a new product.
+    if allowed is not None:
+        for sku in set(choices).difference(allowed):
+            choices.pop(sku).update(status="pending", reason="Menunggu persetujuan produk baru")
     counts = dict(Counter(i["status"] for i in items))
     counts["total"] = len(items)
     counts["switched"] = sum(k in old and old[k]["source_sku"] != v["sku"] for k, v in choices.items())
@@ -199,16 +218,20 @@ async def _apply(conn, state, actor, action, rows=None):
         rows = await asyncio.to_thread(lambda: [json.loads(value)["raw"] for value in cached])
     decisions = {r["decision_key"]: dict(r) for r in (await conn.execute(text("SELECT * FROM catalog_auto_decisions"))).mappings()}
     metrics = await _measure(conn, now)
+    allowed = None
+    if not state["publish_new"]:
+        approved = await conn.execute(text("SELECT sku FROM catalog_auto_approvals"))
+        allowed = set(old).union(approved.scalars())
     offers, choices, counts, boundary = await asyncio.to_thread(
-        _compute, rows, policy, now, decisions, old, manual, metrics)
+        _compute, rows, policy, now, decisions, old, manual, metrics, allowed)
     source = stamp(state["source_at"])
-    expiry = source + timedelta(minutes=2*policy.interval_minutes + 5) if source else now
+    expiry = _expires(source, policy) if source else now
     if source and expiry <= now and state["enabled"]:
-        if action == "activate":
+        if action in ("activate", "sales_on"):
             raise HTTPException(409, "Daftar harga kedaluwarsa. Ambil data baru terlebih dahulu.")
         choices = {}
         counts["expired"] = True
-    if action == "activate" and not choices:
+    if action in ("activate", "sales_on") and (not choices or not source):
         raise HTTPException(409, "Belum ada produk layak jual. Periksa aturan dan penawaran.")
     next_plan = now + timedelta(seconds=boundary) if boundary else None
     if state["enabled"] and expiry > now:
@@ -225,6 +248,9 @@ async def _apply(conn, state, actor, action, rows=None):
         INSERT INTO catalog_auto_offers(position,decision_key,status,search_text,detail)
         VALUES (:pos,:key,:status,:term,:detail)
     """, offers)
+    await conn.execute(text("""
+        UPDATE catalog_auto_controls SET sync_enabled=:sync, publish_new=:publish WHERE id=1
+    """), {"sync": state["sync_enabled"], "publish": state["publish_new"]})
     rev = state["revision"] + 1
     await conn.execute(text("""
         UPDATE catalog_auto_state SET policy=:policy, enabled=:enabled, summary=:summary, source_at=:source,
@@ -235,10 +261,10 @@ async def _apply(conn, state, actor, action, rows=None):
         INSERT INTO audit_logs(actor,action,entity_type,entity_id,after_json)
         VALUES(:actor,:action,'catalog_automation',:rev,:detail)
     """), dict(actor=actor, action="catalog.auto." + action, rev=str(rev), detail=canonical_json({
-        "summary": counts, "enabled": bool(state["enabled"]), "policy": policy.model_dump(),
+        "summary": counts, **_controls(state), "policy": policy.model_dump(),
         "decision": state.get("decision"),
     })))
-    return {"revision": rev, "summary": counts, "enabled": bool(state["enabled"])}
+    return {"revision": rev, "summary": counts, **_controls(state)}
 
 
 async def change(action, actor, revision, *, policy=None, key=None):
@@ -253,12 +279,34 @@ async def change(action, actor, revision, *, policy=None, key=None):
             if state["source_at"]:
                 state["next_fetch"] = max(stamp(state["source_at"]) + timedelta(minutes=policy.interval_minutes),
                                           now_utc() + timedelta(seconds=5))
-        elif action in ("activate", "pause"):
-            if action == "activate" and state["fetch_id"] and stamp(state["lease_until"]) > now_utc():
+        elif action in ("sync_on", "sync_off", "publish_on", "publish_off",
+                        "sales_on", "sales_off", "activate", "pause", "approve_new"):
+            if action in ("activate", "sales_on", "publish_on", "approve_new") and state["fetch_id"] and stamp(state["lease_until"]) > now_utc():
                 raise HTTPException(409, "Tunggu pengambilan harga selesai lalu periksa hasilnya.")
-            if action == "activate" and not available():
+            if action in ("activate", "sync_on", "sales_on", "publish_on", "approve_new") and not available():
                 raise HTTPException(409, "Izin baca katalog belum aktif di server")
-            state["enabled"] = int(action == "activate")
+            if action in ("activate", "pause"):  # Compatibility with the previous dashboard.
+                value = int(action == "activate")
+                state.update(enabled=value, sync_enabled=value, publish_new=value)
+            elif action == "approve_new":
+                source = stamp(state["source_at"])
+                if not source or _expires(source, _policy(state)) <= now_utc():
+                    raise HTTPException(409, "Ambil harga terbaru sebelum menyetujui produk.")
+                detail = await conn.scalar(text("""
+                    SELECT detail FROM catalog_auto_offers WHERE decision_key=:key AND status='pending'
+                """), {"key": key})
+                if not detail or state["publish_new"]:
+                    raise HTTPException(409, "Produk tidak lagi menunggu persetujuan.")
+                sku = json.loads(detail)["product"]
+                await conn.execute(text("""
+                    INSERT INTO catalog_auto_approvals(sku, actor) VALUES(:sku, :actor)
+                    ON CONFLICT(sku) DO NOTHING
+                """), {"sku": sku, "actor": actor})
+                state["decision"] = {"sku": sku, "key": key}
+            else:
+                control, value = action.split("_")
+                field = {"sync": "sync_enabled", "publish": "publish_new", "sales": "enabled"}[control]
+                state[field] = int(value == "on")
         elif action in ("separate", "block", "reset", "approve_price"):
             detail = await conn.scalar(text("SELECT detail FROM catalog_auto_offers WHERE decision_key=:key"),
                                        {"key": key})
@@ -289,7 +337,7 @@ async def refresh(actor, *, scheduled=False, client=None):
     now, token = now_utc(), str(uuid4())
     async with db_transaction() as conn:
         state = await _state(conn, True)
-        if scheduled and not state["enabled"]:
+        if scheduled and not state["sync_enabled"]:
             return
         if state["fetch_id"] and stamp(state["lease_until"]) > now:
             raise HTTPException(409, "Pengambilan harga masih berjalan")
@@ -328,7 +376,7 @@ async def refresh(actor, *, scheduled=False, client=None):
 async def tick():
     async with db_transaction() as conn:
         state = await _state(conn)
-    if not state["enabled"]:
+    if not (state["enabled"] or state["sync_enabled"]):
         return
     now = now_utc()
     if state["next_plan"] and stamp(state["next_plan"]) <= now:
@@ -336,7 +384,7 @@ async def tick():
             state = await _state(conn, True)
             if state["enabled"] and state["next_plan"] and stamp(state["next_plan"]) <= now:
                 await _apply(conn, state, "scheduler", "reassess")
-    if available() and (not state["next_fetch"] or stamp(state["next_fetch"]) <= now):
+    if state["sync_enabled"] and available() and (not state["next_fetch"] or stamp(state["next_fetch"]) <= now):
         await refresh("scheduler", scheduled=True)
 
 

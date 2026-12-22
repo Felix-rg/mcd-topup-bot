@@ -253,6 +253,8 @@ async def check():
         require(not duplicate, "Ada SKU yang sama setelah normalisasi")
         for query in (
             "SELECT revision, enabled, policy FROM catalog_auto_state WHERE id=1",
+            "SELECT sync_enabled, publish_new FROM catalog_auto_controls WHERE id=1",
+            "SELECT sku, actor FROM catalog_auto_approvals LIMIT 0",
             "SELECT source_sku, seller, locked_at FROM catalog_order_routes LIMIT 0",
             "SELECT price, valid_until FROM catalog_auto_listings LIMIT 0",
             "SELECT decision_key, status FROM catalog_auto_offers LIMIT 0",
@@ -276,7 +278,8 @@ async def check():
             """), {"enabled": settings.digiflazz_catalog_price_list_enabled})
             # A restart after an outage must allow the scheduler to fetch a fresh list.
             recovering = settings.digiflazz_catalog_price_list_enabled and await conn.scalar(text("""
-                SELECT 1 FROM catalog_auto_state WHERE id=1 AND enabled=1 AND source_at IS NOT NULL
+                SELECT 1 FROM catalog_auto_state s JOIN catalog_auto_controls c ON c.id=s.id
+                WHERE s.id=1 AND s.enabled=1 AND c.sync_enabled=1 AND s.source_at IS NOT NULL
                   AND EXISTS (SELECT 1 FROM catalog_auto_listings)
             """))
             require(sellable or recovering, "Katalog kosong atau akses harga belum diaktifkan")
