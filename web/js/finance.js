@@ -69,8 +69,13 @@ window.financeLab = function (root, owner) {
       `<label>${title}<textarea class="form-control font-monospace" rows="4" name="${name}">${esc(JSON.stringify(v, null, 2))}</textarea></label>`;
     return form(
       "config",
-      `<p>Tarif pertama adalah biaya merchant Tripay untuk perencanaan. Saat checkout, tarif merchant dari penyedia mendapat prioritas. Tarif tambahan hanya untuk perbandingan.</p>
+      `<p>Baris pertama wajib bernama Tripay. Gunakan Tripay:QRIS atau Tripay:BRIVA untuk tarif per metode jika biaya merchant belum tersedia. Tarif aktual diutamakan. Menambah nama penyedia hanya untuk simulasi, tanpa mengaktifkan koneksi.</p>
             ${["expenses", "rates"].map((k, i) => `<div><div data-rows="${k}">${p[k].map((v) => row(k, v)).join("")}</div><button class="btn btn-outline-secondary" type="button" data-add="${k}">+ ${i ? "Penyedia" : "Biaya"}</button></div>`).join("")}
+            <label class="col-sm-6">Tarif untuk usulan harga<select name="pricing_rate" class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+            <label class="col-sm-6">Kategori harga otomatis<select name="scope" class="form-select">
+              <option value="">Semua kategori Digiflazz</option>
+              ${["Games","Pulsa"].map(c => `<option ${p.auto_categories.length === 1 && p.auto_categories[0] === c ? "selected" : ""}>${c}</option>`).join("")}
+            </select></label>
             ${field("volume", "Pesanan sukses per bulan", p.volume)}
             ${field("budget", "Batas diskon bulanan (0 = tanpa batas)", p.budget)}
             ${field("max_change", "Batas perubahan harga (%)", p.max_change)}
@@ -103,9 +108,10 @@ window.financeLab = function (root, owner) {
             ${splits.map((s, i) => field("share" + i, s + " (%)", p.allocation[i])).join("")}
             ${check("guard", "Periksa batas laba dan anggaran saat checkout", p.guard)}
             ${check("subsidy", "Izinkan diskon di bawah margin dengan anggaran terbatas", p.subsidy)}
-            ${check("publish", "Gunakan harga baru saat sinkronisasi katalog otomatis berikutnya", p.publish)}
-            <p>Menonaktifkan publikasi mengembalikan aturan katalog lama saat sinkronisasi berikutnya. Harga tagihan aktif tidak berubah.</p>`,
-      "Simpan pengaturan",
+            ${check("publish", "Terapkan Smart Pricing saat pengambilan harga Digiflazz berikutnya", p.publish)}
+            <p>Di luar kategori terpilih atau saat fitur mati, harga mengikuti aturan katalog biasa pada pengambilan berikutnya. Tagihan aktif tetap sama. Proteksi checkout berlaku segera setelah disimpan.</p>
+            <div id="lf-preview" role="status"></div>`,
+      "Pratinjau sebelum simpan",
     );
   }
   const find = (s) => root.querySelector(s);
@@ -115,6 +121,17 @@ window.financeLab = function (root, owner) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     });
+  function refreshRates() {
+    const pick = find('[name="pricing_rate"]');
+    if (!pick) return;
+    const previous = pick.value;
+    const names = Array.from(root.querySelectorAll('[data-row="rates"]'))
+      .filter(r => r.querySelector('[name="available"]').checked)
+      .map(r => r.querySelector('[name="name"]').value.trim()).filter(Boolean);
+    pick.replaceChildren(...names.map(name => new Option(name, name)));
+    if (names.includes(previous)) pick.value = previous;
+    else pick.selectedIndex = -1;
+  }
   let request = 0;
   async function load(query = "") {
     const n = ++request;
@@ -292,6 +309,20 @@ window.financeLab = function (root, owner) {
                 )}
                 ${owner && cur === d.period ? section("Aturan harga dan biaya · revisi " + d.revision, setup(d.policy)) : ""}
                 <h5 class="mt-5">Laporan transaksi lama sebelum biaya operasional</h5>`;
+      let approvedPreview = "";
+      function invalidate() {
+        approvedPreview = "";
+        const panel = find("#lf-preview");
+        if (panel) {
+          panel.replaceChildren();
+          find('#lf-config [type="submit"]').textContent = "Pratinjau sebelum simpan";
+        }
+      }
+      root.oninput = e => {
+        if (!e.target.closest("#lf-config")) return;
+        invalidate();
+        if (e.target.closest('[data-row="rates"]')) refreshRates();
+      };
       root.onclick = async (e) => {
         const a = e.target.dataset;
         if (a.add)
@@ -300,6 +331,7 @@ window.financeLab = function (root, owner) {
             row(a.add, { name: "", available: true }),
           );
         if ("delete" in a) e.target.closest("[data-row]").remove();
+        if (a.add || "delete" in a) { invalidate(); refreshRates(); }
         if ("xlsx" in a) {
           try {
             const response = await fetch(
@@ -371,6 +403,9 @@ window.financeLab = function (root, owner) {
             });
           } else {
             const p = JSON.parse(JSON.stringify(d.policy));
+            p.pricing_rate = data.get("pricing_rate");
+            if (!p.pricing_rate) throw new Error("Pilih tarif perencanaan yang aktif.");
+            p.auto_categories = data.get("scope") ? [data.get("scope")] : [];
             for (const k of ["volume", "budget", "max_change"]) p[k] = val(k);
             for (const k of ["history", "guard", "publish", "subsidy"])
               p[k] = data.has(k);
@@ -395,11 +430,30 @@ window.financeLab = function (root, owner) {
                       available: v("available").checked,
                     };
               });
+            const signature = JSON.stringify(p);
+            if (approvedPreview !== signature) {
+              const result = await post("preview", {revision:d.revision, policy:p});
+              if (n !== request || !f.isConnected) return;
+              const {same, change, review} = result.totals;
+              const panel = find("#lf-preview");
+              panel.innerHTML = `<div class="border rounded p-3 my-2">
+                <h5>Simulasi · belum disimpan</h5>
+                <p>${esc(p.pricing_rate)} · ${rp(result.overhead)} operasional per pesanan · ${fmt(result.volume)} pesanan/bulan</p>
+                <p>${same} tetap · ${change} berubah · ${review} perlu dicek. Perkiraan berdasarkan modal produk otomatis aktif saat ini, maksimal 50 contoh. Stok, pemasok dan aturan katalog bisa mengubah hasil.</p>
+                <p>${p.publish ? "Harga di luar batas bisa disembunyikan setelah pengambilan berikutnya." : "Smart Pricing mati. Usulan di bawah hanya simulasi."}</p>
+                ${table(["Produk","Sekarang","Usulan","Modal","Biaya bayar","Cadangan","Sisa","Status"],
+                  result.samples.map(r => [r.name,rp(r.current),rp(r.price),rp(r.cost),rp(r.fee),rp(r.reserve),rp(r.profit),r.review ? "Periksa" : "Sesuai"]))}
+              </div>`;
+              approvedPreview = signature;
+              submit.textContent = "Simpan aturan yang ditinjau";
+              panel.scrollIntoView({block:"nearest"});
+              return;
+            }
             if (
               !confirm(
                 "Simpan revisi baru? Proteksi " +
                   (p.guard ? "aktif" : "mati") +
-                  ", publikasi otomatis " +
+                  ", Smart Pricing " +
                   (p.publish ? "aktif" : "mati") +
                   ".",
               )

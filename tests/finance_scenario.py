@@ -130,6 +130,9 @@ async def scenario():
         d = await get()
         assert d["totals"]["sales"] == 10900 and d["totals"]["refunds"] == 10900
         assert d["totals"]["profit"] == 10900 - 9850 * 2 - 152 - 150000
+        old = (await c.get("/admin/api/reports/finance", headers=h)).json()["summary"]
+        assert old["revenue"] == d["totals"]["sales"]
+        assert old["realized_profit"] == d["totals"]["profit"] + d["totals"]["fixed"]
         from datetime import datetime
         from io import BytesIO
         from unittest.mock import patch

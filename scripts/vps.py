@@ -252,6 +252,7 @@ async def check():
         """))
         require(not duplicate, "Ada SKU yang sama setelah normalisasi")
         for query in (
+            "SELECT revision,overhead FROM finance_catalog_snapshot LIMIT 0",
             "SELECT revision,period,payload FROM finance_policy WHERE revision=0",
             "SELECT order_id,gateway,merchant_fee FROM finance_quotes LIMIT 0",
             "SELECT bank_ref,received,fee FROM finance_settlements LIMIT 0",

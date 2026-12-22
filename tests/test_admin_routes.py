@@ -567,8 +567,8 @@ class AdminRoutesTests(unittest.TestCase):
 
         summary = self.client.get("/admin/api/dashboard-summary", headers={"token": owner_token})
         self.assertEqual(summary.status_code, 200)
-        self.assertEqual(summary.json()["total"]["revenue"], 12000)
-        self.assertEqual(summary.json()["total"]["realized_profit"], 4000)
+        self.assertEqual(summary.json()["total"]["revenue"], 10000)
+        self.assertEqual(summary.json()["total"]["realized_profit"], 2000)
 
         detail = self.client.get("/admin/api/orders/order-admin-test", headers={"token": owner_token})
         self.assertEqual(detail.status_code, 200)

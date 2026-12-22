@@ -1304,7 +1304,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
 
         invoice = AsyncMock(return_value=self._invoice_result())
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
         ):
             response = self._post_topup()
@@ -1353,7 +1353,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
 
         invoice = AsyncMock(return_value=self._invoice_result())
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
         ):
             response = self._post_topup(promo_code="SAVE2000")
@@ -1412,7 +1412,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
         invoice = AsyncMock(return_value=self._invoice_result())
         failed_redemption = AsyncMock(side_effect=RuntimeError("forced redemption failure"))
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
             patch.object(self.promotion_service, "_insert_redemptions", new=failed_redemption),
         ):
@@ -1435,7 +1435,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
             }
         )
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
         ):
             response = self._post_topup(promo_code="SAVE2000")
@@ -1460,7 +1460,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
         self._seed_voucher()
         invoice = AsyncMock(return_value={"_invoice_outcome": "SENT_UNKNOWN"})
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
         ):
             response = self._post_topup(promo_code="SAVE2000")
@@ -1522,7 +1522,7 @@ class PromotionCheckoutFlowTests(unittest.TestCase):
         promo_id = self._seed_free_voucher()
         invoice = AsyncMock(return_value=self._invoice_result())
         with (
-            patch.object(self.topup_routes, "_quote_payment_fee", new=AsyncMock(return_value=(0, "test"))),
+            patch.object(self.topup_routes, "_fee_components", new=AsyncMock(return_value=(0, "test", 0))),
             patch.object(self.topup_routes, "create_invoice", new=invoice),
         ):
             response = self._post_topup(promo_code="FREE100")

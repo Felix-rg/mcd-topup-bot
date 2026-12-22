@@ -401,7 +401,7 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(register.status_code, 200)
         customer_token = register.json()["token"]
 
-        mocked_quote_fee = AsyncMock(return_value=(500, "test"))
+        mocked_quote_fee = AsyncMock(return_value=(500, "test", 0))
         mocked_create_invoice = AsyncMock(
             return_value={
                 "reference": "TRIPAY-WALLET-REF",
@@ -414,9 +414,9 @@ class CustomerWalletTests(unittest.TestCase):
                 "total_fee": 500,
             }
         )
-        original_quote_fee = self.topup_routes._quote_payment_fee
+        original_quote_fee = self.topup_routes._tripay_fees
         original_create_invoice = self.topup_routes.create_invoice
-        self.topup_routes._quote_payment_fee = mocked_quote_fee
+        self.topup_routes._tripay_fees = mocked_quote_fee
         self.topup_routes.create_invoice = mocked_create_invoice
         try:
             response = self.client.post(
@@ -464,7 +464,7 @@ class CustomerWalletTests(unittest.TestCase):
             wallet_after_duplicate = self.client.get("/api/customer/wallet", headers={"customer-token": customer_token})
             self.assertEqual(wallet_after_duplicate.json()["balance"], 20000)
         finally:
-            self.topup_routes._quote_payment_fee = original_quote_fee
+            self.topup_routes._tripay_fees = original_quote_fee
             self.topup_routes.create_invoice = original_create_invoice
 
     def test_ambiguous_wallet_invoice_keeps_callback_matchable(self):
@@ -482,9 +482,9 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(register.status_code, 200)
         customer_token = register.json()["token"]
 
-        original_quote_fee = self.topup_routes._quote_payment_fee
+        original_quote_fee = self.topup_routes._tripay_fees
         original_create_invoice = self.topup_routes.create_invoice
-        self.topup_routes._quote_payment_fee = AsyncMock(return_value=(500, "test"))
+        self.topup_routes._tripay_fees = AsyncMock(return_value=(500, "test", 0))
         self.topup_routes.create_invoice = AsyncMock(
             return_value={"_invoice_outcome": "SENT_UNKNOWN"}
         )
@@ -531,7 +531,7 @@ class CustomerWalletTests(unittest.TestCase):
             )
             self.assertEqual(after_callback[0], ("CREDITED", "TRIPAY-WALLET-AMBIGUOUS"))
         finally:
-            self.topup_routes._quote_payment_fee = original_quote_fee
+            self.topup_routes._tripay_fees = original_quote_fee
             self.topup_routes.create_invoice = original_create_invoice
 
     def test_status_endpoint_returns_embedded_payment_metadata(self):

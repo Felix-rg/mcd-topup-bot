@@ -244,6 +244,33 @@ async def run():
             assert not await public()
             await change("sales_on")
             assert len(await public()) == 1
+            # Draft and even saved finance rules must not reprice the cached catalog.
+            finance_base = "/admin/api/finance/"
+            draft = dict(revision=0, policy={
+                "publish": True, "guard": True, "auto_categories": ["Games"],
+                "rates": [{"name":"Tripay","flat":750}, {"name":"Tripay:QRIS","bps":70}],
+                "pricing_rate":"Tripay:QRIS", "rule":{"target":1600},
+            })
+            result = await client.post(finance_base+"preview", headers=owner, json=draft)
+            assert result.status_code == 200, result.text
+            assert result.json()["samples"][0]["price"] == 19300, result.text
+            assert (await public())[0]["price"] == 19000
+            saved = await client.post(finance_base+"policy", headers=owner, json=draft)
+            assert saved.status_code == 200, saved.text
+            for operation in ("publish_off", "sync_off", "sync_on"):
+                await change(operation)
+                assert (await public())[0]["price"] == 19000
+            await schedule(row("I", 17500))
+            assert (await public())[0]["price"] == 19300
+            draft["revision"] = 1
+            draft["policy"]["rule"]["target"] = 3000
+            assert (await client.post(finance_base+"policy", headers=owner, json=draft)).status_code == 200
+            await change("sync_off")
+            assert (await public())[0]["price"] == 19300
+            await change("sync_on")
+            await schedule(row("I", 17500))
+            assert not await public()
+            assert (await overview())["summary"]["review"] == 1
             await change("pause")
             assert not await visible_admin_skus()
             assert not await public()

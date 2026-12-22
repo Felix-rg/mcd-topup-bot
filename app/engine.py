@@ -681,6 +681,15 @@ async def reconcile_payment_engine() -> None:
                 order_id,
                 type(exc).__name__,
             )
+            # A failing gateway must not monopolize the first batch of the queue.
+            try:
+                await db_execute(
+                    "UPDATE topup SET payment_last_check_at=CURRENT_TIMESTAMP WHERE id=:id",
+                    {"id": order_id},
+                )
+            except Exception:
+                logging.warning("Gagal menjadwalkan ulang pemeriksaan pembayaran %s", order_id)
+
 
 
 async def reconcile_wallet_deposit_engine() -> None:

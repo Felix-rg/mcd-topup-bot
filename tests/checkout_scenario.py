@@ -30,7 +30,7 @@ async def run():
             "expired_time": int(time.time()) + 1800, "payment_method": "QRIS",
         })
         with (
-            patch.object(orders, "_quote_payment_fee", AsyncMock(return_value=(500, "test"))),
+            patch.object(orders, "_fee_components", AsyncMock(return_value=(500, "test", 200))),
             patch.object(orders, "create_invoice", invoice),
         ):
             mismatch = await client.post("/topup", json={**data, "confirmed_total": 10000})

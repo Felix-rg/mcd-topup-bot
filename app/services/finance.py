@@ -19,6 +19,9 @@ DDL = (
        actor TEXT NOT NULL, created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
     """INSERT INTO finance_policy(revision,period,payload,actor) VALUES(0,'2000-01','{}','system')
        ON CONFLICT(revision) DO NOTHING""",
+    """CREATE TABLE IF NOT EXISTS finance_catalog_snapshot (
+       id INTEGER PRIMARY KEY, revision INTEGER NOT NULL REFERENCES finance_policy(revision),
+       overhead BIGINT NOT NULL, captured_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""",
     """CREATE TABLE IF NOT EXISTS finance_quotes (
        order_id TEXT PRIMARY KEY REFERENCES topup(id), revision INTEGER REFERENCES finance_policy(revision),
        merchant_fee BIGINT NOT NULL, overhead BIGINT NOT NULL, reserve BIGINT NOT NULL,
@@ -71,6 +74,8 @@ class Rule(Model):
 
 
 class Policy(Model):
+    pricing_rate: Name = "Tripay"
+    auto_categories: list[Literal["Games", "Pulsa"]] = Field(default_factory=list, max_length=2)
     guard: bool = False
     publish: bool = False
     volume: int = Field(default=1000, ge=1, le=10**8)
@@ -97,16 +102,30 @@ class Policy(Model):
             raise ValueError(
                 "Total alokasi harus 100% dan publikasi memerlukan proteksi"
             )
-        if self.publish and not (self.rates[0].flat or self.rates[0].bps):
+        if len({r.name.casefold() for r in self.rates}) != len(self.rates):
+            raise ValueError("Nama tarif harus unik")
+        rate = self.planning_rate()
+        if self.publish and not (rate.flat or rate.bps):
             raise ValueError("Isi asumsi biaya pembayaran sebelum publikasi otomatis")
         if self.rates[0].name != "Tripay" or not self.rates[0].available:
             raise ValueError("Tarif pertama harus Tripay aktif")
         if any(
-            r.target_bps + self.rates[0].bps >= 10000
+            r.target_bps + rate.bps >= 10000
             for r in [self.rule, *self.categories.values(), *self.products.values()]
         ):
             raise ValueError("Total tarif dan target harus di bawah 100%")
         return self
+
+    def planning_rate(self):
+        for rate in self.rates:
+            if self.pricing_rate == rate.name and rate.available:
+                return rate
+        raise ValueError("Pilih tarif perencanaan yang tersedia")
+
+    def channel_rate(self, gateway, method):
+        key = f"{gateway}:{method}".casefold()
+        return next((r for r in self.rates if r.available and r.name.casefold() == key),
+                    self.rates[0] if gateway == "Tripay" else None)
 
     def fixed(self):
         return sum(
@@ -136,7 +155,7 @@ def ceildiv(n, d):
 
 def recommend(policy, overhead, sku, category, cost, market=0):
     r = policy.resolve(sku, category)
-    rate = policy.rates[0]
+    rate = policy.planning_rate()
     base = cost + overhead + r.reserve + rate.flat
     target = r.minimum if r.mode == "competitive" else max(r.minimum, r.target)
     if r.mode == "profit":
@@ -151,6 +170,10 @@ def recommend(policy, overhead, sku, category, cost, market=0):
     return {
         "price": price,
         "profit": profit,
+        "fee": rate.fee(price),
+        "rate": rate.name,
+        "reserve": r.reserve,
+        "minimum": r.minimum,
         "safe": cost > 0 and profit >= r.minimum,
         "above_market": bool(market and price > market),
         "mode": r.mode,
@@ -184,6 +207,11 @@ async def current(conn, period=None, lock=False):
     policy = Policy.model_validate_json(raw)
     if effective != (period or month()):
         policy.expenses = [e for e in policy.expenses if e.period != "once"]
+    overhead, volume = await allocation(conn, policy, period or month())
+    return rev, policy, overhead, volume
+
+
+async def allocation(conn, policy, period):
     volume = policy.volume
     if policy.history:
         end = bounds(period or month())["start"]
@@ -198,7 +226,61 @@ async def current(conn, period=None, lock=False):
             )
             or volume
         )
-    return rev, policy, ceildiv(policy.fixed(), volume), volume
+    return ceildiv(policy.fixed(), volume), volume
+
+
+async def catalog_pricing(conn, refresh):
+    # Apply a policy and its volume allocation only with a fresh provider feed.
+    if refresh:
+        rev, policy, overhead, _ = await current(conn)
+        await conn.execute(text("""
+            INSERT INTO finance_catalog_snapshot(id,revision,overhead) VALUES(1,:rev,:overhead)
+            ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,
+            overhead=excluded.overhead,captured_at=CURRENT_TIMESTAMP
+        """), {"rev": rev, "overhead": overhead})
+    else:
+        row = (await conn.execute(text("""
+            SELECT p.revision,p.payload,s.overhead FROM finance_catalog_snapshot s
+            JOIN finance_policy p ON p.revision=s.revision WHERE s.id=1
+        """))).first()
+        if not row:
+            return 0, None
+        rev, payload, overhead = row
+        policy = Policy.model_validate_json(payload)
+    return rev, (policy, overhead) if policy.publish else None
+
+
+async def preview(change):
+    from app.database import db_transaction
+    from app.services.catalog_routing import managed
+    from app.services.catalog_rules import Policy as CatalogPolicy
+
+    async with db_transaction() as conn:
+        rev, _, _, _ = await current(conn)
+        if rev != change.revision:
+            raise HTTPException(409, "Konfigurasi sudah berubah. Muat ulang.")
+        rules = await conn.scalar(text("SELECT policy FROM catalog_auto_state WHERE id=1"))
+        catalog = CatalogPolicy.model_validate_json(rules) if rules else CatalogPolicy()
+        p = change.policy
+        overhead, volume = await allocation(conn, p, month())
+        rows = (await conn.execute(text("""
+            SELECT sku, name, category, cost_price, price FROM products
+            WHERE active=1 ORDER BY sku
+        """))).all()
+    totals = {"same": 0, "review": 0, "change": 0}
+    samples = []
+    for sku, name, cat, cost, price in rows:
+        if not managed(sku) or (p.auto_categories and cat not in p.auto_categories):
+            continue
+        cost, price = int(cost or 0), int(price or 0)
+        rec = recommend(p, overhead, sku, cat, cost)
+        review = not rec["safe"] or abs(price - rec["price"]) * 100 > price * p.max_change
+        review = review or rec["price"] * 100 > price * (100 + catalog.max_increase)
+        key = "review" if review else "change" if price != rec["price"] else "same"
+        totals[key] += 1
+        if len(samples) < 50:
+            samples.append(dict(sku=sku, name=name, current=price, cost=cost, review=review, **rec))
+    return dict(totals=totals, samples=samples, volume=volume, overhead=overhead)
 
 
 async def configure(change, actor):
@@ -239,10 +321,11 @@ async def capture(
     rev, p, overhead, _ = await current(conn, lock=bool(discount))
     rule = p.resolve(sku, category)
     internal = method in ("WALLET", "FREE_PROMO")
-    fee = 0 if internal else (p.rates[0].fee(price) if quoted is None else quoted)
+    rate = p.channel_rate(gateway, method)
+    fee = 0 if internal else (quoted if quoted is not None else rate.fee(price) if rate else 0)
     gain = price - cost - fee - overhead - rule.reserve
     if p.guard:
-        if not internal and quoted is None and not (p.rates[0].flat or p.rates[0].bps):
+        if not internal and quoted is None and not (rate and (rate.flat or rate.bps)):
             raise HTTPException(409, "Biaya merchant belum tersedia")
         if prepaid:
             lock = " FOR SHARE" if conn.dialect.name == "postgresql" else ""

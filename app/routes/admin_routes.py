@@ -1946,13 +1946,18 @@ def _order_dict(row: tuple[Any, ...]) -> Dict[str, Any]:
     payment_status = row[6] or ""
     topup_status = row[7] or ""
     merchant_fee = 0
-    if len(row)>40:
+    if len(row) > 40 and row[15] not in ("WALLET", "FREE_PROMO"):
         merchant_fee = row[40] if row[40] is not None else finance.invoice_fee(row[38],row[39] or 0)
     if topup_status=="SUCCESS" and _float_value(row[34])>0:
         product_cost = _float_value(row[34])
     contribution = _float_value(row[11]) - product_cost - float(merchant_fee)
     estimated_profit = contribution if payment_status == "PAID" and row[19]!="REFUNDED" else 0.0
-    realized_profit = estimated_profit if topup_status == "SUCCESS" else 0.0
+    refunded = payment_status == "REFUNDED" or row[19] == "REFUNDED"
+    realized_profit = 0.0
+    if payment_status == "PAID" or refunded:
+        realized_profit = -float(merchant_fee)
+        if topup_status == "SUCCESS":
+            realized_profit += (0 if refunded else _float_value(row[11])) - product_cost
 
     return {
         "id": row[0],
@@ -2072,21 +2077,25 @@ def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
         topup_status = order["topup_status"]
         status_counts[payment_status or "UNKNOWN"] = status_counts.get(payment_status or "UNKNOWN", 0) + 1
 
-        if payment_status == "PAID":
+        refunded = payment_status == "REFUNDED" or order.get("refund_status") == "REFUNDED"
+        paid = payment_status == "PAID" and not refunded
+        sale = order["price"] if paid and topup_status == "SUCCESS" else 0
+        summary["revenue"] += sale
+        summary["realized_profit"] += order["realized_profit"]
+        if paid:
             summary["paid_orders"] += 1
-            summary["revenue"] += order["amount"]
             summary["payment_fee"] += order["payment_fee"]
             summary["estimated_profit"] += order["estimated_profit"]
-        if payment_status == "REFUNDED":
+        if refunded:
             summary["refunded_orders"] += 1
-            summary["refund_amount"] += order["amount"]
+            summary["refund_amount"] += order["price"]
 
         if topup_status == "SUCCESS":
-            summary["success_orders"] += 1
-            if payment_status == "PAID":
-                summary["success_revenue"] += order["amount"]
+            if paid:
+                summary["success_orders"] += 1
+                summary["success_revenue"] += sale
+            if paid or refunded:
                 summary["product_cost"] += order["product_cost"]
-                summary["realized_profit"] += order["realized_profit"]
         elif topup_status == "FAILED":
             summary["failed_orders"] += 1
         else:
@@ -2105,9 +2114,8 @@ def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
             },
         )
         product["orders"] += 1
-        if payment_status == "PAID":
-            product["revenue"] += order["amount"]
-            product["profit"] += order["realized_profit"]
+        product["revenue"] += sale
+        product["profit"] += order["realized_profit"]
 
     for key, value in list(summary.items()):
         if isinstance(value, float):
@@ -6247,6 +6255,11 @@ async def finance_overview(
     _: dict = Depends(_require_permission("finance:view")),
 ):
     return await finance.report(period or finance.month(), cash, search, market, sample)
+
+
+@router.post("/api/finance/preview")
+async def finance_preview(payload: finance.Change, _: dict = Depends(_require_catalog_apply)):
+    return await finance.preview(payload)
 
 
 @router.post("/api/finance/policy")

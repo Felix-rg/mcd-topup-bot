@@ -52,7 +52,7 @@ window.loadAutoCatalog = async function (root, owner) {
         const controls = owner ? [
             item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
             item.separate ? btn("separate","Jual terpisah") : "",
-            item.previous ? btn("approve_price","Setujui kenaikan") : "",
+            item.previous ? btn("approve_price","Setujui perubahan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
             item.status !== "blocked" ? btn("block","Blokir penawaran") : "",
         ].join("") : "";
@@ -227,7 +227,7 @@ window.loadAutoCatalog = async function (root, owner) {
             separate:"Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
             block:"Keluarkan SKU "+item?.sku+" dari pilihan pemasok?",
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",
-            approve_price:"Setujui kenaikan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",
+            approve_price:"Setujui perubahan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",
         };
         if (prompts[action] && confirm(prompts[action])) void load("change",{action,revision:data.revision,key:item?.key});
     };

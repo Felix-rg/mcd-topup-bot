@@ -223,8 +223,7 @@ async def _apply(conn, state, actor, action, rows=None):
         approved = await conn.execute(text("SELECT sku FROM catalog_auto_approvals"))
         allowed = set(old).union(approved.scalars())
     from app.services import finance
-    revision, config, overhead, _ = await finance.current(conn)
-    pricing = (config, overhead) if config.publish else None
+    revision, pricing = await finance.catalog_pricing(conn, refresh=action == "refresh")
     offers, choices, counts, boundary = await asyncio.to_thread(
         _compute, rows, policy, now, decisions, old, manual, metrics, allowed, pricing)
     source = stamp(state["source_at"])
@@ -258,6 +257,10 @@ async def _apply(conn, state, actor, action, rows=None):
         INSERT INTO catalog_auto_offers(position,decision_key,status,search_text,detail)
         VALUES (:pos,:key,:status,:term,:detail)
     """, offers)
+    return await _save_state(conn, state, actor, action, counts, policy, source, next_plan)
+
+
+async def _save_state(conn, state, actor, action, counts, policy, source, next_plan):
     await conn.execute(text("""
         UPDATE catalog_auto_controls SET sync_enabled=:sync, publish_new=:publish WHERE id=1
     """), {"sync": state["sync_enabled"], "publish": state["publish_new"]})
@@ -326,7 +329,7 @@ async def change(action, actor, revision, *, policy=None, key=None):
             if action == "separate" and not item.get("separate"):
                 raise HTTPException(409, "Penawaran ini tidak dapat dipisah")
             if action == "approve_price" and not item.get("previous"):
-                raise HTTPException(409, "Tidak ada kenaikan yang menunggu persetujuan")
+                raise HTTPException(409, "Tidak ada perubahan harga yang menunggu persetujuan")
             decision = item["decision"] if action == "approve_price" else action
             price = item["price"] if action == "approve_price" else 0
             state["decision"] = {"key": key, "price": price, "sku": item["sku"]}
@@ -338,6 +341,10 @@ async def change(action, actor, revision, *, policy=None, key=None):
             """), dict(key=key, action="" if action == "reset" else decision, price=price, actor=actor))
         else:
             raise HTTPException(400, "Tindakan katalog tidak dikenali")
+        if action in ("sync_on", "sync_off") or (action == "publish_off" and state["enabled"]):
+            # Scheduling and future admission settings never re-run supplier selection.
+            return await _save_state(conn, state, actor, action, json.loads(state["summary"] or "{}"),
+                                     _policy(state), stamp(state["source_at"]), stamp(state["next_plan"]))
         return await _apply(conn, state, actor, action)
 
 

@@ -225,7 +225,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             title = f"{brand[1]} {n} {brand[2]}" if category == "Games" else f"{brand[1]} Rp{n:,}".replace(",", ".")
         public_sku = PREFIX + sha256_json(group)[:24]
         price = rule.selling_price(item["cost"])
-        if pricing:
+        if pricing and (not pricing[0].auto_categories or category in pricing[0].auto_categories):
             from app.services.finance import recommend
             policy_finance, overhead = pricing
             rec = recommend(policy_finance, overhead, public_sku, category, item["cost"])
@@ -234,7 +234,8 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             if not rec["safe"] or (old and abs(price-old)*100 > old*policy_finance.max_change
                                    and price != decision.get("approved_price")):
                 item.update(product=public_sku, price=price, title=title, status="review",
-                            reason="Periksa margin atau batas perubahan harga", previous=old)
+                            reason="Di bawah laba minimum" if not rec["safe"] else "Perubahan harga melewati batas",
+                            previous=old if rec["safe"] else None)
                 continue
         item.update(product=public_sku, price=price, title=title, status="reserve", reason="Alternatif tersedia")
         if (public_sku in manual or (clean(brand[1]), clean(title)) in manual
