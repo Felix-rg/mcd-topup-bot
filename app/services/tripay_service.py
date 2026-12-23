@@ -341,9 +341,9 @@ def paid_total(payload: Dict[str, Any]) -> Optional[int]:
 async def _runtime_config() -> Dict[str, str]:
     config = await get_tripay_config()
     return {
-        "api_key": config.get("api_key") or TRIPAY_API_KEY,
-        "private_key": config.get("private_key") or TRIPAY_PRIVATE_KEY,
-        "merchant_code": config.get("merchant_code") or TRIPAY_MERCHANT_CODE,
+        "api_key": config.get("api_key") or "",
+        "private_key": config.get("private_key") or "",
+        "merchant_code": config.get("merchant_code") or "",
         "base_url": (config.get("base_url") or TRIPAY_BASE_URL).rstrip("/"),
     }
 

@@ -131,6 +131,8 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DATABASE_URL must be configured explicitly; use an explicit sqlite+aiosqlite URL for local development"
             )
+        from app.core import connections
+        connections.initialize(self)
         if self.is_production and self.database_url.lower().startswith("sqlite"):
             raise ValueError("Production requires PostgreSQL and cannot use SQLite")
         if self.is_production:
@@ -147,7 +149,7 @@ class Settings(BaseSettings):
                 if (min(len(self.jwt_secret_key.strip()), len(self.secret_key.strip())) < 32
                         or self.secret_key == self.jwt_secret_key or self.jwt_algorithm != "HS256"):
                     raise ValueError("Use distinct random secrets of at least 32 characters and JWT_ALGORITHM=HS256")
-                if not all(str(value).strip() for value in (
+                if not connections.state["paused"] and not all(str(value).strip() for value in (
                     self.tripay_api_key, self.tripay_private_key, self.tripay_merchant_code,
                     self.digiflazz_username, self.digiflazz_api_key, self.digiflazz_webhook_secret,
                 )):
@@ -162,7 +164,8 @@ class Settings(BaseSettings):
 
     @property
     def accepts_orders(self) -> bool:
-        return self.checkout_enabled or self.app_env in {"development", "test"}
+        from app.core import connections
+        return (self.checkout_enabled and not connections.state["paused"]) or self.app_env in {"development", "test"}
 
     @property
     def is_production(self) -> bool:

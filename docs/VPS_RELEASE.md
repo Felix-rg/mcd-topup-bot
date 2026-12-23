@@ -121,3 +121,24 @@ Interval awal 15 menit. Pengambilan yang gagal atau respons kosong mempertahanka
 Setiap pesanan menyimpan batas modal saat checkout. Sebelum pengiriman, sistem mengecek ulang produk dan hanya dapat berpindah ke penawaran setara dengan modal yang tidak lebih tinggi. Jika tidak tersedia, pesanan menunggu dan alasannya muncul di detail transaksi. Pantau pesanan tersebut dan tindak lanjuti bila stok tidak kembali. Setelah pengiriman dimulai, SKU, tujuan, batas modal dan ID pesanan dipertahankan saat cek status. Bila respons belum pasti, periksa status pesanan yang sama. Hindari membuat pesanan pengganti.
 
 Menu **Riwayat dan pemetaan manual** terpisah dari jalur otomatis. Gunakan menu tersebut hanya untuk pekerjaan pemetaan lama. Endpoint otomatis berada di `GET /admin/api/catalog/auto`, `POST /admin/api/catalog/auto/refresh` dan `POST /admin/api/catalog/auto/change`. Perubahan memerlukan role owner dan revisi terakhir. Catatan perubahan tersimpan di log audit.
+
+## Mengganti akun dari dashboard
+
+Jalankan satu worker aplikasi sesuai Compose bawaan. Akses **API & Pemasok** sebagai owner di alamat HTTPS yang sama dengan `APP_BASE_URL`. Alamat tunnel sementara yang berbeda akan ditolak. Sebelum mengganti akun, simpan kredensial lama di pengelola sandi. Formulir hanya menerima penggantian lengkap.
+
+1. Jeda checkout melalui dashboard bila terbuka. Tunggu sampai pesanan terbuka selesai. Tripay juga memerlukan penyelesaian kode pembayaran isi saldo yang aktif.
+2. Untuk Digiflazz, matikan penjualan dan sinkronisasi katalog, lalu tunggu pengambilan harga selesai.
+3. Pilih layanan dan isi kredensial. Konfirmasi dengan password owner. Tes Tripay membaca metode pembayaran. Tes Digiflazz membaca saldo jika server mengizinkan. Tes DANA memeriksa format kunci saja. Verifikasi webhook secara terpisah.
+4. Simpan akun dan cek status. Setelah mengganti Digiflazz, ambil harga baru dan periksa SKU, harga, serta pemetaan manual sebelum mengaktifkan kembali penjualan. Sesuaikan tarif pembayaran di Laporan setelah mengganti merchant.
+5. Lanjutkan checkout hanya setelah verifikasi. Izin checkout, pengiriman, akses saldo, lingkungan dan tarif DANA tetap mengikuti konfigurasi server. Lepas akun menghentikan penggunaan di aplikasi dan menutupi nilai bawaan server. Untuk memulihkan akun, masukkan lagi datanya. Cabut kredensial yang tidak digunakan di penyedia.
+
+### Cadangan akun
+
+Volume Docker `connections` menyimpan akun terenkripsi, status lepas dan jeda. Aplikasi membaca volume ini saat startup. Cadangan database dan media tidak mencakup volume akun. Setelah perubahan, salin berkas terenkripsi lewat terminal VPS dan simpan di luar server terpisah dari kunci.
+
+```bash
+umask 077
+docker compose --env-file .env.vps cp app:/srv/connections/accounts.bin "/root/accounts-$(date +%Y%m%d-%H%M%S).bin"
+```
+
+Berkas baru muncul setelah perubahan pertama. Simpan `SECRET_KEY` asli dengan aman. Penggantian kunci tanpa migrasi membuat berkas lama tidak dapat dibaca. Jangan hapus volume atau kembali ke versi lama saat checkout aktif karena kredensial bawaan dapat dipakai kembali. Saat pemulihan, tutup checkout dan pengiriman di server, hentikan aplikasi dan pulihkan berkas ke volume dengan pemilik UID 10001 dan izin 0600. Periksa akun, katalog dan pesanan sebelum membuka kembali.

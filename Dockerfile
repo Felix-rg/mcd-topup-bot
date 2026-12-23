@@ -7,7 +7,7 @@ RUN python -m pip install --no-cache-dir -r requirements.txt && python -m pip ch
 COPY app ./app
 COPY main.py catalog_schema.py ./
 COPY web ./web
-RUN chown -R storefront:storefront web/uploads/admin
+RUN install -d -m 700 -o storefront -g storefront /srv/connections && chown -R storefront:storefront web/uploads/admin
 USER storefront
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log", "--forwarded-allow-ips", "172.29.86.2"]
 

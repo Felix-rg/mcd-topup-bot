@@ -94,11 +94,11 @@ async def get_provider_runtime_settings() -> Dict[str, str]:
     runtime: Dict[str, str] = {}
     for key, default in PROVIDER_DEFAULTS.items():
         if _environment_only(key):
-            # Sensitive provider credentials are intentionally environment-only.
+            # Credentials come from server settings, including the encrypted VPS overlay.
             # The legacy catalog switch is locked off for Phase 0.  Existing
             # database values are ignored rather than becoming a runtime source
             # of truth.
-            runtime[key] = _clean(default)
+            runtime[key] = _clean(getattr(settings_module.settings, key) if key in SECRET_PROVIDER_KEYS else default)
             continue
         override = overrides.get(key)
         if override is None or override == "":
@@ -158,7 +158,7 @@ async def get_digiflazz_config() -> Dict[str, str]:
 
 
 async def get_digiflazz_catalog_config() -> Dict[str, str]:
-    """Return the catalog-only outbound configuration from environment.
+    """Return server settings including any owner-managed account.
 
     A price-list request contains a credential-derived signature.  Unlike the
     legacy transaction configuration, this new Phase 2 surface deliberately

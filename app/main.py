@@ -18,6 +18,7 @@ from sqlalchemy import text
 
 from app.core.database import get_engine, initialize_database_runtime
 from app.core.settings import settings
+from app.core import connections
 from app.engine import auto_engine_loop
 from app.services import catalog_automation, media
 from app.routes import topup_routes
@@ -72,6 +73,7 @@ RATE_LIMIT_RULES: tuple[RateRule, ...] = (
     ("POST", "/api/customer/wallet/open-payment", 10, 60),
     ("POST", "/api/customer/wallet/sync-open-payment", 20, 60),
     ("POST", "/api/support/tickets", 10, 60),
+    ("POST", "/admin/api/connections", 10, 300),
     ("POST", "/admin/login", 10, 60),
 )
 ORDER_STATUS_RATE_RULE: RateRule = ("GET", "/topup/", 30, 60)
@@ -130,7 +132,14 @@ async def storefront_guard(request: Request, call_next):
     path = request.url.path.rstrip("/")
     if request.method == "POST" and path in ORDER_PATHS and not settings.checkout_for(_client_ip(request)):
         return JSONResponse({"detail": "Transaksi belum dibuka. Tidak ada saldo yang dipotong."}, status_code=503)
-    response = await call_next(request)
+    entering = request.method == "POST" and path in ORDER_PATHS
+    if entering:
+        connections.orders += 1
+    try:
+        response = await call_next(request)
+    finally:
+        if entering:
+            connections.orders -= 1
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"

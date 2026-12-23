@@ -5117,16 +5117,16 @@ function renderApiSettings(data) {
                 <h6 class="fw-bold mb-3"><i class="bi bi-credit-card me-1 text-warning"></i> Tripay</h6>
                 <div class="mb-3">
                     <label class="form-label fw-bold">Base URL</label>
-                    <input type="text" id="api_tripay_base_url" class="form-control" value="${escapeHtml(tripay.base_url || "")}">
+                    <input type="text" readonly id="api_tripay_base_url" class="form-control" value="${escapeHtml(tripay.base_url || "")}">
                 </div>
-                <p class="small text-muted mb-0">Kredensial Tripay dikelola melalui environment variables dan tidak disimpan dari dashboard.</p>
+                <p class="small text-muted mb-0">Owner dapat mengganti akun di bagian API pembayaran & pemasok di atas.</p>
             </div>
 
             <div class="api-settings-card">
                 <h6 class="fw-bold mb-3"><i class="bi bi-lightning-charge me-1 text-warning"></i> Digiflazz</h6>
                 <div class="mb-3">
                     <label class="form-label fw-bold">Base URL</label>
-                    <input type="text" id="api_digiflazz_base_url" class="form-control" value="${escapeHtml(digiflazz.base_url || "")}">
+                    <input type="text" readonly id="api_digiflazz_base_url" class="form-control" value="${escapeHtml(digiflazz.base_url || "")}">
                 </div>
                 <div class="row">
                     <div class="col-md-6 mb-3">
@@ -5140,7 +5140,7 @@ function renderApiSettings(data) {
                         </div>
                     </div>
                 </div>
-                <p class="small text-muted mb-0">Username, API key, dan webhook secret Digiflazz dikelola melalui environment variables dan tidak dapat ditampilkan atau diubah dari dashboard.</p>
+                <p class="small text-muted mb-0">Gunakan bagian API pembayaran & pemasok untuk mengganti akun. Rahasia lama tidak ditampilkan.</p>
             </div>
 
             <div class="api-settings-card d-flex flex-column justify-content-between">
@@ -5329,28 +5329,77 @@ function renderOperationalChecklist(data) {
 }
 
 function providerSetup(data) {
+    const config = data.connection_state || {};
+    const owner = currentAdmin?.role === "owner" && config.enabled;
+    const blocked = config.checkout && !config.paused;
+    const password = '<label class="d-block mt-3">Konfirmasi password owner<input class="form-control" type="password" required autocomplete="off" name="password" maxlength="256"></label>';
     const entries = [
-        ["Pembayaran", "Tripay", data.providers?.tripay, "TRIPAY_API_KEY TRIPAY_PRIVATE_KEY TRIPAY_MERCHANT_CODE", "showTripayChannels()", "Cek metode pembayaran"],
-        ["Pemasok", "Digiflazz", data.providers?.digiflazz, "DIGIFLAZZ_USERNAME DIGIFLAZZ_API_KEY DIGIFLAZZ_WEBHOOK_SECRET", "loadCatalog()", "Buka katalog"],
-        ["Pembayaran", "DANA QRIS", data.dana_status, "DANA_ENVIRONMENT DANA_PRIVATE_KEY DANA_MERCHANT_ID DANA_STORE_ID DANA_CHANNEL_ID DANA_PARTNER_ID DANA_FEE_FLAT DANA_FEE_BPS DANA_QRIS_ENABLED", "", ""]
+        ["tripay","Tripay","Pembayaran",data.providers?.tripay, {merchant_code:"Kode merchant",api_key:"API key",private_key:"Private key"}],
+        ["digiflazz","Digiflazz","Pemasok",data.providers?.digiflazz, {username:"Username buyer",api_key:"API key",webhook_secret:"Secret webhook"}],
+        ["dana","DANA QRIS","Pembayaran",data.dana_status,{merchant_id:"Merchant ID",store_id:"Store ID",partner_id:"Partner ID",channel_id:"Channel ID",private_key:"Private key PEM"}]
     ];
+    const start = (provider) => `<form method="post" autocomplete="off" data-provider="${provider}" data-revision="${Number(config.revision)}" onsubmit="return submitConnection(event)">`;
+    const result = '<div role="status" class="my-2"></div></form>';
     return `<section class="api-settings-card mb-4">
-      <h5>Hubungkan pembayaran & pemasok</h5>
-      <p>Pilih layanan untuk melihat konfigurasi. Status konfigurasi tidak menjamin transaksi berhasil.</p>
-      ${entries.map(([type,name,state,keys,action,label]) => {
-        const missing = (state?.credentials || []).filter(c=>!c.configured).map(c=>c.key.toUpperCase());
-        const status = !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";
-        return `<details class="border-bottom py-3"><summary class="fw-bold">${type} · ${name} — ${status}</summary>
-          <p class="mt-3">Atur variabel berikut di <code>.env.store</code> pada VPS, lalu buat ulang container aplikasi dan muat ulang status.</p>
-          <ul>${keys.split(" ").map(key=>`<li><code>${key}</code>${missing.includes(key) ? " · belum diisi" : ""}</li>`).join("")}</ul>
-          ${name === "DANA QRIS" ? "<p>Tarif mengikuti konfigurasi server. Aktifkan hanya setelah pengujian di lingkungan yang sesuai.</p>" : ""}
-          ${action && state?.configured && (name !== "Digiflazz" || hasPermission("catalog:preview")) ? `<button class="btn btn-outline-warning btn-sm" onclick="${action}">${label}</button>` : ""}
+      <h5>API pembayaran & pemasok</h5>
+      <p>${blocked ? "Checkout terbuka. Jeda pesanan baru sebelum mengganti akun." : config.paused ? "Checkout dijeda. Pesanan lama tetap diproses." : "Checkout ditutup oleh server."}</p>
+      ${owner && config.checkout ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
+        ${start("checkout")}${password}<button type="submit" value="${blocked ? "pause" : "resume"}" class="btn btn-warning mt-2">${blocked ? "Jeda pesanan baru" : "Buka kembali checkout"}</button>${result}</details>` : ""}
+      ${entries.map(([id,name,type,state,fields])=>{
+        const source = config.sources?.[id];
+        const status = source === "off" ? "Dilepas" : !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";
+        return `<details class="border-bottom py-3"><summary class="fw-bold">${name} · ${type} — ${status}</summary>
+          <p class="mt-3">${source === "off" ? "Akun dilepas." : source === "dashboard" ? "Akun dikelola dari dashboard." : "Mengikuti pengaturan server."}
+          ${id === "digiflazz" ? "Matikan penjualan dan sinkronisasi katalog sebelum mengganti akun. Ambil ulang harga setelahnya." :
+             id === "dana" ? "Tes hanya memeriksa format kunci. Lingkungan, tarif dan izin aktivasi mengikuti server." :
+             "Tes membaca metode pembayaran. Periksa kode merchant dan kunci callback secara terpisah."}</p>
+          ${owner ? `<details><summary class="text-warning">${state?.configured ? "Ganti atau lepas akun" : "Pasang akun"}</summary>
+            ${start(id)}
+            <p class="small mt-2">Isi semua kolom untuk memasang akun produksi. Kunci lama tidak ditampilkan. Untuk melepas akun cukup isi password owner.</p>
+            <div class="row g-2">${Object.entries(fields).map(([key,title])=>`<label class="col-12 col-md-6">${title}
+              ${id==="dana" && key==="private_key" ? '<textarea class="form-control" name="dana_private_key" rows="4" spellcheck="false" autocapitalize="off"></textarea>' :
+              `<input type="${key.includes("key") || key.includes("secret") ? "password" : "text"}" autocomplete="off" spellcheck="false" autocapitalize="off" class="form-control" name="${id}_${key}">`}</label>`).join("")}</div>
+            ${password}
+            <div class="d-flex gap-2 flex-wrap mt-3">
+              <button type="submit" value="test" class="btn btn-outline-warning">Tes data baru</button>
+              <button type="submit" value="save" class="btn btn-warning" ${blocked?"disabled":""}>Simpan akun</button>
+              ${source!=="off" ? `<button type="submit" value="remove" class="btn btn-outline-danger" ${blocked?"disabled":""}>Lepas akun</button>` : ""}
+            </div>${result}</details>` : "<p>Pengelolaan akun tersedia untuk owner di VPS.</p>"}
         </details>`;
       }).join("")}
-      <p class="mt-3 mb-0">Duitku belum didukung. Menambah tarif pembanding tidak mengaktifkan pembayaran. Layanan baru memerlukan integrasi di server.</p>
-      ${hasPermission("finance:view") ? '<button class="btn btn-warning mt-3" onclick="loadReports()">Kelola biaya pembayaran</button>' : ""}
+      <p class="mt-3 small">Melepas akun menghentikan pemakaian di LIXAFA. Cabut kunci di penyedia jika sudah tidak digunakan. Duitku belum tersedia.</p>
+      ${hasPermission("finance:view") ? '<button class="btn btn-outline-warning" onclick="loadReports()">Kelola biaya pembayaran</button>' : ""}
     </section>`;
 }
+
+window.submitConnection = function(event) {
+    event.preventDefault();
+    const form = event.target, action = event.submitter?.value;
+    if (!action || form.dataset.busy) return false;
+    const out = form.querySelector('[role="status"]');
+    const {password, ...fields} = Object.fromEntries(new FormData(form));
+    const provider = form.dataset.provider;
+    if (["test","save"].includes(action) && Object.values(fields).some(v=>!v.trim())) {
+        out.textContent = "Isi semua kolom akun baru."; return false;
+    }
+    if (action !== "test" && !confirm(event.submitter.textContent + " · " + provider + "? Perubahan berlaku langsung.")) return false;
+    form.dataset.busy = "1";
+    form.elements.password.value = "";
+    out.textContent = "Memeriksa…";
+    api("/admin/api/connections", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,provider,password,revision:Number(form.dataset.revision),
+            fields:["test","save"].includes(action) ? fields : {}})
+    }).then(data=>{
+        if (action === "test") { out.textContent = data.message; return; }
+        form.reset();
+        alert(data.message);
+        window.loadApiMonitor();
+    }).catch(err=>{
+        out.textContent = err.status && err.status < 500 ? err.message : "Belum bisa memastikan hasil. Muat ulang status sebelum mencoba lagi.";
+    }).finally(()=>{delete form.dataset.busy;});
+    return false;
+};
 
 function renderApiMonitor(data) {
     const providers = data.providers || {};

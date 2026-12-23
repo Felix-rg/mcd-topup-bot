@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Request, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -2242,6 +2242,8 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
     runtime_settings = await get_provider_runtime_settings()
     from app.services import dana_qris
     provider_payload = build_provider_admin_payload(runtime_settings)
+    from app.core import connections
+    provider_payload["connection_state"] = connections.status(settings)
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     payment_rows = await db_query(
         "SELECT COALESCE(payment_status, 'UNKNOWN'), COUNT(*) FROM topup GROUP BY COALESCE(payment_status, 'UNKNOWN')"
@@ -6291,3 +6293,9 @@ async def export_finance_month(period: finance.Month, _: dict = Depends(_require
                     media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="LIXAFA-{period}.xlsx"',
                              "Cache-Control": "no-store"})
+
+
+@router.post("/api/connections")
+async def manage_connections(request: Request, admin: dict = Depends(_require_permission("api:monitor"))):
+    from app.services.connections import manage
+    return await manage(request, admin)

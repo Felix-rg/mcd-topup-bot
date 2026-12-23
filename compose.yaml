@@ -3,6 +3,7 @@ x-app: &app
   env_file: .env.store
   environment: &app-env
     APP_ENV: production
+    LIXAFA_CONNECTIONS: "1"
     APP_BASE_URL: https://${LIXAFA_HOST:?domain required}
     ALLOWED_ORIGINS: https://${LIXAFA_HOST}
     DATABASE_URL: postgresql+asyncpg://lixafa:${LIXAFA_PASSWORD:?missing DB key}@db:5432/lixafa
@@ -45,6 +46,7 @@ services:
     networks: [data, edge]
     volumes:
       - media:/srv/lixafa/web/uploads/admin
+      - connections:/srv/connections
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request as r; r.urlopen('http://127.0.0.1:8000/health', timeout=6).close()"]
       interval: 25s
@@ -82,9 +84,11 @@ services:
     volumes:
       - media:/srv/lixafa/web/uploads/admin
       - backups:/backups
+      - connections:/srv/connections:ro
 
 volumes:
   database:
+  connections:
   media:
   https_data:
   https_config:
