@@ -5328,6 +5328,92 @@ function renderOperationalChecklist(data) {
         </div>`;
 }
 
+const profileAdapters = {
+    payment: {tripay:"Tripay", dana:"DANA QRIS", custom:"Gateway lainnya"},
+    supplier: {digiflazz:"Digiflazz", custom:"Pemasok lainnya"}
+};
+const profileFields = {
+    tripay: {tripay_merchant_code:"Kode merchant",tripay_api_key:"API key",tripay_private_key:"Private key"},
+    dana: {dana_merchant_id:"Merchant ID",dana_partner_id:"Partner ID",dana_store_id:"Store ID",dana_channel_id:"Channel ID",dana_private_key:"Private key PEM"},
+    digiflazz: {digiflazz_username:"Username buyer",digiflazz_api_key:"API key",digiflazz_webhook_secret:"Secret webhook"}
+};
+function credentialRow(key, label, existing) {
+    return `<div class="row g-2 align-items-end my-1" data-credential>
+        <label class="col-sm-5">${label ? escapeHtml(label) : "Nama kolom"}
+        <input data-key class="form-control" placeholder="api_key" value="${escapeHtml(key)}" ${label ? "hidden" : existing ? "readonly" : ""} autocapitalize="off" spellcheck="false"></label>
+        <label class="col-sm-5">Nilai<input type="password" autocomplete="new-password" data-value class="form-control" placeholder="${existing ? "Kosongkan jika tetap" : "Isi kredensial"}"></label>
+        ${label ? "" : '<div class="col-sm-2"><button type="button" class="btn btn-outline-danger btn-sm" onclick="this.closest(\'[data-credential]\').remove()">Hapus</button></div>'}
+    </div>`;
+}
+function profileInputs(adapter, profile) {
+    if (adapter === "custom") return `
+        <p class="small text-warning mt-2">Belum ada konektor. Data hanya disimpan. LIXAFA tidak menghubungi URL ini atau memproses transaksi.</p>
+        <label class="d-block">URL API (opsional)<input type="url" class="form-control" data-url placeholder="https://api.contoh.id" value="${escapeHtml(profile?.url)}"></label>
+        <small>Jangan masukkan token di URL atau nama kolom.</small>
+        <div data-custom>${(profile?.keys || []).map(k=>credentialRow(k,null,true)).join("")}</div>
+        <button type="button" class="btn btn-outline-warning my-2" onclick="this.previousElementSibling.insertAdjacentHTML('beforeend',credentialRow('',null,false))">+ Kolom kredensial</button>`;
+    return Object.entries(profileFields[adapter]).map(([key,label])=>credentialRow(key,label,!!profile)).join("");
+}
+function profileManager(config, password, blocked) {
+    const profiles = config.profiles || [];
+    const render = (kind,p) => {
+        const adapter = p?.adapter || "custom";
+        const edits = !p?.active;
+        const connected = p && adapter !== "custom";
+        const title = kind === "payment" ? "Tambah payment gateway" : "Tambah pemasok";
+        const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : "Belum ada konektor";
+        return `<details class="border rounded p-3 my-2">
+          <summary class="fw-bold">${p ? escapeHtml(p.name)+" · "+state : "+ "+title}</summary>
+          <form method="post" autocomplete="off" data-kind="${kind}" data-id="${p?.id || ""}" data-revision="${config.revision}" onsubmit="return submitProfile(event)">
+          <label class="d-block mt-2">Nama profil<input class="form-control" data-name maxlength="80" value="${escapeHtml(p?.name)}" placeholder="Misalnya akun utama" ${edits?"":"readonly"}></label>
+          <label class="d-block mt-2">Konektor<select class="form-select" data-adapter ${p?"disabled":""} onchange="this.form.querySelector('[data-inputs]').innerHTML=profileInputs(this.value)">
+          ${Object.entries(profileAdapters[kind]).map(([k,v])=>`<option value="${k}" ${k===adapter?"selected":""}>${v}</option>`).join("")}</select></label>
+          <div data-inputs>${edits ? profileInputs(adapter,p) : "Lepas akun sebelum mengubah atau menghapus profil."}</div>
+          ${connected && edits ? '<small>Tes dan Pakai menggunakan data tersimpan. Simpan perubahan terlebih dahulu. Pakai akan menggantikan akun pada konektor yang sama.</small>' : ""}
+          ${password}
+          <div class="d-flex flex-wrap gap-2 my-2">
+          ${edits ? `<button type="submit" class="btn btn-warning" value="${p?"edit_profile":"create_profile"}">${p?"Simpan perubahan":"Tambah profil"}</button>` : ""}
+          ${connected && edits ? `<button type="submit" class="btn btn-outline-warning" value="test_profile">Tes</button>
+          <button type="submit" class="btn btn-outline-warning" value="use_profile" ${blocked?"disabled":""}>Pakai akun</button>` : ""}
+          ${p ? `<button type="submit" class="btn btn-outline-danger" value="${edits?"delete_profile":"detach_profile"}" ${!edits&&blocked?"disabled":""}>${edits?"Hapus profil":"Lepas akun"}</button>` : ""}
+          </div><div role="status"></div></form></details>`;
+    };
+    return ["payment","supplier"].map(kind=>{
+        const rows = profiles.filter(p=>p.kind===kind);
+        return `<h6 class="mt-4">${kind==="payment"?"Payment gateway":"Pemasok produk"} (${rows.length})</h6>
+          ${render(kind)}${rows.map(p=>render(kind,p)).join("")}`;
+    }).join("");
+}
+window.submitProfile = function(event) {
+    event.preventDefault();
+    const f = event.target, action = event.submitter?.value;
+    if (!action || f.dataset.busy) return false;
+    const out = f.querySelector('[role=status]');
+    const pass = f.elements.password;
+    const payload = {action, id:f.dataset.id, kind:f.dataset.kind, revision:Number(f.dataset.revision),
+        name:f.querySelector("[data-name]").value.trim(), adapter:f.querySelector("[data-adapter]").value,
+        url:f.querySelector("[data-url]")?.value.trim() || "", password:pass.value};
+    if (["create_profile","edit_profile"].includes(action)) {
+        const entries = Array.from(f.querySelectorAll("[data-credential]"),r=>[r.querySelector("[data-key]").value.trim(),r.querySelector("[data-value]").value]);
+        payload.fields = Object.fromEntries(entries);
+        if (Object.keys(payload.fields).length !== entries.length) {
+            out.textContent = "Nama kolom tidak boleh sama."; return false;
+        }
+    }
+    if (["delete_profile","use_profile","detach_profile"].includes(action) &&
+        !confirm(event.submitter.textContent+" untuk "+f.querySelector("[data-name]").defaultValue+"?")) return false;
+    f.dataset.busy = "1";
+    pass.value = "";
+    out.textContent = "Memeriksa…";
+    api("/admin/api/connections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+      .then(data=>{
+        if(action==="test_profile"){out.textContent=data.message;return;}
+        f.reset(); alert(data.message); window.loadApiMonitor();
+      }).catch(err=>{out.textContent=err.status<500?err.message:"Muat ulang untuk memeriksa status sebelum mencoba lagi.";})
+      .finally(()=>{delete f.dataset.busy;});
+    return false;
+};
+
 function providerSetup(data) {
     const config = data.connection_state || {};
     const owner = currentAdmin?.role === "owner" && config.enabled;
@@ -5345,6 +5431,8 @@ function providerSetup(data) {
       <p>${blocked ? "Checkout terbuka. Jeda pesanan baru sebelum mengganti akun." : config.paused ? "Checkout dijeda. Pesanan lama tetap diproses." : "Checkout ditutup oleh server."}</p>
       ${owner && config.checkout ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
         ${start("checkout")}${password}<button type="submit" value="${blocked ? "pause" : "resume"}" class="btn btn-warning mt-2">${blocked ? "Jeda pesanan baru" : "Buka kembali checkout"}</button>${result}</details>` : ""}
+      ${owner ? profileManager(config,password,blocked) : ""}
+      <h6 class="mt-4">Konektor bawaan dan akun server</h6>
       ${entries.map(([id,name,type,state,fields])=>{
         const source = config.sources?.[id];
         const status = source === "off" ? "Dilepas" : !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";
@@ -5367,7 +5455,7 @@ function providerSetup(data) {
             </div>${result}</details>` : "<p>Pengelolaan akun tersedia untuk owner di VPS.</p>"}
         </details>`;
       }).join("")}
-      <p class="mt-3 small">Melepas akun menghentikan pemakaian di LIXAFA. Cabut kunci di penyedia jika sudah tidak digunakan. Duitku belum tersedia.</p>
+      <p class="mt-3 small">Melepas akun menghentikan pemakaian di LIXAFA. Cabut kunci di penyedia jika sudah tidak digunakan. Profil Duitku bisa disimpan, tetapi transaksi Duitku belum didukung.</p>
       ${hasPermission("finance:view") ? '<button class="btn btn-outline-warning" onclick="loadReports()">Kelola biaya pembayaran</button>' : ""}
     </section>`;
 }

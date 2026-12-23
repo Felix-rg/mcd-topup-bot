@@ -2244,6 +2244,9 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
     provider_payload = build_provider_admin_payload(runtime_settings)
     from app.core import connections
     provider_payload["connection_state"] = connections.status(settings)
+    if _.get("role") == "owner":
+        from app.services.provider_profiles import public_profiles
+        provider_payload["connection_state"]["profiles"] = public_profiles(connections.state)
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     payment_rows = await db_query(
         "SELECT COALESCE(payment_status, 'UNKNOWN'), COUNT(*) FROM topup GROUP BY COALESCE(payment_status, 'UNKNOWN')"

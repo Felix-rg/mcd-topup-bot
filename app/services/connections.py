@@ -14,7 +14,7 @@ from app.core import connections as vault
 from app.core.settings import settings
 from app.database import db_query, db_transaction
 from app.security import verify_password
-from app.services import catalog_automation
+from app.services import catalog_automation, provider_profiles
 from app.services.digiflazz_service import _sign
 
 
@@ -93,7 +93,7 @@ async def manage(request, admin):
     if not row or not await asyncio.to_thread(verify_password, data["password"], row[0][0]):
         raise HTTPException(403, "Password owner salah.")
     action, provider = data.get("action"), data.get("provider")
-    if action not in ("pause", "resume", "save", "remove", "test"):
+    if action not in ("pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
         raise HTTPException(400, "Tindakan tidak tersedia.")
     async with vault.lock:
         current = vault.state
@@ -101,7 +101,16 @@ async def manage(request, admin):
             raise HTTPException(409, "Pengaturan berubah. Muat ulang dahulu.")
         new = {**current, "accounts": dict(current["accounts"]), "revision": current["revision"] + 1}
         message = "Pengaturan tersimpan."
-        if action in ("pause", "resume"):
+        profile = None
+        original_action = action
+        if action in provider_profiles.ACTIONS:
+            key, profile = provider_profiles.modify(new, data)
+            provider = profile["adapter"]
+            action = {"use_profile": "save", "test_profile": "test", "detach_profile": "remove"}.get(action, "profile")
+            message = "Profil dihapus." if original_action == "delete_profile" else "Profil tersimpan. Belum dipakai untuk transaksi."
+        if action == "profile":
+            pass
+        elif action in ("pause", "resume"):
             provider = "checkout"
             if action == "resume":
                 if not settings.checkout_enabled or not all(getattr(settings, k) for p in ("tripay","digiflazz") for k in vault.FIELDS[p]):
@@ -111,18 +120,22 @@ async def manage(request, admin):
             if not isinstance(provider, str) or provider not in vault.FIELDS:
                 raise HTTPException(400, "Integrasi belum didukung.")
             if action != "remove":
-                values, message = await validate(provider, data.get("fields"))
+                values, message = await validate(provider, profile["fields"] if profile else data.get("fields"))
                 if action == "test":
                     return {"message": message}
             else:
                 values = None
             if settings.accepts_orders:
                 raise HTTPException(409, "Jeda checkout dahulu.")
+            selected = new["selected"] = dict(current.get("selected", {}))
+            selected.pop(provider, None)
+            if profile and values:
+                selected[provider] = key
             new["accounts"][provider] = values
         async with db_transaction() as conn:
-            if provider != "checkout":
+            if action in ("save", "remove"):
                 await ensure_idle(conn, provider)
-            if provider == "digiflazz":
+            if action in ("save", "remove") and provider == "digiflazz":
                 catalog = await catalog_automation._state(conn, True)
                 if catalog["enabled"] or catalog["sync_enabled"] or catalog["fetch_id"]:
                     raise HTTPException(409, "Matikan penjualan dan sinkronisasi katalog, lalu tunggu pengambilan selesai.")
@@ -133,7 +146,7 @@ async def manage(request, admin):
                 if not catalog["source_at"] or new["previous_catalog"] == str(catalog["source_at"]):
                     raise HTTPException(409, "Ambil harga baru dari Digiflazz sebelum melanjutkan checkout.")
                 del new["previous_catalog"]
-            new["last"] = dict(actor=admin["id"], action=action, provider=provider,
+            new["last"] = dict(actor=admin["id"], action=original_action, provider=provider,
                                at=datetime.now(timezone.utc).isoformat())
             # The tiny atomic replace and in-memory switch must not be separated by cancellation.
             try:

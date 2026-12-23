@@ -74,4 +74,31 @@ def test_vault_cycle(tmp_path, monkeypatch):
         assert not cfg.tripay_api_key
         assert vault.status(cfg)["sources"]["tripay"] == "off"
 
+        from app.services.provider_profiles import public_profiles
+        await call(action="create_profile", revision=2, name="Duitku", kind="payment",
+                   adapter="custom", fields={"key":"sensitive-value"}, url="https://example.invalid")
+        saved = public_profiles(vault.state)[0]
+        assert "sensitive-value" not in str(saved)
+        with pytest.raises(HTTPException, match="konektor"):
+            await call(action="use_profile", id=saved["id"], revision=3)
+        await call(action="edit_profile", revision=3, id=saved["id"], name="Duitku 2",
+                   kind="payment", adapter="custom", fields={"key":""})
+        assert vault.load(secret)["profiles"][saved["id"]]["fields"]["key"] == "sensitive-value"
+        await call(action="delete_profile", revision=4, id=saved["id"])
+        assert not public_profiles(vault.state)
+        await call(action="create_profile", revision=5, name="Tripay A", kind="payment", adapter="tripay")
+        key = public_profiles(vault.state)[0]["id"]
+        await call(action="use_profile", revision=6, id=key)
+        assert cfg.tripay_api_key == "example-only-credential"
+        assert public_profiles(vault.state)[0]["active"]
+        with pytest.raises(HTTPException, match="Lepas"):
+            await call(action="delete_profile", revision=7, id=key)
+        await call(action="detach_profile", revision=7, id=key)
+        assert not cfg.tripay_api_key
+        await call(action="delete_profile", revision=8, id=key)
+        assert not public_profiles(vault.state)
+        with pytest.raises(HTTPException, match="HTTPS"):
+            await call(action="create_profile", revision=9, name="Supplier", kind="supplier",
+                       adapter="custom", url="https://host.invalid/?secret=test")
+
     asyncio.run(scenario())

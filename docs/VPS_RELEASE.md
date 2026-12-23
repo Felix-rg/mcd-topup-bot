@@ -142,3 +142,9 @@ docker compose --env-file .env.vps cp app:/srv/connections/accounts.bin "/root/a
 ```
 
 Berkas baru muncul setelah perubahan pertama. Simpan `SECRET_KEY` asli dengan aman. Penggantian kunci tanpa migrasi membuat berkas lama tidak dapat dibaca. Jangan hapus volume atau kembali ke versi lama saat checkout aktif karena kredensial bawaan dapat dipakai kembali. Saat pemulihan, tutup checkout dan pengiriman di server, hentikan aplikasi dan pulihkan berkas ke volume dengan pemilik UID 10001 dan izin 0600. Periksa akun, katalog dan pesanan sebelum membuka kembali.
+
+### Daftar profil pemilik
+
+Di **API & Pemasok**, pilih **Tambah payment gateway** atau **Tambah pemasok**. Beri nama berbeda untuk setiap akun. Menambah profil tidak mengubah akun transaksi. Untuk konektor bawaan, simpan dahulu lalu pilih **Tes** atau **Pakai akun**. Satu konektor memakai satu akun pada satu waktu. Saat berganti, profil yang sebelumnya dipakai tetap tersimpan. Akun lama yang hanya diatur langsung melalui server atau formulir bawaan tidak otomatis disalin menjadi profil.
+
+Untuk layanan lainnya, URL hanya catatan dan tidak pernah dipanggil server. Nama kolom dapat dilihat owner, jadi letakkan rahasia hanya di kolom nilai. Saat mengedit, nilai kosong mempertahankan nilai lama. Hapus baris untuk menghilangkan kolom khusus. Lepas akun sebelum menghapus profil yang sedang dipakai. Menghapus profil tidak mencabut kunci di penyedia.
