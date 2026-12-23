@@ -5345,13 +5345,14 @@ function credentialRow(key, label, existing) {
         ${label ? "" : '<div class="col-sm-2"><button type="button" class="btn btn-outline-danger btn-sm" onclick="this.closest(\'[data-credential]\').remove()">Hapus</button></div>'}
     </div>`;
 }
-function profileInputs(adapter, profile) {
+function profileInputs(adapter, profile, kind) {
     if (adapter === "custom") return `
-        <p class="small text-warning mt-2">Belum ada konektor. Data hanya disimpan. LIXAFA tidak menghubungi URL ini atau memproses transaksi.</p>
+        <p class="small text-warning mt-2">Atur koneksi baca dan simulasi di Visual API Builder. Checkout belum terhubung.</p>
         <label class="d-block">URL API (opsional)<input type="url" class="form-control" data-url placeholder="https://api.contoh.id" value="${escapeHtml(profile?.url)}"></label>
         <small>Jangan masukkan token di URL atau nama kolom.</small>
         <div data-custom>${(profile?.keys || []).map(k=>credentialRow(k,null,true)).join("")}</div>
-        <button type="button" class="btn btn-outline-warning my-2" onclick="this.previousElementSibling.insertAdjacentHTML('beforeend',credentialRow('',null,false))">+ Kolom kredensial</button>`;
+        <button type="button" class="btn btn-outline-warning my-2" onclick="this.previousElementSibling.insertAdjacentHTML('beforeend',credentialRow('',null,false))">+ Kolom kredensial</button>
+        ${apiBuilder.render(kind,profile)}`;
     return Object.entries(profileFields[adapter]).map(([key,label])=>credentialRow(key,label,!!profile)).join("");
 }
 function profileManager(config, password, blocked) {
@@ -5361,14 +5362,14 @@ function profileManager(config, password, blocked) {
         const edits = !p?.active;
         const connected = p && adapter !== "custom";
         const title = kind === "payment" ? "Tambah payment gateway" : "Tambah pemasok";
-        const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : "Belum ada konektor";
+        const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : Object.keys(p?.plans||{}).length ? "API dikonfigurasi · tanpa checkout" : "Belum diatur";
         return `<details class="border rounded p-3 my-2">
           <summary class="fw-bold">${p ? escapeHtml(p.name)+" · "+state : "+ "+title}</summary>
           <form method="post" autocomplete="off" data-kind="${kind}" data-id="${p?.id || ""}" data-revision="${config.revision}" onsubmit="return submitProfile(event)">
           <label class="d-block mt-2">Nama profil<input class="form-control" data-name maxlength="80" value="${escapeHtml(p?.name)}" placeholder="Misalnya akun utama" ${edits?"":"readonly"}></label>
-          <label class="d-block mt-2">Konektor<select class="form-select" data-adapter ${p?"disabled":""} onchange="this.form.querySelector('[data-inputs]').innerHTML=profileInputs(this.value)">
+          <label class="d-block mt-2">Konektor<select class="form-select" data-adapter ${p?"disabled":""} onchange="this.form.querySelector('[data-inputs]').innerHTML=profileInputs(this.value,null,this.form.dataset.kind)">
           ${Object.entries(profileAdapters[kind]).map(([k,v])=>`<option value="${k}" ${k===adapter?"selected":""}>${v}</option>`).join("")}</select></label>
-          <div data-inputs>${edits ? profileInputs(adapter,p) : "Lepas akun sebelum mengubah atau menghapus profil."}</div>
+          <div data-inputs>${edits ? profileInputs(adapter,p,kind) : "Lepas akun sebelum mengubah atau menghapus profil."}</div>
           ${connected && edits ? '<small>Tes dan Pakai menggunakan data tersimpan. Simpan perubahan terlebih dahulu. Pakai akan menggantikan akun pada konektor yang sama.</small>' : ""}
           ${password}
           <div class="d-flex flex-wrap gap-2 my-2">
@@ -5395,6 +5396,8 @@ window.submitProfile = function(event) {
         url:f.querySelector("[data-url]")?.value.trim() || "", password:pass.value};
     if (["create_profile","edit_profile"].includes(action)) {
         const entries = Array.from(f.querySelectorAll("[data-credential]"),r=>[r.querySelector("[data-key]").value.trim(),r.querySelector("[data-value]").value]);
+        try { payload.plans = apiBuilder.collect(f); }
+        catch (err) { out.textContent = err.message; return false; }
         payload.fields = Object.fromEntries(entries);
         if (Object.keys(payload.fields).length !== entries.length) {
             out.textContent = "Nama kolom tidak boleh sama."; return false;

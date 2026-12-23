@@ -14,7 +14,7 @@ from app.core import connections as vault
 from app.core.settings import settings
 from app.database import db_query, db_transaction
 from app.security import verify_password
-from app.services import catalog_automation, provider_profiles
+from app.services import catalog_automation, provider_profiles, api_builder
 from app.services.digiflazz_service import _sign
 
 
@@ -93,12 +93,22 @@ async def manage(request, admin):
     if not row or not await asyncio.to_thread(verify_password, data["password"], row[0][0]):
         raise HTTPException(403, "Password owner salah.")
     action, provider = data.get("action"), data.get("provider")
-    if action not in ("pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
+    if action not in ("read_profile", "pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
         raise HTTPException(400, "Tindakan tidak tersedia.")
     async with vault.lock:
         current = vault.state
         if data.get("revision") != current["revision"]:
             raise HTTPException(409, "Pengaturan berubah. Muat ulang dahulu.")
+        if action == "read_profile":
+            key = data.get("id")
+            profile = current.get("profiles", {}).get(key) if isinstance(key, str) else None
+            if not profile or profile["adapter"] != "custom":
+                raise HTTPException(404, "Profil tidak ditemukan.")
+            try:
+                result = await asyncio.wait_for(api_builder.read(profile, data.get("operation")), timeout=12)
+            except asyncio.TimeoutError:
+                raise HTTPException(504, "Waktu tunggu API habis.") from None
+            return {"result": result}
         new = {**current, "accounts": dict(current["accounts"]), "revision": current["revision"] + 1}
         message = "Pengaturan tersimpan."
         profile = None
