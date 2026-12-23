@@ -115,8 +115,11 @@ window.financeLab = function (root, owner) {
       <output id="lf-cost"></output></fieldset>
       <fieldset><legend>2 · Biaya pembayaran</legend>
       <p>Contoh tarif Rp750 + 0,75%. Isi 750 di biaya tetap dan 0,75 di tarif. Gunakan angka dari akun merchant Anda.</p>
-      ${group("rates","Tambah tarif",p.rates)}
-      <small>Tripay wajib aktif. Untuk metode tertentu gunakan nama seperti Tripay:QRIS. Tarif aktual diprioritaskan. Menambah tarif tidak menghubungkan akun.</small>
+      <div><button type="button" class="btn btn-warning" data-import>Ambil tarif Tripay</button>
+      <button type="button" class="btn btn-outline-secondary" data-connect>API & pemasok</button></div>
+      <div data-offers aria-live="polite" class="my-2"></div>
+      ${group("rates","Tambah tarif manual / pembanding",p.rates)}
+      <small>Tripay adalah tarif cadangan. Pilih metode dari API untuk mengisi biayanya. Tarif manual penyedia lain hanya untuk simulasi. Perubahan berlaku setelah disimpan.</small>
                   <label class="col-sm-6">Tarif untuk usulan harga<select name="pricing_rate" class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
 
       </fieldset><fieldset><legend>3 · Harga jual</legend>
@@ -177,6 +180,7 @@ window.financeLab = function (root, owner) {
     const total = splits.reduce((sum,_,i)=>sum + Number(f.elements["share"+i].value),0);
     find("#lf-total").textContent = "Total " + total + "% · " + (total === 100 ? "Pas" : total < 100 ? "Kurang " + (100-total) + "%" : "Lebih " + (total-100) + "%");
   }
+  const supported = name => /^Tripay(?::[A-Z0-9_-]{1,50})?$/.test(name);
   function refreshRates() {
     const pick = find('[name="pricing_rate"]');
     if (!pick) return;
@@ -184,7 +188,7 @@ window.financeLab = function (root, owner) {
     const names = Array.from(root.querySelectorAll('[data-row="rates"]'))
       .filter(r => r.querySelector('[name="available"]').checked)
       .map(r => r.querySelector('[name="name"]').value.trim()).filter(Boolean);
-    pick.replaceChildren(...names.map(name => new Option(name, name)));
+    pick.replaceChildren(...names.map(name => new Option(supported(name) ? name : name + " · simulasi saja", name)));
     if (names.includes(previous)) pick.value = previous;
     else pick.selectedIndex = -1;
   }
@@ -367,6 +371,8 @@ window.financeLab = function (root, owner) {
 
                 <h5 class="mt-5">Laporan transaksi lama sebelum biaya operasional</h5>`;
       updateGuide();
+      refreshRates();
+      let offers = [];
       let approvedPreview = "", editVersion = 0;
       function invalidate() {
         editVersion++;
@@ -384,6 +390,49 @@ window.financeLab = function (root, owner) {
       };
       root.onclick = async (e) => {
         const a = e.target.dataset;
+        if ("connect" in a) {
+          if (confirm("Buka API & Pemasok? Perubahan yang belum disimpan akan hilang.")) window.loadApiMonitor();
+          return;
+        }
+        if ("import" in a) {
+          const panel = find("[data-offers]");
+          panel.textContent = "Membaca biaya merchant…";
+          e.target.disabled = true;
+          try {
+            const result = await api(endpoint + "tripay-rates");
+            if (n !== request || !panel.isConnected) return;
+            offers = result.rates;
+            panel.textContent = offers.length ? "Pilih metode untuk mengisi formulir. Tarif belum disimpan." :
+              "Tidak ada metode aktif dengan rincian biaya merchant lengkap. Tarif lama tetap.";
+            offers.forEach((rate,i) => {
+              const button = document.createElement("button");
+              button.type = "button";
+              button.className = "btn btn-outline-warning btn-sm m-1";
+              button.dataset.offer = i;
+              button.textContent = rate.name + " · " + rp(rate.flat) + " + " + fmt(rate.bps/100) + "%";
+              panel.append(button);
+            });
+          } catch {
+            panel.textContent = "Gagal membaca tarif. Periksa koneksi Tripay dan izin API. Tarif lama tetap.";
+          } finally { e.target.disabled = false; }
+          return;
+        }
+        if ("offer" in a) {
+          const rate = offers[Number(a.offer)];
+          const rows = Array.from(root.querySelectorAll('[data-row="rates"]'));
+          const old = rows.find(r=>r.querySelector('[name=name]').value.trim().toLowerCase() === rate.name.toLowerCase());
+          if (old && !confirm("Ganti tarif " + rate.name + " di formulir dengan angka dari API?")) return;
+          if (!old && rows.length >= 20) return alert("Maksimal 20 tarif. Hapus satu tarif dulu.");
+          const html = row("rates",{...rate,available:true});
+          if (old) old.outerHTML = html;
+          else find('[data-rows=rates]').insertAdjacentHTML("beforeend",html);
+          invalidate();
+          updateGuide();
+          refreshRates();
+          find('[name=pricing_rate]').value = rate.name;
+          find('[name=pricing_rate]').focus();
+          return;
+        }
         if (a.add && ["categories","products"].includes(a.add)) {
           try { readRule(find("[data-general]")); } catch (err) { return alert(err.message); }
         }
@@ -473,6 +522,7 @@ window.financeLab = function (root, owner) {
             for (const k of ["volume", "budget", "max_change"]) p[k] = val(k);
             for (const k of ["history", "guard", "publish", "subsidy"])
               p[k] = data.has(k);
+            if (p.publish && !supported(p.pricing_rate)) throw new Error("Tarif pembanding hanya untuk simulasi. Pilih Tripay atau matikan penerapan harga otomatis.");
             p.rule = readRule(find("[data-general]"));
             for (const k of ["categories","products"]) {
               const entries = Array.from(f.querySelectorAll("[data-row="+k+"]"), r =>

@@ -5328,6 +5328,30 @@ function renderOperationalChecklist(data) {
         </div>`;
 }
 
+function providerSetup(data) {
+    const entries = [
+        ["Pembayaran", "Tripay", data.providers?.tripay, "TRIPAY_API_KEY TRIPAY_PRIVATE_KEY TRIPAY_MERCHANT_CODE", "showTripayChannels()", "Cek metode pembayaran"],
+        ["Pemasok", "Digiflazz", data.providers?.digiflazz, "DIGIFLAZZ_USERNAME DIGIFLAZZ_API_KEY DIGIFLAZZ_WEBHOOK_SECRET", "loadCatalog()", "Buka katalog"],
+        ["Pembayaran", "DANA QRIS", data.dana_status, "DANA_ENVIRONMENT DANA_PRIVATE_KEY DANA_MERCHANT_ID DANA_STORE_ID DANA_CHANNEL_ID DANA_PARTNER_ID DANA_FEE_FLAT DANA_FEE_BPS DANA_QRIS_ENABLED", "", ""]
+    ];
+    return `<section class="api-settings-card mb-4">
+      <h5>Hubungkan pembayaran & pemasok</h5>
+      <p>Pilih layanan untuk melihat konfigurasi. Status konfigurasi tidak menjamin transaksi berhasil.</p>
+      ${entries.map(([type,name,state,keys,action,label]) => {
+        const missing = (state?.credentials || []).filter(c=>!c.configured).map(c=>c.key.toUpperCase());
+        const status = !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";
+        return `<details class="border-bottom py-3"><summary class="fw-bold">${type} · ${name} — ${status}</summary>
+          <p class="mt-3">Atur variabel berikut di <code>.env.store</code> pada VPS, lalu buat ulang container aplikasi dan muat ulang status.</p>
+          <ul>${keys.split(" ").map(key=>`<li><code>${key}</code>${missing.includes(key) ? " · belum diisi" : ""}</li>`).join("")}</ul>
+          ${name === "DANA QRIS" ? "<p>Tarif mengikuti konfigurasi server. Aktifkan hanya setelah pengujian di lingkungan yang sesuai.</p>" : ""}
+          ${action && state?.configured && (name !== "Digiflazz" || hasPermission("catalog:preview")) ? `<button class="btn btn-outline-warning btn-sm" onclick="${action}">${label}</button>` : ""}
+        </details>`;
+      }).join("")}
+      <p class="mt-3 mb-0">Duitku belum didukung. Menambah tarif pembanding tidak mengaktifkan pembayaran. Layanan baru memerlukan integrasi di server.</p>
+      ${hasPermission("finance:view") ? '<button class="btn btn-warning mt-3" onclick="loadReports()">Kelola biaya pembayaran</button>' : ""}
+    </section>`;
+}
+
 function renderApiMonitor(data) {
     const providers = data.providers || {};
     const engine = data.engine || {};
@@ -5341,6 +5365,7 @@ function renderApiMonitor(data) {
             <button class="btn btn-sm btn-outline-primary" onclick="loadApiMonitor()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
         </div>
 
+        ${providerSetup(data)}
         ${renderMetricCards(metrics)}
         ${renderProviderLive(data)}
         ${renderOperationalChecklist(data)}
@@ -5506,7 +5531,7 @@ window.loadApiMonitor = async function() {
     if (!ensurePermission("api:monitor")) return;
     hideWorkspace();
     setActiveMenu("nav-api-monitor");
-    byId("page-title").innerText = "API Transaksi";
+    byId("page-title").innerText = "API & Pemasok";
     byId("api_monitor_container").style.display = "block";
     byId("api_monitor_content").innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat status API...</div>`;
 

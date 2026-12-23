@@ -2240,7 +2240,9 @@ async def get_admin_roles(_: Dict[str, Any] = Depends(_require_permission("admin
 @router.get("/api/provider-status")
 async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("api:monitor"))) -> Dict[str, Any]:
     runtime_settings = await get_provider_runtime_settings()
+    from app.services import dana_qris
     provider_payload = build_provider_admin_payload(runtime_settings)
+    provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     payment_rows = await db_query(
         "SELECT COALESCE(payment_status, 'UNKNOWN'), COUNT(*) FROM topup GROUP BY COALESCE(payment_status, 'UNKNOWN')"
     )
@@ -6245,6 +6247,16 @@ async def delete_promo(
             connection=connection,
         )
     return {"success": True, "archived": True, "message": "Promo diarsipkan; histori tetap tersimpan"}
+
+
+@router.get("/api/finance/tripay-rates")
+async def merchant_rates(_: dict = Depends(_require_catalog_apply),
+                         monitor: dict = Depends(_require_permission("api:monitor"))):
+    from app.services.payment_rates import tripay_channels
+    response = await get_payment_channels()
+    if not isinstance(response, dict) or response.get("success") is not True:
+        raise HTTPException(502, "Tripay belum merespons dengan sukses. Periksa API & pemasok.")
+    return {"rates": tripay_channels(response.get("data"))}
 
 
 @router.get("/api/finance/overview")

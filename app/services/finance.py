@@ -141,6 +141,13 @@ class Change(Model):
     revision: Money
     policy: Policy
 
+    @model_validator(mode="after")
+    def validate_published_rate(self):
+        import re
+        if self.policy.publish and not re.fullmatch(r"Tripay(?::[A-Z0-9_-]{1,50})?", self.policy.pricing_rate):
+            raise ValueError("Tarif pembanding hanya untuk simulasi. Pilih tarif Tripay untuk publikasi.")
+        return self
+
 
 class Settlement(Model):
     order_id: Name
