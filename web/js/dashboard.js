@@ -532,11 +532,25 @@ function detailToMessage(detail) {
     return String(detail);
 }
 
+function adminNotice(value, status) {
+    const msg = typeof value === "string" ? value.trim() : "";
+    if (msg && !/<[!/?a-z]|&lt;|^[[{]/i.test(msg) && msg.length <= 480) return msg;
+    const hint = status === 429 ? "Tunggu sebentar sebelum mencoba lagi." :
+        status === 403 ? "Periksa sesi, izin akun dan alamat dashboard." :
+        "Muat ulang status sebelum mengulang tindakan. Jika berlanjut, periksa aplikasi dan tunnel.";
+    return "Respons tidak terbaca" + (status ? " (HTTP " + status + ")" : "") + ". " + hint;
+}
+
 async function api(url, options = {}) {
     const headers = { ...(options.headers || {}), token };
-    const res = await fetch(url, { ...options, headers });
-    const raw = await res.text();
-    let unreadable = false;
+    let res, raw;
+    try {
+        res = await fetch(url, { ...options, headers });
+        raw = await res.text();
+    } catch {
+        throw new Error("Koneksi terputus. Muat ulang status sebelum mengulang tindakan.");
+    }
+    let unreadable = !raw && res.status !== 204;
     let data = {};
 
     if (raw) {
@@ -548,7 +562,8 @@ async function api(url, options = {}) {
         }
     }
 
-    if (res.status === 401) {
+    if (!data || typeof data !== "object") unreadable = true;
+    if (res.status === 401 && !unreadable) {
         localStorage.removeItem("admin_token");
         localStorage.removeItem("admin_user");
         window.location.href = "/admin";
@@ -556,7 +571,7 @@ async function api(url, options = {}) {
     }
 
     if (!res.ok || unreadable) {
-        const requestError = new Error(detailToMessage(data.detail || data.error || data.message) || "Request gagal diproses.");
+        const requestError = new Error(adminNotice(unreadable ? "" : detailToMessage(data.detail || data.error || data.message), res.status));
         requestError.status = res.status;
         requestError.data = data;
         throw requestError;
@@ -566,8 +581,7 @@ async function api(url, options = {}) {
 }
 
 function showError(error, fallback) {
-    console.error(fallback, error);
-    alert(error.message || fallback || "Terjadi kesalahan.");
+    alert(adminNotice(error.message || fallback, error.status));
 }
 
 function hasPermission(permission) {
@@ -5222,9 +5236,9 @@ function renderProviderLive(data) {
                             <div class="fw-bold"><i class="bi bi-wallet2 me-1"></i> Saldo Digiflazz</div>
                             <div class="text-muted small">${escapeHtml(balance.message || "Cek saldo deposit buyer")}</div>
                         </div>
-                        <span class="badge ${balance.low_balance ? "bg-danger" : "bg-success"}">${balance.low_balance ? "Rendah" : "OK"}</span>
+                        <span class="badge ${!balance.verified ? "bg-secondary" : balance.low_balance ? "bg-danger" : "bg-success"}">${!balance.verified ? "Belum dicek" : balance.low_balance ? "Rendah" : "OK"}</span>
                     </div>
-                    <div class="config-row"><span>Deposit</span><strong>${formatCurrency(balance.deposit || 0)}</strong></div>
+                    <div class="config-row"><span>Deposit</span><strong>${balance.verified ? formatCurrency(balance.deposit) : "—"}</strong></div>
                     <div class="config-row"><span>Threshold</span><strong>${formatCurrency(balance.threshold || 0)}</strong></div>
                     <div class="d-flex flex-wrap gap-2 mt-3">
                         <button class="btn btn-sm btn-outline-primary" onclick="refreshDigiflazzBalance()">Cek Saldo</button>
@@ -5260,14 +5274,15 @@ function renderOperationalChecklist(data) {
     const pendingProvider = metricValue("Menunggu Provider");
     const retryingProvider = metricValue("Retry Provider");
     const balanceLow = Boolean(balance.low_balance);
+    const unknown = !balance.verified;
 
     const rows = [
         {
             icon: "bi-wallet2",
             title: "Saldo Digiflazz",
-            status: balanceLow ? "Perlu deposit" : "Aman",
-            badge: balanceLow ? "bg-danger" : "bg-success",
-            note: balanceLow ? "Buat tiket deposit sebelum order ramai." : "Saldo masih di atas threshold.",
+            status: unknown ? "Belum terverifikasi" : balanceLow ? "Perlu deposit" : "Aman",
+            badge: unknown ? "bg-secondary" : balanceLow ? "bg-danger" : "bg-success",
+            note: unknown ? "Cek izin dan koneksi sebelum deposit." : balanceLow ? "Buat tiket deposit sebelum order ramai." : "Saldo masih di atas threshold.",
             action: `<button class="btn btn-sm btn-warning" onclick="createDigiflazzDeposit()">Tiket Deposit</button>`
         },
         {
@@ -5492,6 +5507,26 @@ window.submitConnection = function(event) {
     return false;
 };
 
+function integrationHealth(data) {
+    const check = data.checks || {}, live=data.provider_live || {}, state=data.connection_state || {};
+    const cards=[
+        ["Checkout", state.paused ? "Dijeda" : !state.checkout ? "Ditutup" : check.limited ? "Uji terbatas" : "Terbuka",
+            state.paused ? "Selesaikan transaksi lama sebelum ganti akun." : "Status akses pesanan baru.", "info"],
+        ["Digiflazz", !check.catalog_enabled ? "Harga nonaktif" : !check.send || !check.poll ? "Izin terbatas" : "Izin aktif",
+            !check.catalog_enabled ? "Aktifkan akses daftar harga di server." : "Buka Katalog untuk memeriksa jadwal dan hasil terakhir.",
+            check.catalog_enabled && check.send && check.poll ? "info":"warn"],
+        ["Tripay",live.tripay_channels?.count ? live.tripay_channels.count+" metode aktif" : "Perlu dicek",
+            live.tripay_channels?.count ? "Daftar metode terbaca. Callback perlu tes terpisah." : "Cek akun dan aktivasi metode merchant.",
+            live.tripay_channels?.count ? "good":"warn"],
+        ["DANA QRIS",data.dana_status?.enabled?"Diaktifkan":"Opsional",
+            data.dana_status?.enabled?"Uji nominal dan status pembayaran sebelum rilis.":"Tidak wajib jika menggunakan Tripay.","info"],
+        ["Backup",check.backup_at?"Terakhir diverifikasi":"Belum tercatat",
+            check.backup_at?new Date(check.backup_at).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"})+" WIB":"Jalankan ./deploy/lixafa backup di VPS.",check.backup_at?"good":"warn"]
+    ];
+    return `<section class="lh-grid" aria-label="Pemeriksaan integrasi">${cards.map(([name,status,note,tone])=>
+        `<article class="lh-${tone}"><small>${name}</small><strong>${escapeHtml(status)}</strong><span>${escapeHtml(note)}</span></article>`).join("")}</section>`;
+}
+
 function renderApiMonitor(data) {
     const providers = data.providers || {};
     const engine = data.engine || {};
@@ -5505,11 +5540,35 @@ function renderApiMonitor(data) {
             <button class="btn btn-sm btn-outline-primary" onclick="loadApiMonitor()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
         </div>
 
+        ${integrationHealth(data)}
+        <details class="api-settings-card mb-4">
+          <summary class="fw-bold">Panduan pemeriksaan sebelum jualan</summary>
+          <div class="lh-guide">
+            <section><h6>1. Digiflazz · Produk</h6>
+              <p>Cocokkan username buyer, mode akun, kunci API dan IP keluar VPS. Untuk menerima status, cocokkan juga secret webhook.</p>
+              <p>Ambil harga sekali. Periksa nama pemasok, SKU, modal dan waktu berlaku. Jangan terbitkan produk testing.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://developer.digiflazz.com/api/buyer/response-code/">Arti kode Digiflazz ↗</a>
+            </section>
+            <section><h6>2. Tripay · Pembayaran</h6>
+              <p>Pastikan kode merchant, API key dan private key berasal dari lingkungan yang sama. Periksa metode aktif dan biaya merchant.</p>
+              <p>Uji callback ke alamat HTTPS toko dengan akhiran <code>/callback</code>. Pastikan satu pembayaran tercatat satu kali dan nominalnya cocok.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://tripay.co.id/developer">Panduan Tripay ↗</a>
+            </section>
+            <section><h6>3. DANA QRIS · Opsional</h6>
+              <p>Periksa ID merchant, toko, partner dan kanal, kunci privat, izin QRIS serta tarif. Tes format kunci saja belum membuktikan pembayaran berhasil.</p>
+              <p>Cocokkan referensi, status dan nominal IDR. Jangan kirim top-up kedua saat status belum pasti.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://dashboard.dana.id/api-docs-v2/api/qris-acquirer/optional-api/query-payment">Status pembayaran DANA ↗</a>
+            </section>
+            <section><h6>4. Provider tambahan · Simulasi</h6>
+              <p>Periksa jalur JSON dan gunakan data contoh. Tes GET memerlukan izin alamat di VPS. Hasil simulasi tidak mengaktifkan penjualan atau pembayaran.</p>
+            </section>
+          </div>
+        </details>
         ${providerSetup(data)}
         ${renderMetricCards(metrics)}
         ${renderProviderLive(data)}
         ${renderOperationalChecklist(data)}
-        ${renderApiSettings(data)}
+        <details class="mb-4"><summary class="mb-3">Pengaturan lanjutan dan alamat callback</summary>${renderApiSettings(data)}</details>
 
         <div class="api-status-grid mb-4">
             ${renderProviderCard(providers.tripay || { name: "Tripay" }, "bi-credit-card")}
@@ -5611,7 +5670,8 @@ window.refreshDigiflazzBalance = async function() {
     if (!ensurePermission("api:monitor")) return;
     try {
         const data = await api("/admin/api/provider/digiflazz/balance");
-        const deposit = data.response?.data?.deposit || 0;
+        const deposit = data.response?.data?.deposit;
+        if (!/^\d+(\.\d+)?$/.test(String(deposit))) throw Error("Saldo belum terbaca. Periksa izin dan akun buyer.");
         alert(`Saldo Digiflazz: ${formatCurrency(deposit)}`);
         await window.loadApiMonitor();
     } catch (error) {
@@ -5637,7 +5697,11 @@ window.createDigiflazzDeposit = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ amount, bank, owner_name: ownerName })
         });
-        alert(JSON.stringify(data.response?.data || data.response, null, 2));
+        const result = data.response?.data;
+        const rows = Array.isArray(result) ? result : [result];
+        const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
+            .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
+        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal membuat tiket deposit Digiflazz.");
     }
@@ -5648,7 +5712,7 @@ window.showTripayChannels = async function() {
     try {
         const data = await api("/admin/api/provider/tripay/channels");
         const rows = Array.isArray(data.response?.data) ? data.response.data : [];
-        alert(rows.length ? rows.map((item) => `${item.code || item.method || "-"} - ${item.name || item.payment_name || "-"}`).join("\n") : JSON.stringify(data.response, null, 2));
+        alert(rows.length ? rows.slice(0,40).map(item=>adminNotice(String(item?.code || "-")+" · "+String(item?.name || "-"))).join("\n") : "Metode belum terbaca. Periksa akun merchant Tripay.");
     } catch (error) {
         showError(error, "Gagal mengambil channel Tripay.");
     }
@@ -5661,7 +5725,11 @@ window.showTripayTransactions = async function() {
         const params = new URLSearchParams();
         if (merchantRef) params.set("merchant_ref", merchantRef);
         const data = await api(`/admin/api/provider/tripay/transactions?${params.toString()}`);
-        alert(JSON.stringify(data.response?.data || data.response, null, 2));
+        const result = data.response?.data;
+        const rows = Array.isArray(result) ? result : [result];
+        const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
+            .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
+        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal mengambil transaksi Tripay.");
     }

@@ -512,6 +512,9 @@ function channelAvailability(channel, amount) {
     if (!numericAmount || numericAmount <= 0) {
         return { enabled: true, note: "" };
     }
+    if (channel.amount_ranges?.length && !channel.amount_ranges.some(([lo,hi]) => numericAmount >= lo && (!hi || numericAmount <= hi))) {
+        return {enabled:false, note:"Nominal di luar batas QRIS. Pilih metode lain."};
+    }
     if (min && numericAmount < min) {
         return { enabled: false, note: `Min ${formatCurrency(min)}` };
     }

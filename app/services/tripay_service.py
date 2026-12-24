@@ -397,6 +397,8 @@ async def _tripay_request(
                 "data": None,
             }
 
+        if not isinstance(data, dict):
+            return {"success": False, "message": "Format respons Tripay tidak sesuai", "data": None}
         if response.status_code >= 400 and isinstance(data, dict):
             data["success"] = False
             data.setdefault("message", "Layanan pembayaran sedang tidak tersedia")

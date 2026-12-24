@@ -18,6 +18,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
+from app.core import connections as vault
 from app.core.database import get_engine, init_db
 from app.core.auto_schema import install_auto_schema
 from app.services.google_identity import install_google_schema
@@ -25,7 +26,7 @@ from app.core.security import hash_password
 from app.core.settings import settings
 from app.services.media import UPLOAD_ROOT
 from catalog_schema import (
-    BACKUP_MANIFEST_VERSION, CATALOG_SCHEMA_MIGRATION_ID, CATALOG_SCHEMA_MIGRATION_CHECKSUM,
+    BACKUP_MANIFEST_VERSION,
     preflight_catalog_schema, upgrade_catalog_schema, verify_catalog_schema,
 )
 
@@ -79,7 +80,21 @@ def pg(*args, admin=False, db=None):
     return subprocess.run(args, env=env, check=True, stdout=subprocess.PIPE, text=True).stdout.strip()
 
 
+def verify_accounts(folder, manifest):
+    path = folder / "accounts.bin"
+    if "accounts_sha256" not in manifest:
+        require(not path.exists(), "Arsip akun tidak tercatat")
+        return
+    require(path.is_file() and digest(path) == manifest["accounts_sha256"], "Backup akun rusak")
+    try:
+        data = json.loads(vault.cipher(settings.secret_key).decrypt(path.read_bytes()))
+        require(isinstance(data["accounts"], dict), "Arsip akun tidak valid")
+    except Exception:
+        raise SystemExit("Backup akun tidak terbaca. Periksa SECRET_KEY asli.") from None
+
+
 def restore_check(folder, manifest):
+    verify_accounts(folder, manifest)
     dump, media = folder / "db.dump", folder / "media.tar"
     require(digest(dump) == manifest["sha256"] and digest(media) == manifest["media_sha256"],
             "Checksum backup tidak cocok")
@@ -123,6 +138,9 @@ def backup(preflight=None):
         "dump_tool": "pg_dump", "backup_format": "custom", "pg_dump_version": pg("pg_dump", "--version"),
         "dump_completed_at": now(), "media_sha256": digest(folder / "media.tar"), "images": images,
     }
+    if vault.FILE.is_file():
+        shutil.copyfile(vault.FILE, folder / "accounts.bin")
+        manifest["accounts_sha256"] = digest(folder / "accounts.bin")
     manifest["before_migration"] = bool(preflight)
     if preflight:
         manifest.update(target_fingerprint=preflight["target"]["fingerprint"],
@@ -131,6 +149,10 @@ def backup(preflight=None):
     manifest["restore_verified_at"] = now()
     file = folder / "manifest.json"
     file.write_text(json.dumps(manifest, indent=2) + "\n")
+    if not preflight and os.getenv("LIXAFA_CONNECTIONS") == "1":
+        tmp = vault.receipt().with_name(uuid4().hex)
+        tmp.write_text(manifest["restore_verified_at"])
+        tmp.replace(vault.receipt())
     print(f"Backup dan uji pemulihan berhasil ({folder.name}, {len(images)} gambar)")
     return file
 
@@ -147,7 +169,10 @@ def export_backup():
     folder, manifest = latest_backup()
     restore_check(folder, manifest)
     with tarfile.open(fileobj=sys.stdout.buffer, mode="w|") as archive:
-        for name in ("manifest.json", "db.dump", "media.tar"):
+        names = ["manifest.json", "db.dump", "media.tar"]
+        if "accounts_sha256" in manifest:
+            names.append("accounts.bin")
+        for name in names:
             archive.add(folder / name, arcname=name, recursive=False)
 
 
@@ -155,17 +180,25 @@ def recover_files():
     # Read only an export created by this installation, supplied by the owner.
     with tempfile.TemporaryDirectory(dir=BACKUPS) as staging:
         folder = Path(staging)
-        names = {"manifest.json", "db.dump", "media.tar"}
+        names = {"manifest.json", "db.dump", "media.tar", "accounts.bin"}
         with tarfile.open(fileobj=sys.stdin.buffer, mode="r|") as archive:
             for item in archive:
                 require(item.isfile() and item.name in names, "Format ekspor tidak valid")
                 names.remove(item.name)
                 with archive.extractfile(item) as src, (folder / item.name).open("xb") as dst:
                     shutil.copyfileobj(src, dst)
-        require(not names, "Ekspor tidak lengkap")
+        require(not names - {"accounts.bin"}, "Ekspor tidak lengkap")
         manifest = json.loads((folder / "manifest.json").read_text())
         require(not manifest.get("before_migration"), "Backup lama membutuhkan migrasi terpisah")
         restore_check(folder, manifest)
+        accounts = folder / "accounts.bin"
+        if accounts.is_file():
+            if vault.FILE.exists():
+                require(digest(vault.FILE) == digest(accounts), "Akun lokal berbeda. Pemulihan dibatalkan.")
+            else:
+                with vault.FILE.open("xb") as out:
+                    out.write(accounts.read_bytes())
+                vault.FILE.chmod(0o600)
         with tarfile.open(folder / "media.tar") as media:
             for item in media:
                 require(item.isfile() and item.name in manifest["images"], "Media tidak valid")
@@ -182,7 +215,7 @@ def recover_files():
 
 
 async def recover():
-    require(not settings.accepts_orders and not settings.digiflazz_transaction_send_enabled,
+    require(not settings.checkout_enabled and not settings.digiflazz_transaction_send_enabled,
             "Tutup checkout dan pengiriman supplier sebelum pemulihan")
     async with get_engine().connect() as conn:
         tables = await conn.scalar(text("SELECT count(*) FROM information_schema.tables WHERE table_schema='public'"))
@@ -236,66 +269,15 @@ async def owner():
 
 
 async def check():
-    # Do not hash historical orders on every restart. The immutable marker and
-    # catalog constraints are checked independently of subsequent admin writes.
+    from app.services.readiness import schema, shop
     async with get_engine().connect() as conn:
-        checksum = await conn.scalar(text("SELECT checksum FROM schema_migrations WHERE migration_id=:id"),
-                                     {"id": CATALOG_SCHEMA_MIGRATION_ID})
-        require(checksum == CATALOG_SCHEMA_MIGRATION_CHECKSUM, "Versi migrasi katalog tidak cocok")
-        invalid = await conn.scalar(text("""
-            SELECT count(*) FROM products WHERE catalog_product_id IS NULL OR logical_key IS NULL
-               OR logical_key_version IS NULL OR store_enabled IS DISTINCT FROM active
-        """))
-        require(not invalid, "Identitas dan status produk belum sinkron")
-        duplicate = await conn.scalar(text("""
-            SELECT 1 FROM products GROUP BY LOWER(TRIM(sku)) HAVING COUNT(*)>1 LIMIT 1
-        """))
-        require(not duplicate, "Ada SKU yang sama setelah normalisasi")
-        for query in (
-            "SELECT revision,overhead FROM finance_catalog_snapshot LIMIT 0",
-            "SELECT revision,period,payload FROM finance_policy WHERE revision=0",
-            "SELECT order_id,gateway,merchant_fee FROM finance_quotes LIMIT 0",
-            "SELECT bank_ref,received,fee FROM finance_settlements LIMIT 0",
-            "SELECT sku,price,revision FROM finance_prices LIMIT 0",
-            "SELECT revision, enabled, policy FROM catalog_auto_state WHERE id=1",
-            "SELECT sync_enabled, publish_new FROM catalog_auto_controls WHERE id=1",
-            "SELECT sku, actor FROM catalog_auto_approvals LIMIT 0",
-            "SELECT source_sku, seller, locked_at FROM catalog_order_routes LIMIT 0",
-            "SELECT price, valid_until FROM catalog_auto_listings LIMIT 0",
-            "SELECT decision_key, status FROM catalog_auto_offers LIMIT 0",
-            "SELECT decision_key, approved_price FROM catalog_auto_decisions LIMIT 0",
-            "SELECT provider_outcome, payment_creation_outcome, provider_claim_expires_at, promo_snapshot FROM topup LIMIT 0",
-            "SELECT idempotency_key, balance_after FROM wallet_ledger LIMIT 0",
-            "SELECT reference, merchant_ref, credited_at FROM customer_wallet_deposits LIMIT 0",
-            "SELECT request_state, local_outcome FROM provider_attempts LIMIT 0",
-            "SELECT eligibility_rules, customer_segment FROM promos LIMIT 0",
-        ):
-            await conn.execute(text(query))
-        if settings.accepts_orders:
-            require(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", settings.support_email),
-                    "Siapkan alamat dukungan pelanggan")
-            require(await conn.scalar(text("SELECT COUNT(*) FROM admin WHERE active=1 AND role='owner'")),
-                    "Pemilik aktif belum tersedia")
-            sellable = await conn.scalar(text("""
-                SELECT count(*) FROM products p LEFT JOIN catalog_auto_listings a ON a.sku=p.sku
-                WHERE p.active=1 AND (a.sku IS NULL OR
-                   (:enabled AND a.active=1 AND a.valid_until>CURRENT_TIMESTAMP))
-            """), {"enabled": settings.digiflazz_catalog_price_list_enabled})
-            # A restart after an outage must allow the scheduler to fetch a fresh list.
-            recovering = settings.digiflazz_catalog_price_list_enabled and await conn.scalar(text("""
-                SELECT 1 FROM catalog_auto_state s JOIN catalog_auto_controls c ON c.id=s.id
-                WHERE s.id=1 AND s.enabled=1 AND c.sync_enabled=1 AND s.source_at IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM catalog_auto_listings)
-            """))
-            require(sellable or recovering, "Katalog kosong atau akses harga belum diaktifkan")
-            bad = await conn.scalar(text("""
-                SELECT count(*) FROM products WHERE active=1 AND (
-                    sku IN ('ml_10k','ff_12k','pubg_20k') OR
-                    (COALESCE(product_type,'prepaid')='prepaid' AND
-                     (COALESCE(cost_price,0)<=0 OR COALESCE(price,0)<=cost_price)))
-            """))
-            require(not bad, "Nonaktifkan produk contoh dan periksa HPP serta harga jual")
-            latest_backup()
+        try:
+            await schema(conn)
+            if settings.accepts_orders:
+                await shop(conn, settings, allow_recovery=True)
+                latest_backup()
+        except ValueError as exc:
+            raise SystemExit(str(exc)) from None
     with tempfile.NamedTemporaryFile(dir=UPLOAD_ROOT, suffix=".part"):
         pass
     print("Skema dan media siap. Checkout " + ("aktif" if settings.accepts_orders else "tertutup"))

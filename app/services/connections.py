@@ -68,6 +68,8 @@ async def ensure_idle(conn, provider):
     if vault.orders or await conn.scalar(text("""SELECT 1 FROM topup
         WHERE payment_status IN ('UNPAID','PENDING','PROCESSING')
         OR (payment_status='PAID' AND COALESCE(topup_status,'') NOT IN ('SUCCESS','REFUNDED'))
+        OR (payment_status IN ('CANCELED','CANCELLED') AND NULLIF(payment_reference,'') IS NOT NULL
+            AND COALESCE(refund_status,'') NOT IN ('CANCEL_CONFIRMED','REFUNDED'))
         OR provider_outcome='SENT_UNKNOWN' OR payment_creation_outcome='SENT_UNKNOWN'
         LIMIT 1""")):
         raise HTTPException(409, "Masih ada pesanan terbuka atau belum tuntas. Periksa transaksi dulu.")
@@ -151,6 +153,11 @@ async def manage(request, admin):
                     raise HTTPException(409, "Matikan penjualan dan sinkronisasi katalog, lalu tunggu pengambilan selesai.")
                 new["previous_catalog"] = str(catalog["source_at"])
                 new["paused"] = True
+            if action == "resume":
+                from app.services.readiness import check_release
+                issues = await check_release(conn, settings)
+                if issues:
+                    raise HTTPException(409, "Checkout tetap dijeda. " + " ".join(issues))
             if action == "resume" and "previous_catalog" in new:
                 catalog = await catalog_automation._state(conn, True)
                 if not catalog["source_at"] or new["previous_catalog"] == str(catalog["source_at"]):

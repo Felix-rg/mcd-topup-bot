@@ -1734,9 +1734,12 @@ async def payment_channels() -> Any:
     response = await get_payment_channels()
     channels = _provider_channel_items(response)
     if dana_qris.enabled():
+        ranges = [[settings.dana_minimum, settings.dana_maximum]]
+        ranges.extend([r["minimum_amount"], r["maximum_amount"]] for r in channels if r["code"] == "QRIS" and r["active"])
         channels = [item for item in channels if item.get("code")!="QRIS"]
         channels.insert(0,dict(code="QRIS",name="QRIS",group="QRIS",icon_url="",active=True,maintenance=False,
-                               minimum_amount=settings.dana_minimum,maximum_amount=settings.dana_maximum,raw={}))
+                               minimum_amount=min(a for a,b in ranges),maximum_amount=0 if any(not b for a,b in ranges) else max(b for a,b in ranges),
+                               amount_ranges=ranges,raw={}))
     if not channels:
         return JSONResponse(
             status_code=503,

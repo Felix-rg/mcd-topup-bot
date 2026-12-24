@@ -84,7 +84,10 @@ async def request(path, body):
     async with httpx.AsyncClient(timeout=8, follow_redirects=False) as client:
         response = await client.post(host + path, content=raw, headers=headers)
         response.raise_for_status()
-        return response.json()
+        data = response.json()
+        if not isinstance(data, dict):
+            raise ValueError("Respons DANA tidak sesuai format")
+        return data
 
 
 def render(value, amount):
@@ -181,7 +184,7 @@ async def query(oid, ref, amount):
         or (ref and ref != oid and data.get("originalReferenceNo") != ref)
     ):
         return {}
-    status = {"00": "PAID", "01": "UNPAID", "05": "FAILED"}.get(
+    status = {"00": "PAID", "01": "UNPAID", "02": "PAID", "05": "FAILED", "07": "FAILED"}.get(
         data.get("latestTransactionStatus"), ""
     )
     if status == "PAID":

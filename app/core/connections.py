@@ -1,4 +1,4 @@
-"""One encrypted snapshot shared by the single VPS worker and read-only ops."""
+"""One encrypted snapshot shared by the single VPS worker and VPS operations."""
 import asyncio
 import base64
 import json
@@ -20,6 +20,10 @@ FILE = Path("/srv/connections/accounts.bin")
 lock = asyncio.Lock()
 orders = 0
 state = {"revision": 0, "accounts": {}, "paused": False}
+
+
+def receipt():
+    return FILE.parent / "last-backup"
 
 
 def cipher(secret):

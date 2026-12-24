@@ -134,7 +134,7 @@ Jalankan satu worker aplikasi sesuai Compose bawaan. Akses **API & Pemasok** seb
 
 ### Cadangan akun
 
-Volume Docker `connections` menyimpan akun terenkripsi, status lepas dan jeda. Aplikasi membaca volume ini saat startup. Cadangan database dan media tidak mencakup volume akun. Setelah perubahan, salin berkas terenkripsi lewat terminal VPS dan simpan di luar server terpisah dari kunci.
+Volume Docker `connections` menyimpan akun terenkripsi, status lepas dan jeda. Aplikasi membaca volume ini saat startup. Backup baru menyertakan accounts.bin jika tersedia. Verifikasi memeriksa checksum dan dekripsi dengan SECRET_KEY asli. Arsip lama tanpa akun tetap diterima. Simpan ekspor di luar server, terpisah dari kunci. Untuk membuat salinan akun tambahan, gunakan perintah berikut.
 
 ```bash
 umask 077

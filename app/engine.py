@@ -423,7 +423,7 @@ async def reconcile_payment_engine() -> None:
                     (NULLIF(payment_reference, '') IS NOT NULL OR payment_creation_outcome='SENT_UNKNOWN') AND
                     payment_status IN ('CANCELED', 'CANCELLED')
                     AND COALESCE(topup_status, '')='FAILED'
-                    AND COALESCE(refund_status, '') != 'PAYMENT_RECEIVED_AFTER_CANCEL'
+                    AND COALESCE(refund_status, '') NOT IN ('PAYMENT_RECEIVED_AFTER_CANCEL','CANCEL_CONFIRMED','REFUNDED')
                )
             ORDER BY COALESCE(payment_last_check_at, created_at) ASC
             LIMIT 50
@@ -635,6 +635,16 @@ async def reconcile_payment_engine() -> None:
                         )
                 print(f"OK Order {order_id} PAID dari rekonsiliasi pembayaran.")
             elif status in {"EXPIRED", "FAILED", "REFUND"}:
+                if str(_payment_status).upper() in {"CANCELED", "CANCELLED"}:
+                    if (payment_reference and tripay_data.get("reference") == payment_reference
+                            and str(tripay_data.get("merchant_ref")) == str(order_id)
+                            and response.get("success") is not False):
+                        await db_execute("""
+                            UPDATE topup SET refund_status='CANCEL_CONFIRMED', payment_last_check_at=CURRENT_TIMESTAMP
+                            WHERE id=:id AND payment_reference=:ref AND payment_status IN ('CANCELED','CANCELLED')
+                              AND COALESCE(refund_status,'') IN ('','NONE')
+                        """, {"id":order_id, "ref":payment_reference})
+                    continue
                 updated = await db_execute_rowcount(
                     """
                     UPDATE topup

@@ -84,7 +84,7 @@ services:
     volumes:
       - media:/srv/lixafa/web/uploads/admin
       - backups:/backups
-      - connections:/srv/connections:ro
+      - connections:/srv/connections
 
 volumes:
   database:

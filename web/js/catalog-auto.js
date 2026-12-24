@@ -106,10 +106,13 @@ window.loadAutoCatalog = async function (root, owner) {
             <button data-action="reload">Muat ulang</button>
             ${owner ? `<button data-action="refresh" class="ca-primary" ${!data.available || data.busy || cooling ? "disabled" : ""}>${data.busy ? "Mengambil…" : "Ambil harga"}</button>` : ""}
         </header>
+        ${data.error ? `<div class="ca-note" role="alert"><strong>Harga belum diperbarui</strong><p>${esc(adminNotice(data.error))}</p>
+            <span>${data.source_at ? "Data terakhir tetap tersimpan." : "Belum ada harga tersimpan."} ${cooling ? "Coba lagi "+date(data.next_fetch)+"." : ""}</span>
+            ${hasPermission("api:monitor") ? '<button type="button" onclick="loadApiMonitor()">Periksa API</button>' : ""}</div>` : ""}
         ${controls()}
         <p>Terakhir diambil ${date(data.source_at)}${data.next_fetch ? " · "+(data.sync_enabled ? "Jadwal berikutnya " : "Bisa diambil lagi ")+ date(data.next_fetch) : ""}${data.valid_until ? " · Harga berlaku sampai "+date(data.valid_until) : ""}</p>
         ${!data.available ? '<p class="ca-note">Akses harga belum aktif di server. Aktifkan DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED untuk membaca daftar akun buyer.</p>' : ""}
-        ${data.error || data.stale ? `<p class="ca-note" role="alert">${esc(data.error)} ${data.stale ? "Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang." : ""}</p>` : ""}
+        ${data.stale ? '<p class="ca-note">Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang.</p>' : ""}
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
         <div class="ca-guide">
@@ -162,6 +165,10 @@ window.loadAutoCatalog = async function (root, owner) {
         root.inert = true;
         root.setAttribute("aria-busy","true");
         try {
+            if (action === "refresh") {
+                const trigger = root.querySelector('[data-action="refresh"]');
+                if (trigger) trigger.textContent = "Mengambil…";
+            }
             if (action) await api(endpoint + "/" + action, {
                 method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body || {}),
             });
@@ -173,7 +180,26 @@ window.loadAutoCatalog = async function (root, owner) {
             render();
         } catch (err) {
             if (!data) root.innerHTML = '<p>Gagal memuat katalog otomatis.</p><button data-action="reload">Coba lagi</button>';
-            showError(err, "Katalog gagal diperbarui.");
+            if (action === "refresh") {
+                try {
+                    const current = await api(endpoint + "?" + new URLSearchParams({q,status,page}));
+                    if (Array.isArray(current?.items) && current.summary) {
+                        data = current;
+                        render();
+                        if (data.error || data.busy) return;
+                    }
+                } catch { /* Keep the previous table when the tunnel is unavailable. */ }
+                const trigger = root.querySelector('[data-action="refresh"]');
+                if (trigger) trigger.textContent = "Ambil harga";
+            }
+            const note = document.createElement("div");
+            note.className = "ca-note";
+            note.dataset.failure = "1";
+            note.setAttribute("role","alert");
+            note.textContent = adminNotice(err.message,err.status);
+            root.querySelector("[data-failure]")?.remove();
+            root.prepend(note);
+            note.scrollIntoView({block:"nearest"});
         } finally {
             root.inert = false;
             root.removeAttribute("aria-busy");

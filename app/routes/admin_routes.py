@@ -2248,6 +2248,18 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
         from app.services.provider_profiles import public_profiles
         provider_payload["connection_state"]["profiles"] = public_profiles(connections.state)
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
+    try:
+        backup_at = connections.receipt().read_text().strip()
+        datetime.fromisoformat(backup_at)
+    except (OSError, ValueError):
+        backup_at = None
+    provider_payload["checks"] = {
+        "backup_at":backup_at,
+        "catalog_enabled":settings.digiflazz_catalog_price_list_enabled,
+        "send":settings.digiflazz_transaction_send_enabled,
+        "poll":settings.digiflazz_transaction_status_enabled,
+        "limited":bool(settings.checkout_allowed_ips),
+    }
     payment_rows = await db_query(
         "SELECT COALESCE(payment_status, 'UNKNOWN'), COUNT(*) FROM topup GROUP BY COALESCE(payment_status, 'UNKNOWN')"
     )
@@ -2284,17 +2296,26 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
 
     app_base_url = settings.app_base_url.rstrip("/")
     balance_allowed = await digiflazz_operation_allowed(DIGIFLAZZ_CAPABILITY_BALANCE_WATCH)
-    balance_response = (
-        await get_digiflazz_balance()
-        if balance_allowed
-        else {"data": {"message": "Pemeriksaan saldo Digiflazz belum diizinkan"}}
-    )
+    try:
+        balance_response = await get_digiflazz_balance() if balance_allowed else {}
+    except Exception:
+        balance_response = {}
     balance_data = balance_response.get("data") if isinstance(balance_response, dict) else {}
     if not isinstance(balance_data, dict):
         balance_data = {}
-    channel_response = await get_payment_channels()
+    try:
+        channel_response = await get_payment_channels()
+    except Exception:
+        channel_response = {}
     channel_data = channel_response.get("data") if isinstance(channel_response, dict) else []
-    channel_count = len(channel_data) if isinstance(channel_data, list) else 0
+    if isinstance(channel_data, dict):
+        channel_data = channel_data.get("data") or channel_data.get("channels")
+    channel_ok = isinstance(channel_response, dict) and channel_response.get("success") is True and isinstance(channel_data, list)
+    channel_count = sum(1 for r in channel_data if isinstance(r, dict) and r.get("code")
+                        and str(r.get("active")).lower() in ("true","1","active","yes")
+                        and str(r.get("maintenance")).lower() not in ("true","1","yes","enabled","active")
+                        and str(r.get("status")).lower() not in ("maintenance","down","inactive","disabled","unavailable")) if channel_ok else 0
+    balance_ok = balance_allowed and bool(re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", str(balance_data.get("deposit"))))
     low_balance_threshold = _float_value(runtime_settings.get("digiflazz_low_balance_threshold") or 50000)
     digiflazz_deposit = _float_value(balance_data.get("deposit"))
     last_product_sync_rows = await db_query(
@@ -2315,14 +2336,16 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
         "callback_url": f"{app_base_url}/callback",
         "provider_live": {
             "digiflazz_balance": {
-                "deposit": digiflazz_deposit,
-                "message": balance_data.get("message") or "",
-                "low_balance": bool(digiflazz_deposit and digiflazz_deposit < low_balance_threshold),
+                "deposit": digiflazz_deposit if balance_ok else None,
+                "verified": balance_ok,
+                "message": "Saldo buyer terbaca" if balance_ok else ("Periksa kredensial dan koneksi" if balance_allowed else "Izin baca saldo belum aktif"),
+                "low_balance": balance_ok and (digiflazz_deposit == 0 or digiflazz_deposit < low_balance_threshold),
                 "threshold": low_balance_threshold,
             },
             "tripay_channels": {
                 "count": channel_count,
-                "message": channel_response.get("message") if isinstance(channel_response, dict) else "",
+                "verified": channel_ok,
+                "message": "Metode aktif terbaca" if channel_count else ("Belum ada metode aktif" if channel_ok else "Belum terbaca. Periksa akun merchant"),
             },
             "digiflazz_product_sync": last_product_sync,
         },

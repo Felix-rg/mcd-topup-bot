@@ -1386,3 +1386,13 @@ body {
 .ab-box pre {background:#090b0e;border-radius:10px;padding:14px;margin-top:12px;color:#a0edd1;overflow-wrap:anywhere;white-space:pre-wrap}
 .ab-box textarea {font:14px/1.45 monospace}
 @media(max-width:680px){.ab-pair,.ab-map{grid-template-columns:minmax(0,1fr)}.ab-box .btn{margin:4px 0;width:100%}}
+
+.lh-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:12px;margin:0 0 22px}
+.lh-grid article{padding:16px;border:1px solid #ffffff20;border-radius:15px;background:#171717;overflow-wrap:anywhere}
+.lh-grid small,.lh-grid span{display:block;color:#c7c4bc;font-size:.83rem}
+.lh-grid strong{display:block;color:#f2efe6;font-size:1.04rem;margin:6px 0}
+.lh-grid .lh-warn strong{color:#f4c769}
+.lh-grid .lh-good strong{color:#89e1bb}
+.lh-guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:16px;margin-top:16px}
+.lh-guide section{padding:14px 16px;border-left:2px solid #a68441;background:#ffffff05;font-size:.9rem}
+.lh-guide a,.lh-guide h6{color:#ffda8a}
