@@ -17,6 +17,10 @@ window.apiBuilder = (() => {
     <input class="form-control" aria-label="Nama parameter API" value="${esc(key)}" placeholder="order_id">
     <select class="form-select" aria-label="Nilai dari LIXAFA">${opts({reference:"ID pesanan",amount:"Nominal",sku:"SKU",customer:"Tujuan",method:"Metode",callback:"Callback"},source)}</select>
     <button type="button" class="btn btn-outline-danger btn-sm" data-ab="remove">Hapus</button></div>`;
+  const extra = (name="X-Merchant-ID",key="") => `<div class="ab-pair" data-extra>
+    <label>Header API<input class="form-control" data-header value="${esc(name)}" placeholder="X-Merchant-ID"></label>
+    <label>Kredensial<select class="form-select" data-extra-ref><option value="${esc(key)}">${esc(key||"Pilih kunci")}</option></select></label>
+    <button type="button" class="btn btn-sm btn-outline-danger" data-ab="drop-header">Hapus</button></div>`;
   function editor(op, saved, base) {
     const [title, path, fields] = examples[op];
     const readable = ["catalog","fees","balance"].includes(op);
@@ -25,7 +29,7 @@ window.apiBuilder = (() => {
     const plan = saved || {method:readable?"GET":"POST",path,auth:"none",key:"",
       params:readable?{}:op==="invoice"?{order_id:"reference",amount:"amount"}:op==="order"?{sku:"sku",destination:"customer"}:{order_id:"reference"},
       mapping:Object.fromEntries(Object.keys(fields).map(k=>[k,"data."+(array?"0.":"")+k]))};
-    return `<details data-destination="${saved?esc(base.replace(/\/+$/,"")+saved.path):""}" data-op="${op}" ${saved?"open":""}>
+    return `<details data-destination="${saved?esc(base.replace(/\/+$/,"")+saved.path):""}" data-op="${op}">
       <summary>${title} · ${saved?"Tersimpan":"Contoh"}</summary>
       <label><input type="checkbox" data-include ${saved?"checked":""}> Simpan konfigurasi ini bersama profil</label>
       <h6>1 · Alamat dan akses</h6>
@@ -37,6 +41,9 @@ window.apiBuilder = (() => {
         <label>Autentikasi<select class="form-select" data-auth>${opts({none:"Tanpa kunci",bearer:"Bearer token","api-key":"X-API-Key"},plan.auth)}</select></label>
         <label ${plan.auth==="none"?"hidden":""}>Kolom kredensial<select class="form-select" data-keyref><option value="${esc(plan.key)}">${esc(plan.key||"Pilih kunci")}</option></select></label>
       </div>
+      <div data-extra-list>${Object.entries(plan.headers||{}).map(([name,key])=>extra(name,key)).join("")}</div>
+      <button class="btn btn-sm btn-outline-warning" type="button" data-ab="header">+ Header kredensial</button>
+      <p class="mt-2 small">Contoh X-Merchant-ID atau X-Client-Key. Buat dulu kolom kredensial di profil, lalu pilih namanya di sini. Maksimal 6 header tambahan.</p>
       <h6>2 · Parameter request</h6>
       <div data-params>${Object.entries(plan.params).map(([k,v])=>param(k,v)).join("")}</div>
       <button class="btn btn-sm btn-outline-warning" type="button" data-ab="add">+ Parameter</button>
@@ -61,7 +68,9 @@ window.apiBuilder = (() => {
     const keys = Array.from(el.closest("form").querySelectorAll("[data-key]"),i=>i.value.trim()).filter(Boolean);
     const ref = get(el,"keyref");
     ref.closest("label").hidden = get(el,"auth").value==="none";
-    ref.innerHTML = opts(Object.fromEntries([["","Pilih kunci"],...keys.map(k=>[k,k])]),ref.value);
+    for(const select of el.querySelectorAll("[data-keyref],[data-extra-ref]")) {
+      select.innerHTML=opts(Object.fromEntries([["","Pilih kunci"],...keys.map(k=>[k,k])]),select.value);
+    }
     const values=Object.create(null);
     function walk(v,path,depth) {
       if(depth>12 || Object.keys(values).length>=150) return;
@@ -80,7 +89,10 @@ window.apiBuilder = (() => {
     const auth=get(el,"auth").value;
     const key=auth==="none"?"":get(el,"keyref").value;
     if(auth!=="none"&&!key) throw Error("Tambahkan kolom kredensial dan pilih kunci.");
-    return {method:get(el,"method").value,path:get(el,"path").value.trim(),auth,key,params:Object.fromEntries(params),
+    const headers=Array.from(el.querySelectorAll("[data-extra]"),r=>[get(r,"header").value.trim(),get(r,"extra-ref").value]);
+    if(headers.some(([name,value])=>!name||!value)||new Set(headers.map(([k])=>k.toLowerCase())).size!==headers.length)
+      throw Error("Isi nama header yang berbeda dan pilih kredensialnya.");
+    return {method:get(el,"method").value,path:get(el,"path").value.trim(),auth,key,headers:Object.fromEntries(headers),params:Object.fromEntries(params),
       mapping:Object.fromEntries(Array.from(el.querySelectorAll("[data-output]"),i=>[i.dataset.output,i.value.trim()]))};
   }
   function collect(form){
@@ -101,9 +113,14 @@ window.apiBuilder = (() => {
     const url=get(el.closest("form"),"url").value.replace(/\/+$/,"")||"https://example.invalid";
     const header = plan.auth==="none"?"":plan.auth==="bearer"?"Authorization: Bearer ••••":"X-API-Key: ••••";
     const query = plan.method==="GET" && Object.keys(values).length?"?"+new URLSearchParams(values):"";
-    return ["Simulasi lokal",plan.method+" "+url+plan.path+query,header,plan.method==="POST"?JSON.stringify(values,null,2):"","Hasil pemetaan",JSON.stringify(mapped,null,2)].filter(Boolean).join("\n");
+    return ["Simulasi lokal",plan.method+" "+url+plan.path+query,header,...Object.keys(plan.headers).map(name=>name+": ••••"),plan.method==="POST"?JSON.stringify(values,null,2):"","Hasil pemetaan",JSON.stringify(mapped,null,2)].filter(Boolean).join("\n");
   }
-  document.addEventListener("toggle",e=>{if(e.target.matches?.("[data-op]")&&e.target.open)prepare(e.target);},true);
+  document.addEventListener("toggle",e=>{
+    if(e.target.matches?.("[data-op]")&&e.target.open){
+      for(const other of e.target.parentElement.querySelectorAll("[data-op][open]"))if(other!==e.target)other.open=false;
+      prepare(e.target);
+    }
+  },true);
   document.addEventListener("input",e=>{
     const el=e.target.closest("[data-op]");
     if(el)el.querySelector("pre").hidden=true;
@@ -118,6 +135,11 @@ window.apiBuilder = (() => {
     if(!action)return;
     const el=e.target.closest("[data-op]"), f=el.closest("form"), out=el.querySelector("pre");
     out.hidden=true;
+    if(action==="header"){
+      if(el.querySelectorAll("[data-extra]").length>=6){out.hidden=false;out.textContent="Maksimal 6 header tambahan.";return;}
+      get(el,"extra-list").insertAdjacentHTML("beforeend",extra());prepare(el);return;
+    }
+    if(action==="drop-header")return e.target.closest("[data-extra]").remove();
     if(action==="add")return get(el,"params").insertAdjacentHTML("beforeend",param());
     if(action==="remove")return e.target.closest("[data-param]").remove();
     out.hidden=false;

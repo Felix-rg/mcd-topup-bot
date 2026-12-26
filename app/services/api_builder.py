@@ -29,7 +29,7 @@ def validate(plans, kind, fields):
     allowed = {"fees", "invoice", "status"} if kind == "payment" else {"balance", "catalog", "order", "status"}
     for op, plan in plans.items():
         require(op in allowed and isinstance(plan, dict))
-        require(set(plan) == {"path", "method", "auth", "key", "params", "mapping"})
+        require(set(plan) - {"headers"} == {"path", "method", "auth", "key", "params", "mapping"})
         path = plan["path"]
         require(isinstance(path, str) and re.fullmatch(r"/[a-zA-Z0-9_./-]{0,200}", path)
                 and "//" not in path and ".." not in path, "Gunakan path seperti /v1/products.")
@@ -37,6 +37,13 @@ def validate(plans, kind, fields):
         key = plan["key"]
         require(isinstance(key, str) and (key == "" if plan["auth"] == "none" else key in fields),
                 "Pilih kredensial yang masih ada di profil.")
+        headers = plan.get("headers", {})
+        require(isinstance(headers, dict) and len(headers) <= 6)
+        for header, field in headers.items():
+            require(re.fullmatch(r"X-(?:Merchant|Client|Partner|Store|Channel|Account|App|Project|Access|Api|Tenant|Device)-(?:ID|Code|Key|Token|Secret)",header,re.I)
+                    and header.lower() != "x-api-key" and isinstance(field,str) and field in fields,
+                    "Pilih header tambahan dan kredensial yang tersedia.")
+        require(len(set(h.lower() for h in headers)) == len(headers), "Header tidak boleh ganda.")
         params = plan["params"]
         require(isinstance(params, dict) and len(params) <= 20)
         for k, v in params.items():
@@ -86,6 +93,10 @@ async def read(profile, op):
             headers["Authorization"] = "Bearer " + key
         else:
             headers["X-API-Key"] = key
+    for name, ref in plan.get("headers", {}).items():
+        value = profile["fields"][ref]
+        require(value.isascii() and value.isprintable() and len(value)<=2048, "Kredensial header tidak valid.")
+        headers[name] = value
     try:
         async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=8) as client:
             async with client.stream("GET", url, headers=headers) as response:
@@ -99,4 +110,7 @@ async def read(profile, op):
         body = json.loads(raw)
     except (httpx.HTTPError, ValueError, RecursionError):
         raise HTTPException(502, "API tidak mengembalikan JSON yang sesuai dalam batas 1 MB.") from None
-    return extract(body, plan["mapping"], key)
+    result = extract(body, plan["mapping"], key)
+    for ref in plan.get("headers", {}).values():
+        require(not any(profile["fields"][ref] in str(v) for v in result.values()), "Respons memuat kredensial.")
+    return result

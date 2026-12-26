@@ -154,3 +154,9 @@
 #autoCatalog .ca-pending { background:#473718; color:#ffda8b; }
 #autoCatalog .ca-guide strong { display:block; }
 #autoCatalog .ca-guide button { margin-top:10px; }
+.ca-why{margin:14px 0;padding:14px;border:1px solid #745925;border-radius:14px;background:#252114}
+.ca-why summary{cursor:pointer;font-weight:700;color:#ffda8a}
+.ca-why div{margin:12px 0;line-height:1.5}
+.ca-why small,.ca-example{display:block;color:#d9d6ce}
+.ca-example{margin:10px 0;font-size:.9rem}
+.ca-example.ca-high{color:#ffc184;font-weight:700}

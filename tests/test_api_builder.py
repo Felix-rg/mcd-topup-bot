@@ -27,6 +27,7 @@ def test_builder_roundtrip():
 
 
 @pytest.mark.parametrize("change", [dict(method="DELETE"),dict(key="unknown"),dict(path="//bad"),
+    dict(headers={"Host":"secret"}),dict(headers={"X-Merchant-ID":"unknown"}),dict(headers={"X-Client-ID":"secret","x-client-id":"secret"}),
     dict(path="/../bad"),dict(params={"sku":"script"}),dict(mapping={"balance":"data()"}),dict(raw="anything")])
 def test_reject(change):
     data=profile()
@@ -37,11 +38,15 @@ def test_reject(change):
 
 def test_approved_read_only(monkeypatch):
     data=profile()
+    data["fields"]["merchant"]="mer-abc"
+    data["plans"]["balance"]["headers"]={"X-Merchant-ID":"merchant"}
+    modify({},data)
     client=AsyncMock()
     called=[]
     async def chunks():
         yield b'{"data":[{"amount":123}]}'
     def stream(method,url,headers):
+        assert headers["X-Merchant-ID"]=="mer-abc"
         called.append((method,url,headers["Authorization"]))
         ctx=AsyncMock()
         ctx.__aenter__.return_value=SimpleNamespace(status_code=200,headers={},aiter_raw=chunks)

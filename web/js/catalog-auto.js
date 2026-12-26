@@ -14,17 +14,41 @@ window.loadAutoCatalog = async function (root, owner) {
 
     function rulePanel(category) {
         const rule = data.policy.rules.find(r => r.category === category);
-        return `<fieldset><legend><label><input name="${category}" type="checkbox" ${rule ? "checked" : ""}> ${category}</label></legend>
+        return `<fieldset data-category="${category}"><legend><label><input name="${category}" type="checkbox" ${rule ? "checked" : ""}> ${category}</label></legend>
             <div class="ca-tags">${data.brands[category].map(brand => `<label>
                 <input type="checkbox" name="${category}-brands" value="${esc(brand)}"
                     ${!rule?.brands.length || rule.brands.includes(brand) ? "checked" : ""}> ${esc(brand)}</label>`).join("")}</div>
             <div class="ca-fields">
-                ${field(category+"-percent", "Margin (%)", rule?.percent ?? 5, 0, 500, "any")}
+                ${field(category+"-percent", "Markup (%)", rule?.percent ?? 5, 0, 500, "any")}
                 ${field(category+"-minimum", "Laba min. (Rp)", rule?.minimum ?? 1500, 1, 10000000)}
                 ${field(category+"-round_to", "Pembulatan (Rp)", rule?.round_to ?? 100, 1, 100000)}
-            </div></fieldset>`;
+            </div><output class="ca-example"></output></fieldset>`;
     }
 
+    function estimates() {
+        for (const box of root.querySelectorAll("[data-category]")) {
+            const num = suffix => Number(box.querySelector('[name="'+box.dataset.category+suffix+'"]').value);
+            const pct=num("-percent"), step=num("-round_to"), min=num("-minimum");
+            const cost=10000;
+            const price=Math.ceil((cost+Math.max(Math.ceil(cost*pct/100),min))/step)*step;
+            const out=box.querySelector("output");
+            out.classList.toggle("ca-high",pct>=100);
+            out.textContent=step>0 ? (pct>=100?"Cek kembali markup tinggi. ":"")+"Modal Rp10.000 → "+rupiah(price)+" sebelum Smart Pricing." : "Isi pembulatan minimal Rp1.";
+        }
+    }
+    root.oninput = e => {if(e.target.closest("[data-category]"))estimates();};
+    function exclusions(s) {
+        const reasons=Object.entries(s.exclusions || {});
+        if (!s.excluded) return "";
+        const help = reason => reason.includes("kategori") ? "Katalog otomatis mendukung Games dan Pulsa. Paket data dan TV tidak termasuk." :
+          reason.includes("buyer") ? "Periksa status produk di akun buyer." :
+          reason.includes("pemasok") ? "Cek status di Digiflazz atau pilih pemasok lain." :
+          reason.includes("gangguan") ? "Tunggu jam gangguan berakhir." :
+          reason.includes("jadwal") ? "Periksa format jam mulai dan selesai pada baris produk." : "Lihat alasan di tiap produk.";
+        return `<details class="ca-why" ${!s.selected?"open":""}><summary>${s.excluded} penawaran disisihkan · lihat penyebab</summary>
+        ${reasons.map(([reason,n])=>`<div><b>${Number(n)} × ${esc(reason)}</b><small>${help(reason)}</small></div>`).join("") || "<p>Ringkasan muncul setelah penghitungan berikutnya.</p>"}
+        <button type="button" data-action="excluded">Lihat yang disisihkan</button></details>`;
+    }
     function settings() {
         const p = data.policy;
         return `<details class="ca-config"><summary>Atur kategori, harga dan pemasok</summary>
@@ -71,6 +95,7 @@ window.loadAutoCatalog = async function (root, owner) {
             </div>
             <div><span class="ca-status ca-${item.status}">${labels[item.status]}</span>
                 <small>${item.status === "selected" ? item.alternatives+" cadangan" : esc(item.reason)}</small>
+                ${/jadwal|gangguan/i.test(item.reason) ? `<small>Jadwal WIB · ${esc(raw.start_cut_off || "kosong")} – ${esc(raw.end_cut_off || "kosong")}</small>` : ""}
                 <div class="ca-row">${controls}</div>
             </div>
         </article>`;
@@ -115,6 +140,7 @@ window.loadAutoCatalog = async function (root, owner) {
         ${data.stale ? '<p class="ca-note">Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang.</p>' : ""}
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
+        ${exclusions(s)}
         <div class="ca-guide">
             <strong>${!data.available ? "Akses harga belum aktif" : data.busy ? "Mengambil penawaran…" : !data.source_at || data.stale ? "Ambil harga terbaru untuk mulai" :
                 !s.selected && s.pending ? "Setujui produk atau aktifkan publikasi otomatis" :
@@ -139,6 +165,7 @@ window.loadAutoCatalog = async function (root, owner) {
             <button data-action="prev" ${page <= 1 ? "disabled" : ""}>Sebelumnya</button>
             <button data-action="next" ${page >= pages ? "disabled" : ""}>Berikutnya</button>
         </footer>`;
+        estimates();
         if (cooling && owner && data.available && !data.busy) {
             const refresh = root.querySelector('[data-action="refresh"]');
             setTimeout(() => { if (refresh.isConnected) refresh.disabled = false; }, Date.parse(data.next_fetch)-Date.now()+1000);
@@ -218,6 +245,7 @@ window.loadAutoCatalog = async function (root, owner) {
         } else if (owner && e.target.id === "ca-rules") {
             try {
                 const policy = readPolicy(e.target);
+                if (policy.rules.some(r=>r.percent>=100) && !confirm("Markup mencapai 100% atau lebih. Periksa contoh harga. Tetap simpan?")) return;
                 if (!data.enabled || confirm("Terapkan aturan baru ke produk yang sedang dijual?"))
                     void load("change",{action:"policy",revision:data.revision,policy});
             } catch (err) { showError(err,"Periksa aturan harga."); }
@@ -233,8 +261,8 @@ window.loadAutoCatalog = async function (root, owner) {
             if (action !== "reload") root.querySelector("#ca-filter").scrollIntoView({block:"start"});
             return;
         }
-        if (action === "pending") {
-            q = ""; page = 1; status = "pending";
+        if (action === "pending" || action === "excluded") {
+            q = ""; page = 1; status = action;
             void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
             return;
         }

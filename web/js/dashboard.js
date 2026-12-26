@@ -1481,7 +1481,7 @@ window.loadCatalog = async function() {
     const expanded = byId("manualPanel")?.open;
     wrapper.style.display = "block";
     wrapper.innerHTML = `<section id="autoCatalog" aria-label="Katalog otomatis"></section>
-        <details id="manualPanel"><summary>Riwayat dan pemetaan manual</summary><div id="manualCatalog"></div></details>`;
+        <details id="manualPanel"><summary>Riwayat dan pemetaan manual · terpisah dari sinkronisasi otomatis</summary><p>Hasil pratinjau lama di sini tidak menunjukkan status pengambilan terbaru. Cek waktu terakhir di Kontrol katalog.</p><div id="manualCatalog"></div></details>`;
     void window.loadAutoCatalog(byId("autoCatalog"), currentAdmin?.role === "owner" && hasPermission("catalog:apply"));
     const panel = byId("manualPanel");
     panel.addEventListener("toggle", () => {
@@ -5378,7 +5378,7 @@ function profileManager(config, password, blocked) {
         const connected = p && adapter !== "custom";
         const title = kind === "payment" ? "Tambah payment gateway" : "Tambah pemasok";
         const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : Object.keys(p?.plans||{}).length ? "API dikonfigurasi · tanpa checkout" : "Belum diatur";
-        return `<details class="border rounded p-3 my-2">
+        return `<details name="lf-provider-profile" class="border rounded p-3 my-2">
           <summary class="fw-bold">${p ? escapeHtml(p.name)+" · "+state : "+ "+title}</summary>
           <form method="post" autocomplete="off" data-kind="${kind}" data-id="${p?.id || ""}" data-revision="${config.revision}" onsubmit="return submitProfile(event)">
           <label class="d-block mt-2">Nama profil<input class="form-control" data-name maxlength="80" value="${escapeHtml(p?.name)}" placeholder="Misalnya akun utama" ${edits?"":"readonly"}></label>
@@ -5394,12 +5394,22 @@ function profileManager(config, password, blocked) {
           ${p ? `<button type="submit" class="btn btn-outline-danger" value="${edits?"delete_profile":"detach_profile"}" ${!edits&&blocked?"disabled":""}>${edits?"Hapus profil":"Lepas akun"}</button>` : ""}
           </div><div role="status"></div></form></details>`;
     };
-    return ["payment","supplier"].map(kind=>{
+    return `<div class="lf-provider-tabs"><button type="button" class="btn btn-warning" data-kind-tab="payment">Payment gateway</button> <button type="button" class="btn btn-outline-warning" data-kind-tab="supplier">Pemasok produk</button></div>`+["payment","supplier"].map(kind=>{
         const rows = profiles.filter(p=>p.kind===kind);
-        return `<h6 class="mt-4">${kind==="payment"?"Payment gateway":"Pemasok produk"} (${rows.length})</h6>
-          ${render(kind)}${rows.map(p=>render(kind,p)).join("")}`;
+        return `<div data-kind-panel="${kind}" ${kind==="supplier"?"hidden":""}><h6 class="mt-4">${kind==="payment"?"Payment gateway":"Pemasok produk"} (${rows.length})</h6>
+          ${render(kind)}${rows.map(p=>render(kind,p)).join("")}</div>`;
     }).join("");
 }
+document.addEventListener("click",event=>{
+    const tab=event.target.closest("[data-kind-tab]");
+    if(!tab)return;
+    const root=tab.closest("section");
+    root.querySelectorAll("[data-kind-panel]").forEach(panel=>panel.hidden=panel.dataset.kindPanel!==tab.dataset.kindTab);
+    root.querySelectorAll("[data-kind-tab]").forEach(button=>{
+        button.classList.toggle("btn-warning",button===tab);
+        button.classList.toggle("btn-outline-warning",button!==tab);
+    });
+});
 window.submitProfile = function(event) {
     event.preventDefault();
     const f = event.target, action = event.submitter?.value;

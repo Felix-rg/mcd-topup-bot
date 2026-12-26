@@ -81,6 +81,8 @@ def test_same_buyer_sku_manual_exclusion_and_cutoff():
     assert seconds == 25 * 60
     assert cutoff("23:45", "00:15", NOW.replace(hour=17, minute=15))[0]
     assert cutoff("00:00", "00:00", NOW) == (True, None)
+    assert cutoff("23:45:30", "0:15:00", NOW) == (False, 1500)
+    assert cutoff("24:23", "0:10", NOW) == (False, None)
 
 
 def test_supplier_priority_quality_and_price_cap():

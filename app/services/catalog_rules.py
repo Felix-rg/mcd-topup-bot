@@ -85,15 +85,21 @@ def cutoff(start: str, end: str, now: datetime):
     start, end = clean(start), clean(end)
     if not start and not end:
         return True, None
-    if not all(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", x) for x in (start, end)):
+    def seconds(value):
+        if not re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?", value):
+            return None
+        h, m, *rest = map(int, value.split(":"))
+        return h * 3600 + m * 60 + (rest[0] if rest else 0)
+
+    a, b = seconds(start), seconds(end)
+    if a is None or b is None:
         return False, None
-    a, b = (int(x[:2]) * 60 + int(x[3:]) for x in (start, end))
     if a == b:
         return True, None
     local = now.astimezone(WIB)
-    minute = local.hour * 60 + local.minute
-    closed = a <= minute < b if a < b else minute >= a or minute < b
-    return not closed, ((b if closed else a) - minute) % 1440 * 60 - local.second
+    current = local.hour * 3600 + local.minute * 60 + local.second
+    closed = a <= current < b if a < b else current >= a or current < b
+    return not closed, ((b if closed else a) - current) % 86400
 
 
 def exact_unit(name: str, brand: str, unit: str) -> int | None:
@@ -190,7 +196,8 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             item.update(status="blocked", reason="Dikecualikan oleh pemilik")
             continue
         if raw.get("buyer_product_status") != 1 or raw.get("seller_product_status") != 1:
-            item["reason"] = "Status pembeli atau pemasok tidak aktif"
+            item["reason"] = ("Produk buyer belum aktif di Digiflazz" if raw.get("buyer_product_status") != 1
+                              else "Produk pemasok belum aktif di Digiflazz")
             continue
         if raw.get("unlimited_stock") != 1 and (raw.get("stock") or 0) <= 0:
             item["reason"] = "Stok kosong atau tidak diketahui"
@@ -199,7 +206,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if boundary:
             boundaries.append(boundary)
         if not allowed:
-            item["reason"] = "Jam gangguan atau jadwal tidak valid"
+            item["reason"] = "Sedang dalam jam gangguan" if boundary else "Format jadwal tidak dikenali"
             continue
         stats = metrics.get(seller, {})
         item.update(samples=stats.get("samples", 0), success=stats.get("success"), seconds=stats.get("seconds"))
