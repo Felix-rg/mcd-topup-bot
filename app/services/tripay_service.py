@@ -48,6 +48,9 @@ def classify_tripay_invoice_response(response: Any) -> str:
         return TRIPAY_INVOICE_OUTCOME_SUCCESS
 
     adapter_outcome = str(response.get("_invoice_outcome") or "").strip().upper()
+    if (adapter_outcome == TRIPAY_INVOICE_OUTCOME_SUCCESS and response.get("reference")
+            and response.get("merchant_ref") and (response.get("pay_code") or response.get("qr_url") or response.get("pay_url"))):
+        return TRIPAY_INVOICE_OUTCOME_SUCCESS
     if adapter_outcome in {
         TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
         TRIPAY_INVOICE_OUTCOME_NOT_SENT,
@@ -212,7 +215,7 @@ def parse_tripay_fee(payload: Any, *, amount: Any = None) -> TripayFeeBreakdown:
         customer_recognized = True
         source = "total_fee"
 
-    if customer_recognized and resolved_amount > 0:
+    if customer_rule_valid and source == "fee_customer_rule" and customer_fee > 0 and resolved_amount > 0:
         if minimum_fee and customer_fee < minimum_fee:
             customer_fee = minimum_fee
             source = f"{source}+minimum_fee"
@@ -705,3 +708,21 @@ def qr_image(data):
         except Exception:
             logger.warning("Tripay QR rendering unavailable")
     return provider_image(data.get("qr_url"))
+
+def channel_fee_result(response, method, amount):
+    """A calculator can return multiple channels. Never quote the first unrelated method."""
+    data = response.get("data", response)
+    rows = data if isinstance(data, list) else [data]
+    for item in rows:
+        if not isinstance(item, dict):
+            continue
+        code = str(item.get("code") or item.get("method") or "").strip().upper()
+        if code != method and (code or len(rows) != 1):
+            continue
+        total = item.get("total_fee")
+        if isinstance(total,dict) and _rupiah(total.get("customer")) is None:
+            continue
+        fee = parse_tripay_fee(item, amount=amount)
+        if fee.valid and fee.source != "missing":
+            return fee
+    return None

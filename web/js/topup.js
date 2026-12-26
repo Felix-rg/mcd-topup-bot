@@ -563,7 +563,7 @@ function paymentMethodDisplay(method) {
     const normalized = normalizePaymentCode(method);
     if (normalized === "FREE_PROMO") return "Promo Gratis";
     if (normalized === "WALLET") return "Wallet LIXAFA";
-    return normalized || "-";
+    return getPaymentChannelByCode(normalized)?.name || normalized || "-";
 }
 
 function getPaymentChannelByCode(code) {
@@ -602,9 +602,11 @@ function paymentFeeLabel(channel, amount) {
     const quote = currentPaymentQuote?.key === context.key ? currentPaymentQuote : null;
     if (quote && method === context.method) {
         const quotedFee = Math.max(0, Number(quote.payment_fee || 0));
-        return quotedFee > 0 ? `+ ${formatCurrency(quotedFee)}` : "Tanpa admin";
+        if (quotedFee > 0) return `+ ${formatCurrency(quotedFee)}`;
+        return quote.fee_source === "dana" ? "Rp0 untuk pembeli · DANA" : "Rp0 untuk pembeli";
     }
-    return "Cek biaya";
+    if (method === context.method) return paymentQuoteError ? "Belum tersedia" : "Menghitung…";
+    return "Pilih untuk cek biaya";
 }
 
 function renderPaymentChannels() {
@@ -692,7 +694,7 @@ function renderPaymentChannels() {
             const code = normalizePaymentCode(channel.code);
             const availability = channelAvailability(channel, amount);
             const isActive = code === resolvedMethod && availability.enabled;
-            const feeLabel = paymentFeeLabel(channel, amount);
+            const feeLabel = availability.enabled ? paymentFeeLabel(channel, amount) : "Di luar batas";
             return `
                 <button type="button" class="payment-option-txn ${isActive ? "active" : ""} ${availability.enabled ? "" : "disabled"}"
                     data-payment-method="${escapeHtml(code)}" aria-pressed="${isActive ? "true" : "false"}"
@@ -712,6 +714,9 @@ function renderPaymentChannels() {
                 </button>`;
         }).join("")}
     `).join("");
+    if (trialStore && channels.some(c=>c.provider_test && /^TRIPAY_/.test(c.code))) {
+        container.insertAdjacentHTML("beforeend",'<button type="button" class="btn btn-sm btn-outline-warning mt-2" data-retry-payment-channels>Muat ulang metode Tripay</button><small class="d-block mt-2">Perubahan di Tripay bisa perlu 1 menit. Batas nominal berlaku setelah diskon.</small>');
+    }
     if (trialStore && !channels.some(c=>c.provider_test && /^TRIPAY_QRIS/.test(c.code))) {
         container.insertAdjacentHTML("beforeend",'<p class="small text-warning mt-2">QRIS Tripay belum tersedia di sesi ini. Untuk menguji QR, simpan akun Tripay Sandbox dan buka etalase dari browser owner.</p>');
     }
@@ -1656,6 +1661,7 @@ function renderPaymentGuide(data = {}) {
 
     const rows = [
         ["Metode", paymentName || paymentMethod || "-"],
+        ["Biaya pembeli", data.payment_fee != null ? formatCurrency(Number(data.payment_fee)) : ""],
         ["Total", total ? formatCurrency(total) : ""],
         ["Batas Bayar", expiredAt],
     ].filter(([, value]) => value);
@@ -1667,7 +1673,7 @@ function renderPaymentGuide(data = {}) {
 
     const payCodeHtml = payCode ? `
         <div class="mt-3 text-start">
-            <div class="small text-muted mb-1">Kode Pembayaran</div>
+            <div class="small text-muted mb-1">${/VA$/i.test(paymentMethod) ? "Nomor virtual account" : "Kode pembayaran"}</div>
             <div class="d-flex gap-2 align-items-stretch">
                 <code class="flex-grow-1 p-2 rounded bg-dark text-warning border border-warning-subtle" style="white-space:normal;word-break:break-all;">${escapeHtml(payCode)}</code>
                 <button type="button" class="btn btn-sm btn-warning fw-bold" data-copy-payment-value="${escapeHtml(payCode)}">Salin</button>
@@ -2155,7 +2161,7 @@ async function readResponseJson(response) {
     try {
         return JSON.parse(raw);
     } catch (_) {
-        return { detail: raw };
+        return { detail: "Respons pembayaran tidak terbaca. Periksa status sebelum mengulang." };
     }
 }
 

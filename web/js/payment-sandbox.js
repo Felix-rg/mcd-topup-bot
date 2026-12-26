@@ -32,6 +32,8 @@
             <strong>Tagihan uji terakhir · ${escapeHtml(row.status)}</strong>
             <div>${escapeHtml(row.method)} · Rp${Number(row.total).toLocaleString("id-ID")} · Ref. ${escapeHtml(row.reference)}</div>
             <small>Pesanan ${escapeHtml(row.id)}</small>
+            ${row.pay_code ? `<div>Kode bayar uji <code>${escapeHtml(row.pay_code)}</code></div>` : ""}
+            ${key==="tripay" ? `<div>Biaya pembeli Rp${(row.total-row.amount).toLocaleString("id-ID")}</div>` : ""}
             <p>${key==="tripay" ? (row.callback?"Callback diterima":"Belum menerima callback") + " · " : ""}Simulasikan pembayaran di panel sandbox penyedia. Jangan transfer uang.</p>
             ${/^https:\/\/(?:(?:payment|sandbox)\.)?tripay\.co\.id\/(?:sandbox\/)?checkout\/[\w-]+$/.test(row.link) ? `<a href="${escapeHtml(row.link)}" target="_blank" rel="noopener noreferrer">Buka tagihan uji</a>`:""}
             <button value="status" class="btn btn-outline-warning">Cek status</button>

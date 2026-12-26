@@ -126,6 +126,7 @@ async def test_owner_activation_and_gateway(session, monkeypatch):
             )
             assert "DEV-example" not in str(channels)
         fetch.assert_awaited_once()
+        monkeypatch.setattr(trial.gateway, "customer_fee", AsyncMock(return_value=0))
         monkeypatch.setattr(
             trial.gateway,
             "run",
@@ -152,3 +153,83 @@ async def test_owner_activation_and_gateway(session, monkeypatch):
         ).encode()
         await connections.manage(request, dict(role="owner", id=1))
         assert trial.vault.state["paused"] and not trial.vault.state["trial"]
+
+
+@pytest.mark.asyncio
+async def test_briva_dynamic_fee_and_code(session, monkeypatch):
+    from app.services.payment_sandbox import perform
+
+    monkeypatch.setattr(trial.gateway, "run", perform)
+    monkeypatch.setattr(trial, "owner", lambda req: True)
+    trial.vault.state["sandbox"] = {
+        "tripay": dict(
+            channels=["QRIS"],
+            fields=dict(
+                tripay_api_key="DEV-test",
+                tripay_private_key="secret",
+                tripay_merchant_code="T123",
+            ),
+        )
+    }
+    fee = [4250]
+    invoices = []
+
+    async def send(method, url, **kw):
+        assert url.startswith(trial.gateway.TRIPAY + "/")
+        if url.endswith("payment-channel"):
+            data = [
+                dict(
+                    code="BRIVA",
+                    active=True,
+                    minimum_amount=10000,
+                    maximum_amount=500000,
+                ),
+                dict(code="OFF", active=False),
+            ]
+        elif url.endswith("fee-calculator"):
+            assert kw["params"] == dict(code="BRIVA", amount=10000)
+            data = [
+                dict(code="QRIS", total_fee=dict(customer=0, merchant=500)),
+                dict(code="BRIVA", total_fee=dict(customer=fee[0], merchant=0)),
+            ]
+        else:
+            assert url.endswith("/transaction/create")
+            p = kw["json"]
+            invoices.append(p)
+            assert p["amount"] == p["order_items"][0]["price"] == 10000
+            data = dict(
+                reference="REF",
+                merchant_ref=p["merchant_ref"],
+                amount=14250,
+                pay_code="000123",
+                instructions=[{"title": "BRIVA", "steps": ["test"]}],
+            )
+        return dict(success=True, data=data)
+
+    monkeypatch.setattr(trial.gateway, "send", send)
+    async with session as c:
+        c.headers["Origin"] = settings.app_base_url
+        methods = (await c.get("/uji/api/payment/channels")).json()["channels"]
+        assert [m["code"] for m in methods if m["provider_test"]] == ["TRIPAY_BRIVA"]
+        assert methods[-1]["minimum_amount"] == 10000
+        data = dict(BODY, method="TRIPAY_BRIVA", confirmed_total=14250)
+        assert (
+            await c.post("/uji/api/promos/quote", json=dict(data, promo_code="COBA"))
+        ).status_code == 400
+        q = (await c.post("/uji/api/promos/quote", json=data)).json()
+        assert q["total"] == 14250 and q["payment_fee"] == 4250
+        fee[0] = None
+        assert (await c.post("/uji/api/promos/quote", json=data)).status_code == 409
+        fee[0] = 4500
+        assert (await c.post("/uji/topup", json=data, headers=HEAD)).status_code == 409
+        assert not invoices
+        fee[0] = 4250
+        result = (await c.post("/uji/topup", json=data, headers=HEAD)).json()
+        assert (
+            result["pay_code"] == "000123"
+            and result["payment_instructions"][0]["title"] == "BRIVA"
+        )
+        assert (await c.get("/uji/topup/" + result["id"])).json()[
+            "pay_code"
+        ] == "000123"
+        assert len(invoices) == 1

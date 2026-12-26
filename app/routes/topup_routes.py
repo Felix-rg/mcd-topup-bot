@@ -73,6 +73,7 @@ from app.services.tripay_service import (
     get_payment_instruction,
     list_open_payment_transactions,
     parse_tripay_fee,
+    channel_fee_result,
     paid_total,
 )
 from app.services.wallet_service import (
@@ -300,12 +301,12 @@ async def _tripay_fees(normalized_method,amount):
     channel = await _validated_payment_channel(normalized_method, amount)
     response = await calculate_fee(normalized_method, amount)
     if isinstance(response, dict) and response.get("success"):
-        parsed_fee = parse_tripay_fee(response, amount=amount)
-        if parsed_fee.valid:
+        parsed_fee = channel_fee_result(response, normalized_method, amount)
+        if parsed_fee is not None:
             return parsed_fee.customer_fee, "tripay", parsed_fee.merchant_fee if parsed_fee.merchant_known else None
 
     channel_fee = parse_tripay_fee(channel.get("raw") or {}, amount=amount)
-    if channel_fee.valid:
+    if channel_fee.valid and channel_fee.source != "missing":
         return channel_fee.customer_fee, "tripay_channel", channel_fee.merchant_fee if channel_fee.merchant_known else None
 
     raise _payment_channel_exception(

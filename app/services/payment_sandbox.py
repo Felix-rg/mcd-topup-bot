@@ -22,7 +22,17 @@ DANA = "https://api.sandbox.dana.id"
 CALLBACK = "/sandbox/tripay/callback"
 LOCK = asyncio.Lock()
 TERMINAL = {"PAID", "FAILED", "EXPIRED", "SUCCESS"}
-PUBLIC = ("id", "reference", "status", "amount", "total", "method", "callback", "link")
+PUBLIC = (
+    "id",
+    "reference",
+    "status",
+    "amount",
+    "total",
+    "method",
+    "callback",
+    "link",
+    "pay_code",
+)
 
 
 def check(valid, message="Data sandbox tidak cocok. Periksa akun dan parameter uji."):
@@ -89,6 +99,36 @@ async def tripay(fields, path, payload=None):
         "Tripay Sandbox menolak data. Periksa merchant, kunci dan metode.",
     )
     return reply["data"]
+
+
+async def customer_fee(fields, method, amount):
+    try:
+        reply = await send(
+            "GET",
+            TRIPAY + "/merchant/fee-calculator",
+            params={"code": method, "amount": amount},
+            headers={"Authorization": "Bearer " + fields["tripay_api_key"]},
+        )
+        if reply.get("success") is True:
+            fee = tripay_service.channel_fee_result(reply, method, amount)
+            if fee is not None:
+                return fee.customer_fee
+    except (HTTPException, httpx.HTTPError, ValueError):
+        pass
+    raise HTTPException(
+        409,
+        "Biaya pelanggan belum dikonfirmasi Tripay. Cek metode dan nominal, lalu coba lagi.",
+    )
+
+
+def payment_details(reply):
+    code = str(reply.get("pay_code") or "").strip()
+    instructions = reply.get("instructions")
+    return dict(
+        pay_code=code if code.isprintable() and len(code) <= 160 else "",
+        payment_instructions=instructions if isinstance(instructions, list) else [],
+        expired_time=reply.get("expired_time") or reply.get("expired_at"),
+    )
 
 
 def channel_icons(items):
@@ -326,6 +366,12 @@ async def perform(data, settings, actor):
                 check(reply.get("merchant_ref") == oid)
                 total = tripay_service.paid_total(reply)
                 check(total and total >= amount)
+                check(
+                    total == data.get("expected_total", total),
+                    "Total Tripay berbeda. Jangan bayar. Periksa tagihan sandbox sebelum mengulang.",
+                )
+                result.update(payment_details(reply))
+                row["pay_code"] = result["pay_code"]
                 row.update(reference=reply["reference"], total=total)
                 result["qr"] = await asyncio.to_thread(tripay_service.qr_image, reply)
                 if valid_link(reply.get("checkout_url")):
@@ -362,6 +408,7 @@ async def perform(data, settings, actor):
                 check(reply.get("success") is True)
                 status = verify_tripay(row, reply["data"])
                 if status == "UNPAID":
+                    result.update(payment_details(reply["data"]))
                     result["qr"] = await asyncio.to_thread(
                         tripay_service.qr_image, reply["data"]
                     )

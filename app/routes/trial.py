@@ -91,21 +91,41 @@ def methods(request):
 async def icons_for(request):
     # Older accounts only saved channel codes. Backfill once per process from an owner session.
     box = vault.state.get("sandbox", {}).get("tripay", {})
-    if (
-        owner(request)
-        and box.get("fields")
-        and "icons" not in box
-        and grant.get("refresh_icons", 0) < time.monotonic()
-    ):
-        grant["refresh_icons"] = time.monotonic() + 300
+    if owner(request) and box.get("fields") and box.get("_refresh_at", 0) < time.time():
+        box["_refresh_at"] = time.time() + 15
         try:
             items = await asyncio.wait_for(
                 gateway.tripay(box["fields"], "/merchant/payment-channel"), 4
             )
-            box["icons"] = gateway.channel_icons(items)
+            normalized = shop._provider_channel_items({"success": True, "data": items})
+            active = {c["code"]: c for c in normalized if c["active"]}
+            box.update(
+                channels=list(active),
+                icons=gateway.channel_icons(items),
+                limits={
+                    code: [
+                        max(c["minimum_amount"], 1000),
+                        min(c["maximum_amount"] or 1000000, 1000000),
+                    ]
+                    for code, c in active.items()
+                },
+                _refresh_at=time.time() + 60,
+            )
         except Exception:
             pass  # Missing logos must not block simulated checkout.
     return box.get("icons", {})
+
+
+def bounds(key, method):
+    if key == "tripay":
+        return (
+            vault.state["sandbox"]["tripay"]
+            .get("limits", {})
+            .get(method, (1000, 1000000))
+        )
+    if key == "dana":
+        return max(settings.dana_minimum, 1000), min(settings.dana_maximum, 1000000)
+    return (1000, 1000000) if key else (1, 0)
 
 
 def logo(icons, code, key, method):
@@ -139,8 +159,8 @@ async def channels(request: Request):
                 icon_url=logo(icons, code, key, method),
                 active=True,
                 maintenance=False,
-                minimum_amount=1000 if key else 1,
-                maximum_amount=1000000 if key else 0,
+                minimum_amount=bounds(key, method)[0],
+                maximum_amount=bounds(key, method)[1],
             )
             for code, (name, key, method) in methods(request).items()
         ],
@@ -229,7 +249,23 @@ async def prices(body, request):
     if body.get("promo_code") and body["promo_code"] != "COBA":
         raise HTTPException(400, "Gunakan kode COBA untuk simulasi promo.")
     discount = price // 10 if body.get("promo_code") else 0
-    fee = 0 if channel[1] else 500
+    _, key, method = channel
+    net = price - discount
+    low, high = bounds(key, method)
+    if net < low or (high and net > high):
+        limit = low if net < low else high
+        kind = "Minimum" if net < low else "Maksimum"
+        raise HTTPException(
+            400, f"{kind} {method} Rp{limit:,} setelah diskon.".replace(",", ".")
+        )
+    fee = 0 if key else 500
+    if key == "tripay":
+        box = vault.state["sandbox"]["tripay"]
+        fee = await gateway.customer_fee(box["fields"], method, net)
+        if box.get("fields") != vault.state.get("sandbox", {}).get("tripay", {}).get(
+            "fields"
+        ):
+            raise HTTPException(409, "Akun uji berubah. Muat ulang.")
     return (
         dict(
             success=True,
@@ -238,6 +274,7 @@ async def prices(body, request):
             base_amount=price - discount,
             discount_amount=discount,
             payment_fee=fee,
+            fee_source=key or "simulation",
             total=price - discount + fee,
         ),
         channel,
@@ -313,7 +350,7 @@ async def postpaid(body: dict, request: Request):
         return dict(
             **(await prices(body, request))[0],
             preview_only=True,
-            customer_name="Pelanggan Uji"
+            customer_name="Pelanggan Uji",
         )
     return await checkout(body, request)
 
@@ -350,7 +387,7 @@ async def checkout(body: dict, request: Request):
             simulated=not key,
             expires=time.monotonic() + 900,
             _key=key,
-            _epoch=epoch
+            _epoch=epoch,
         )
         if key:
             if not owner(request) or request.headers.get(
@@ -363,7 +400,8 @@ async def checkout(body: dict, request: Request):
                     operation="invoice",
                     provider=key,
                     revision=vault.state["revision"],
-                    amount=row["total"],
+                    amount=row["base_amount"],
+                    expected_total=row["total"],
                     method=method,
                     id=last.get("id"),
                 ),
@@ -376,6 +414,9 @@ async def checkout(body: dict, request: Request):
                 _checked=time.monotonic(),
                 reference=inv["reference"],
                 total=inv["total"],
+                pay_code=result.get("pay_code") or inv.get("pay_code"),
+                payment_instructions=result.get("payment_instructions", []),
+                expired_time=result.get("expired_time"),
                 qr_url=result.get("qr"),
                 pay_url=inv.get("link"),
             )
@@ -412,6 +453,9 @@ async def status(oid: str, request: Request):
                 "trial",
             )
             inv = result["sandbox"]["invoice"]
+            for field in ("pay_code", "payment_instructions", "expired_time"):
+                if result.get(field):
+                    row[field] = result[field]
             if result.get("qr"):
                 row["qr_url"] = result["qr"]
         if row["stage"] == "pending_payment":

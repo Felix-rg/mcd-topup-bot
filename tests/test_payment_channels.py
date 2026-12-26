@@ -173,3 +173,57 @@ def test_free_promo_fee_is_zero_without_tripay_calls() -> None:
     assert source == "free_checkout"
     get_channels.assert_not_awaited()
     calculate.assert_not_awaited()
+
+
+def test_live_briva_without_redirect_and_dana_invoice_guards():
+    order = "order-1"
+    for gateway, details in [
+        ("TRIPAY", {"pay_code": "00123"}),
+        ("DANA", {"qr_url": "data:image/png;base64,TEST"}),
+    ]:
+        invoice = dict(
+            _invoice_outcome="SUCCESS",
+            _gateway=gateway,
+            merchant_ref=order,
+            reference="ref",
+            raw=dict(merchant_ref=order, reference="ref", amount=14250),
+            **details,
+        )
+        assert topup_routes._checked_invoice_outcome(invoice, order, 14250) == "SUCCESS"
+        assert topup_routes._checked_invoice_outcome(invoice, order, 10000) != "SUCCESS"
+        assert (
+            topup_routes._checked_invoice_outcome(invoice, "other", 14250) != "SUCCESS"
+        )
+
+
+def test_checkout_selects_dana_only_for_eligible_qris(monkeypatch):
+    monkeypatch.setattr(topup_routes.dana_qris, "enabled", lambda: True)
+    monkeypatch.setattr(topup_routes.dana_qris, "fee", lambda n: 100)
+    monkeypatch.setattr(topup_routes.settings, "dana_minimum", 1000)
+    monkeypatch.setattr(topup_routes.settings, "dana_maximum", 20000)
+    tripay = AsyncMock(return_value=(4250, "tripay", 0))
+    monkeypatch.setattr(topup_routes, "_tripay_fees", tripay)
+    run = topup_routes._fee_components
+    assert asyncio.run(run(10000, "BRIVA")) == (4250, "tripay", 0)
+    tripay.return_value = (820, "tripay", 0)
+    assert asyncio.run(run(10000, "QRIS")) == (820, "tripay", 0)
+    tripay.return_value = (0, "tripay", 250)
+    assert asyncio.run(run(10000, "QRIS")) == (0, "dana", 100)
+    assert asyncio.run(run(25000, "QRIS")) == (0, "tripay", 250)
+
+
+def test_live_fee_selects_matching_channel_not_first():
+    response = _provider_response(
+        dict(code="QRIS", total_fee=dict(customer=0, merchant=820)),
+        dict(code="BRIVA", total_fee=dict(customer=4250, merchant=0)),
+    )
+    with patch.object(
+        topup_routes,
+        "get_payment_channels",
+        AsyncMock(return_value=_provider_response(_channel("BRIVA"))),
+    ), patch.object(topup_routes, "calculate_fee", AsyncMock(return_value=response)):
+        assert asyncio.run(topup_routes._tripay_fees("BRIVA", 10000)) == (
+            4250,
+            "tripay",
+            0,
+        )
