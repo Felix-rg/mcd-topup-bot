@@ -18,25 +18,14 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             <div class="ca-tags">${data.brands[category].map(brand => `<label>
                 <input type="checkbox" name="${category}-brands" value="${esc(brand)}"
                     ${!rule?.brands.length || rule.brands.includes(brand) ? "checked" : ""}> ${esc(brand)}</label>`).join("")}</div>
-            <div class="ca-fields">
-                ${field(category+"-percent", "Markup (%)", rule?.percent ?? 5, 0, 500, "any")}
-                ${field(category+"-minimum", "Laba min. (Rp)", rule?.minimum ?? 1500, 1, 10000000)}
-                ${field(category+"-round_to", "Pembulatan (Rp)", rule?.round_to ?? 100, 1, 100000)}
-            </div><output class="ca-example"></output></fieldset>`;
+            </fieldset>`;
     }
 
-    function estimates() {
-        for (const box of root.querySelectorAll("[data-category]")) {
-            const num = suffix => Number(box.querySelector('[name="'+box.dataset.category+suffix+'"]').value);
-            const pct=num("-percent"), step=num("-round_to"), min=num("-minimum");
-            const cost=10000;
-            const price=Math.ceil((cost+Math.max(Math.ceil(cost*pct/100),min))/step)*step;
-            const out=box.querySelector("output");
-            out.classList.toggle("ca-high",pct>=100);
-            out.textContent=step>0 ? (pct>=100?"Cek kembali markup tinggi. ":"")+"Modal Rp10.000 → "+rupiah(price)+" sebelum Smart Pricing." : "Isi pembulatan minimal Rp1.";
-        }
+    function priceSource() {
+        const labels=data.policy.rules.map(r=>r.category+" · "+((data.smart_categories||[]).includes(r.category)?"Smart Pricing":"Markup lama"));
+        return `<div class="ca-guide"><strong>Harga jual</strong><p>${esc(labels.join("  /  "))}</p>
+            ${hasPermission("finance:view") ? '<button type="button" data-action="finance">Atur harga di Finance</button>' : "Owner mengatur harga di Finance."}</div>`;
     }
-    root.oninput = e => {if(e.target.closest("[data-category]"))estimates();};
     function exclusions(s) {
         const reasons=Object.entries(s.exclusions || {});
         if (!s.excluded) return "";
@@ -63,13 +52,12 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     };
     function settings() {
         const p = data.policy;
-        return `<details class="ca-config"><summary>Atur kategori, harga dan pemasok</summary>
+        return `<details class="ca-config"><summary>Atur kategori dan pemasok</summary>
             <form id="ca-rules">
-                <p>Harga jual memakai margin atau laba minimum, mana yang lebih besar. Hasilnya dibulatkan ke atas.</p>
+
                 <div class="ca-groups">${["Games","Pulsa"].map(rulePanel).join("")}</div>
                 <div class="ca-fields">
                     ${field("interval_minutes","Interval (menit)",p.interval_minutes,5,720)}
-                    ${field("max_increase","Batas kenaikan (%)",p.max_increase,0,500)}
                     ${field("min_success","Sukses min. (%)",p.min_success,0,100)}
                     ${field("min_samples","Min. transaksi",p.min_samples,1,1000)}
                 </div>
@@ -166,6 +154,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         </div>
         ${data.enabled ? `<p>Perhitungan terakhir mengubah ${s.repriced || 0} harga, mengganti ${s.switched || 0} pemasok dan menyembunyikan ${s.hidden || 0} produk.</p>` :
             ""}
+        ${priceSource()}
         ${owner ? settings() : ""}
         ${status==="pending" ? '<p>Menunggu persetujuan produk baru. Periksa harga dan pemasok sebelum menyetujui.</p>' : ""}
         <form id="ca-filter" class="ca-row">
@@ -179,7 +168,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             <button data-action="prev" ${page <= 1 ? "disabled" : ""}>Sebelumnya</button>
             <button data-action="next" ${page >= pages ? "disabled" : ""}>Berikutnya</button>
         </footer>`;
-        estimates();
+
         if (cooling && owner && data.available && !data.busy) {
             const refresh = root.querySelector('[data-action="refresh"]');
             setTimeout(() => { if (refresh.isConnected) refresh.disabled = false; }, Date.parse(data.next_fetch)-Date.now()+1000);
@@ -191,12 +180,12 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         const rules = ["Games","Pulsa"].filter(c => f.has(c)).map(category => {
             const brands = f.getAll(category+"-brands");
             if (!brands.length) throw new Error("Pilih merek untuk kategori "+category+".");
-            return {category, brands, percent:+f.get(category+"-percent"), minimum:+f.get(category+"-minimum"), round_to:+f.get(category+"-round_to")};
+            return {...data.policy.rules.find(r=>r.category===category),category,brands};
         });
         if (!rules.length) throw new Error("Pilih minimal satu kategori.");
         const names = key => f.getAll(key).map(v => v.trim()).filter(Boolean);
         return {rules, preferred:names("preferred"), blocked:names("blocked"),
-            interval_minutes:+f.get("interval_minutes"), max_increase:+f.get("max_increase"),
+            interval_minutes:+f.get("interval_minutes"), max_increase:data.policy.max_increase,
             min_success:+f.get("min_success"), min_samples:+f.get("min_samples")};
     }
 
@@ -259,7 +248,6 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         } else if (owner && e.target.id === "ca-rules") {
             try {
                 const policy = readPolicy(e.target);
-                if (policy.rules.some(r=>r.percent>=100) && !await officeConfirm("Markup mencapai 100% atau lebih. Periksa contoh harga. Tetap simpan?")) return;
                 if (!data.enabled || await officeConfirm("Terapkan aturan baru ke produk yang sedang dijual?"))
                     void load("change",{action:"policy",revision:data.revision,policy});
             } catch (err) { showError(err,"Periksa aturan harga."); }
@@ -282,6 +270,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
             return;
         }
+        if (action === "finance") return window.loadReports(true);
         if (action === "products") return void window.loadProducts(true);
         if (!owner) return;
         if (action === "refresh") return void load("refresh");

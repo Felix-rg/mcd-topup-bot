@@ -257,11 +257,13 @@ async def run():
             assert (await public())[0]["price"] == 19000
             saved = await client.post(finance_base+"policy", headers=owner, json=draft)
             assert saved.status_code == 200, saved.text
+            assert (await overview())["smart_categories"] == []
             for operation in ("publish_off", "sync_off", "sync_on"):
                 await change(operation)
                 assert (await public())[0]["price"] == 19000
             await schedule(row("I", 17500))
             assert (await public())[0]["price"] == 19300
+            assert (await overview())["smart_categories"] == ["Games"]
             draft["revision"] = 1
             draft["policy"]["rule"]["target"] = 3000
             assert (await client.post(finance_base+"policy", headers=owner, json=draft)).status_code == 200

@@ -1078,73 +1078,6 @@ window.saveOrderStatus = async function() {
     }
 };
 
-window.showBulkMarkupModal = async function() {
-    if (!ensurePermission("products:manage")) return;
-    const selectElement = byId("bulk_brand");
-    selectElement.innerHTML = `<option value="">Mengecek database...</option>`;
-
-    const modalElement = byId("bulkMarkupModal");
-    const modalInstance = bootstrap.Modal.getInstance(modalElement) || new bootstrap.Modal(modalElement);
-    modalInstance.show();
-
-    try {
-        if (!Object.keys(allGroupedProducts).length) {
-            allGroupedProducts = await api("/admin/api/products");
-        }
-
-        const providers = new Set();
-        Object.values(allGroupedProducts).forEach((providerMap) => {
-            Object.keys(providerMap || {}).forEach((provider) => providers.add(provider));
-        });
-
-        const providerOptions = Array.from(providers).sort().map((provider) => {
-            return `<option value="${escapeHtml(provider.toUpperCase())}">${escapeHtml(provider)}</option>`;
-        }).join("");
-
-        selectElement.innerHTML = `<option value="ALL">SEMUA PRODUK (ALL)</option>${providerOptions}`;
-    } catch (error) {
-        console.error("Gagal bikin list provider:", error);
-        selectElement.innerHTML = `<option value="">Gagal memuat provider</option>`;
-    }
-};
-
-window.saveBulkMarkup = async function() {
-    if (!ensurePermission("products:manage")) return;
-    const brand = byId("bulk_brand").value;
-    const percent = parseFloat(byId("bulk_percent").value);
-    const minProfit = parseInt(byId("bulk_min_profit").value, 10) || 0;
-
-    if (!brand) {
-        officeInfo("Pilih provider dulu.");
-        return;
-    }
-    if (Number.isNaN(percent) || percent <= 0) {
-        officeInfo("Masukkan persentase profit yang valid.");
-        return;
-    }
-
-    const btn = document.querySelector("#bulkMarkupModal .btn-warning");
-    const originalText = btn.innerHTML;
-    btn.innerHTML = `<span class="spinner-border spinner-border-sm"></span> Memproses...`;
-    btn.disabled = true;
-
-    try {
-        const res = await api("/admin/bulk-markup", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ brand, percent, min_profit: minProfit })
-        });
-        officeInfo(res.message || "Harga berhasil diperbarui.");
-        bootstrap.Modal.getInstance(byId("bulkMarkupModal"))?.hide();
-        window.loadProducts();
-    } catch (error) {
-        showError(error, "Gagal update harga massal.");
-    } finally {
-        btn.innerHTML = originalText;
-        btn.disabled = false;
-    }
-};
-
 let productRequest = 0;
 window.loadProducts = async function(onlyAuto = false) {
     if (!ensurePermission("products:manage")) return;
@@ -1294,7 +1227,7 @@ window.showAddProductModal = function() {
     addModal.show();
 };
 
-async function confirmFinancePrice(sku,category,cost,name,isDraft) {
+async function confirmFinancePrice(sku,category,cost,name,isDraft,editing=false) {
     if(!Number.isSafeInteger(cost)||cost<=0) throw Error("Modal harus berupa rupiah utuh di atas nol.");
     const params=new URLSearchParams({sku,category,cost});
     const quote=await api("/admin/api/products/suggest-price?"+params);
@@ -1310,8 +1243,8 @@ async function confirmFinancePrice(sku,category,cost,name,isDraft) {
         await officeInfo(lines.join("\n")+"\nHarga belum memenuhi batas laba atau tidak melebihi modal. Cek aturan Finance.");
         return null;
     }
-    lines.push(isDraft?"Draf belum tayang.":"Produk manual akan aktif. Harga disimpan sekali dan tidak mengikuti perubahan Finance berikutnya.");
-    const accepted=await officeForm("Harga jual "+formatCurrency(quote.price),[],isDraft?"Simpan draf":"Simpan dan aktifkan",lines.join("\n"));
+    lines.push(editing?"Harga baru disimpan tanpa mengubah status tayang.":isDraft?"Draf belum tayang.":"Produk manual akan aktif. Harga disimpan sekali dan tidak mengikuti perubahan Finance berikutnya.");
+    const accepted=await officeForm("Harga jual "+formatCurrency(quote.price),[],editing?"Simpan perubahan":isDraft?"Simpan draf":"Simpan dan aktifkan",lines.join("\n"));
     return accepted?quote.price:null;
 }
 
@@ -1362,6 +1295,7 @@ window.showEditModal = function(sku) {
     byId("edit_name").value = product.name || "";
     byId("edit_cost").value = product.cost || 0;
     byId("edit_price").value = product.price || 0;
+    byId("edit_reprice").checked = false;
     byId("edit_category").value = product.category || "";
     byId("edit_display_order").value = product.display_order || 0;
     byId("edit_description").value = product.description || "";
@@ -1380,8 +1314,7 @@ window.saveEditProduct = async function() {
     const payload = {
         provider: byId("edit_provider").value,
         name: byId("edit_name").value,
-        cost: parseInt(byId("edit_cost").value, 10),
-        price: parseInt(byId("edit_price").value, 10),
+        cost: Number(byId("edit_cost").value),
         category: byId("edit_category").value || "Lainnya",
         description: byId("edit_description").value,
         logo_url: byId("edit_logo_url").value,
@@ -1394,6 +1327,12 @@ window.saveEditProduct = async function() {
     };
 
     try {
+        const original=findProductBySku(sku);
+        if(!original || original.catalog_managed)throw Error("Muat ulang daftar produk manual.");
+        if(payload.cost!==Number(original.cost)||payload.category.trim()!==original.category||byId("edit_reprice").checked){
+            payload.price=await confirmFinancePrice(sku,payload.category,payload.cost,payload.name,false,true);
+            if(payload.price==null)return;
+        }
         await api(`/admin/api/products/${encodeURIComponent(sku)}`, {
             method: "PUT",
             headers: { "Content-Type": "application/json" },
@@ -4746,13 +4685,13 @@ function renderReportCards(summary = {}) {
         </div>`;
 }
 
-window.loadReports = async function() {
+window.loadReports = async function(openPricing = false) {
     if (!ensurePermission("finance:view")) return;
     hideWorkspace();
     setActiveMenu("nav-reports");
     byId("page-title").innerText = "Laporan Finance";
     byId("report_container").style.display = "block";
-    window.financeLab?.(byId("finance_lab"), currentAdmin?.role === "owner");
+    window.financeLab?.(byId("finance_lab"), currentAdmin?.role === "owner", openPricing === true);
     const content = byId("report_content");
     content.innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat laporan...</div>`;
 

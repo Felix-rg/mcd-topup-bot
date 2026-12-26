@@ -74,7 +74,13 @@ async def overview(status="", q="", page=1):
         """))
         policy = _policy(state)
         source = stamp(state["source_at"])
+        from app.services import finance
+        _, applied = await finance.catalog_pricing(conn, refresh=False)
+        smart = ([r.category for r in policy.rules
+                  if not applied[0].auto_categories or r.category in applied[0].auto_categories]
+                 if applied else [])
         return dict(
+            smart_categories=smart,
             valid_until=_iso(_expires(source, policy)) if source else None,
             stale=bool(source and _expires(source, policy) <= now_utc()),
             policy=policy.model_dump(), **_controls(state), available=available(),

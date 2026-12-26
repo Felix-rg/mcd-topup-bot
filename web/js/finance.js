@@ -1,5 +1,5 @@
 // The existing admin client supplies authentication and HTML escaping.
-window.financeLab = function (root, owner) {
+window.financeLab = function (root, owner, openPricing=false) {
   const endpoint = "/admin/api/finance/";
   const fmt = (n) => (n == null ? "—" : Number(n).toLocaleString("id-ID"));
   const rp = (n) => (n == null ? "—" : "Rp" + fmt(n));
@@ -192,6 +192,51 @@ window.financeLab = function (root, owner) {
     if (names.includes(previous)) pick.value = previous;
     else pick.selectedIndex = -1;
   }
+  async function showPricing(panel, policy) {
+    try {
+      const state=await api("/admin/api/catalog/auto?page=1");
+      if(!panel.isConnected)return;
+      const current=state.smart_categories||[];
+      const rules=state.policy.rules;
+      const next=c=>policy.publish&&(!policy.auto_categories.length||policy.auto_categories.includes(c));
+      const label=smart=>smart?"Smart Pricing":"Markup lama";
+      panel.innerHTML=`<h5>Harga Digiflazz</h5>
+        ${table(["Kategori","Sekarang","Setelah ambil harga"],rules.map(r=>[r.category,label(current.includes(r.category)),label(next(r.category))]))}
+        <p>Untuk memakai Finance di semua kategori, pilih Semua kategori Digiflazz di langkah 5, aktifkan proteksi dan Smart Pricing, lalu tinjau dan simpan. Berlaku saat daftar harga baru berhasil diambil.</p>
+        <p>Produk manual memakai usulan Finance saat ditambahkan atau dihitung ulang. Harga lama tetap sampai kamu menyetujui perubahan.</p>
+        <details><summary>Aturan lama dan batas kenaikan katalog</summary>
+        <p>Markup lama hanya berlaku di luar Smart Pricing. Batas kenaikan katalog tetap melindungi semua kategori.</p>
+        <form id="lf-legacy">
+        ${rules.map(r=>`<fieldset class="my-2"><legend>${esc(r.category)}</legend><div class="row g-2">
+          ${field(r.category+"-percent","Markup (%)",r.percent).replace('step="1"','step="any" max="500"')}
+          ${field(r.category+"-minimum","Laba minimum (Rp)",r.minimum)}
+          ${field(r.category+"-round_to","Pembulatan (Rp)",r.round_to)}
+        </div></fieldset>`).join("")}
+        ${field("max_increase","Batas kenaikan katalog (%)",state.policy.max_increase)}
+        ${btn("Periksa perubahan aturan lama")}</form></details>`;
+      const f=panel.querySelector("form");
+      f.querySelectorAll("input").forEach(input=>{input.required=true;if(/minimum|round_to/.test(input.name))input.min=1;});
+      f.onsubmit=async e=>{
+        e.preventDefault();e.stopPropagation();
+        const fields=new FormData(f), changes=[];
+        const updated={...state.policy,rules:rules.map(r=>{
+          const copy={...r};
+          for(const k of ["percent","minimum","round_to"])copy[k]=Number(fields.get(r.category+"-"+k));
+          if(JSON.stringify(r)!==JSON.stringify(copy))changes.push(r.category+" · "+copy.percent+"% · laba minimal "+rp(copy.minimum)+" · pembulatan "+rp(copy.round_to));
+          return copy;
+        }),max_increase:Number(fields.get("max_increase"))};
+        if(updated.max_increase!==state.policy.max_increase)changes.push("Batas kenaikan "+updated.max_increase+"%");
+        if(!changes.length)return officeInfo("Belum ada perubahan.");
+        if(!await officeConfirm(changes.join("\n")+"\nHitung ulang katalog sekarang? Produk yang dijual bisa berubah atau disembunyikan. Perubahan di formulir lain belum disimpan."))return;
+        f.inert=true;
+        try{
+          await api("/admin/api/catalog/auto/change",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"policy",revision:state.revision,policy:updated})});
+          panel.textContent="Aturan tersimpan. Memuat ulang…";
+          await showPricing(panel,policy);
+        }catch(err){officeInfo(adminNotice(err.message,err.status));}finally{f.inert=false;}
+      };
+    }catch{panel.textContent="Status harga Digiflazz belum terbaca. Muat ulang laporan.";}
+  }
   let request = 0;
   async function load(query = "") {
     const n = ++request;
@@ -235,6 +280,7 @@ window.financeLab = function (root, owner) {
         x.estimate ? "Ya" : "Tidak",
       ]);
       root.innerHTML = `<h4>Harga dan keuangan</h4>
+                ${owner && cur === d.period ? '<section id="lf-pricing" class="border rounded p-3 my-3">Membaca aturan harga…</section>' : ""}
                 ${owner && cur === d.period ? section("Atur harga dan biaya · 5 langkah · revisi " + d.revision, setup(d.policy)) : ""}
                 ${form("filter", field("period", "Bulan pesanan (WIB)", d.period, "month") + field("search", "Cari SKU atau nama", params.get("search") || "", "text") + field("market", "Harga pesaing (opsional)", params.get("market")) + field("sample", "Contoh tagihan", params.get("sample") || 10000) + field("cash", "Kas bebas setelah kewajiban", params.get("cash")), "Hitung ulang")}
                 <h3>${rp(t.profit)} <small class="fs-6">estimasi sebelum pajak · ${fmt(t.margin)}%</small></h3>
@@ -370,6 +416,15 @@ window.financeLab = function (root, owner) {
                 )}
 
                 <h5 class="mt-5">Laporan transaksi lama sebelum biaya operasional</h5>`;
+      const panel=find("#lf-pricing");
+      if(panel){
+        void showPricing(panel,d.policy);
+        if(openPricing){
+          find("#lf-config").closest("details").open=true;
+          panel.scrollIntoView({block:"start"});
+          openPricing=false;
+        }
+      }
       updateGuide();
       refreshRates();
       let offers = [];
