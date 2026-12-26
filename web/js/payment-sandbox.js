@@ -92,9 +92,9 @@
             if (result.sandbox) {
                 boxes[provider]=result.sandbox;
                 get("[data-body]").innerHTML=content(provider);
-                if (result.qr?.startsWith("data:image/png;base64,")) {
+                if (result.qr?.startsWith("data:image/png;base64,") || /^https:\/\/(?:[a-z0-9-]+\.)*tripay\.co\.id\//i.test(result.qr)) {
                     const img=new Image();
-                    img.src=result.qr; img.alt="QR uji DANA"; img.className="img-fluid";
+                    img.src=result.qr; img.alt="QR uji pembayaran"; img.referrerPolicy="no-referrer"; img.className="img-fluid";
                     get("[data-body]").append(img);
                 }
             }

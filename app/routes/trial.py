@@ -62,8 +62,8 @@ def owner(request):
 
 def methods(request):
     result = {
-        "DEMOQR": ("QRIS · Tripay", None, "QRIS"),
-        "DEMODANA": ("DANA QRIS", None, "QRIS"),
+        "DEMOQR": ("QRIS · simulasi lokal", None, "QRIS"),
+        "DEMODANA": ("DANA · simulasi lokal", None, "QRIS"),
         "DEMOVA": ("Transfer bank", None, "VA"),
     }
     for key, p in vault.state.get("profiles", {}).items():
@@ -88,8 +88,40 @@ def methods(request):
     return result
 
 
+async def icons_for(request):
+    # Older accounts only saved channel codes. Backfill once per process from an owner session.
+    box = vault.state.get("sandbox", {}).get("tripay", {})
+    if (
+        owner(request)
+        and box.get("fields")
+        and "icons" not in box
+        and grant.get("refresh_icons", 0) < time.monotonic()
+    ):
+        grant["refresh_icons"] = time.monotonic() + 300
+        try:
+            items = await asyncio.wait_for(
+                gateway.tripay(box["fields"], "/merchant/payment-channel"), 4
+            )
+            box["icons"] = gateway.channel_icons(items)
+        except Exception:
+            pass  # Missing logos must not block simulated checkout.
+    return box.get("icons", {})
+
+
+def logo(icons, code, key, method):
+    if code == "DEMODANA" or key == "dana":
+        return icons.get("DANA", "")
+    if code == "DEMOQR":
+        return icons.get("QRIS") or next(
+            (v for k, v in icons.items() if k.startswith("QRIS")), ""
+        )
+    return icons.get(method.upper(), "") if key == "tripay" else ""
+
+
 @router.get("/api/payment/channels")
 async def channels(request: Request):
+    require_mode()
+    icons = await icons_for(request)
     require_mode()
     return dict(
         success=True,
@@ -98,13 +130,19 @@ async def channels(request: Request):
             dict(
                 code=code,
                 name=name,
-                group="Sandbox penyedia · owner" if key else "Simulasi langsung",
+                group=(
+                    "Sandbox penyedia · owner"
+                    if key
+                    else "Simulasi langsung · tanpa QR penyedia"
+                ),
+                provider_test=bool(key),
+                icon_url=logo(icons, code, key, method),
                 active=True,
                 maintenance=False,
                 minimum_amount=1000 if key else 1,
                 maximum_amount=1000000 if key else 0,
             )
-            for code, (name, key, _) in methods(request).items()
+            for code, (name, key, method) in methods(request).items()
         ],
     )
 
@@ -374,6 +412,8 @@ async def status(oid: str, request: Request):
                 "trial",
             )
             inv = result["sandbox"]["invoice"]
+            if result.get("qr"):
+                row["qr_url"] = result["qr"]
         if row["stage"] == "pending_payment":
             settle(row, inv["status"])
     return view(row)

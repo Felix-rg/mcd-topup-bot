@@ -113,18 +113,33 @@ async def test_owner_activation_and_gateway(session, monkeypatch):
         trial.gateway.run.assert_not_called()
         c.headers["Cookie"] = response.headers["set-cookie"].split(";")[0]
         c.headers["Origin"] = settings.app_base_url
+        box = trial.vault.state["sandbox"]["tripay"]
+        box["fields"] = {"tripay_api_key": "DEV-example"}
+        icon = "https://tripay.co.id/qris.png"
+        fetch = AsyncMock(return_value=[dict(active=True, code="QRIS", icon_url=icon)])
+        monkeypatch.setattr(trial.gateway, "tripay", fetch)
+        for _ in range(2):
+            channels = (await c.get("/uji/api/payment/channels")).json()["channels"]
+            assert (
+                next(i for i in channels if i["code"] == "TRIPAY_QRIS")["icon_url"]
+                == icon
+            )
+            assert "DEV-example" not in str(channels)
+        fetch.assert_awaited_once()
         monkeypatch.setattr(
             trial.gateway,
             "run",
             AsyncMock(
                 return_value={
+                    "qr": "https://tripay.co.id/qr.png",
                     "sandbox": {
                         "invoice": dict(id="SBX1", reference="REF", total=10000)
-                    }
+                    },
                 }
             ),
         )
         row = (await c.post("/uji/topup", json=data, headers=HEAD)).json()
+        assert row["qr_url"] == "https://tripay.co.id/qr.png"
         assert not row["simulated"] and row["reference"] == "REF"
         path = "/uji/topup/" + row["id"]
         assert (await c.post(path + "/paid")).status_code == 409

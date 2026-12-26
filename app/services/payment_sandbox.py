@@ -91,6 +91,17 @@ async def tripay(fields, path, payload=None):
     return reply["data"]
 
 
+def channel_icons(items):
+    return {
+        i["code"].upper(): url
+        for i in items
+        if isinstance(i, dict)
+        and isinstance(i.get("code"), str)
+        and i.get("active")
+        and (url := tripay_service.provider_image(i.get("icon_url") or i.get("icon")))
+    }
+
+
 def credentials(key, fields, settings):
     check(isinstance(fields, dict) and set(fields) == set(vault.FIELDS[key]))
     check(
@@ -271,6 +282,8 @@ async def perform(data, settings, actor):
         if op == "test":
             return result
         box = {"fields": fields, "channels": channels}
+        if key == "tripay":
+            box["icons"] = channel_icons(items)
     else:
         check(profile or box.get("fields"), "Simpan kredensial sandbox dahulu.")
         fields = box.get("fields")
@@ -314,6 +327,7 @@ async def perform(data, settings, actor):
                 total = tripay_service.paid_total(reply)
                 check(total and total >= amount)
                 row.update(reference=reply["reference"], total=total)
+                result["qr"] = await asyncio.to_thread(tripay_service.qr_image, reply)
                 if valid_link(reply.get("checkout_url")):
                     row["link"] = reply["checkout_url"]
             elif key == "dana":
@@ -347,6 +361,10 @@ async def perform(data, settings, actor):
                 )
                 check(reply.get("success") is True)
                 status = verify_tripay(row, reply["data"])
+                if status == "UNPAID":
+                    result["qr"] = await asyncio.to_thread(
+                        tripay_service.qr_image, reply["data"]
+                    )
             elif key == "dana":
                 account, transport = dana(fields)
                 status = (

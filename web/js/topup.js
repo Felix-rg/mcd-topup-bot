@@ -32,8 +32,8 @@ async function simulateOutcome(decision) {
 
 function trialActions(order) {
     if (!trialStore) return "";
-    if (!order.simulated) return `<p class="text-warning mt-3">Sandbox penyedia · Jangan bayar dengan uang asli. Gunakan simulator penyedia lalu cek status.</p><code>${escapeHtml(order.reference||"")}</code>`;
-    return `<p class="text-warning mt-3">Simulasikan hasil pembayaran</p>
+    if (!order.simulated) return `${/QRIS/i.test(order.payment_method) && !order.qr_url ? '<p>QR belum diterima. Status diperiksa otomatis setiap 15 detik.</p>' : ""}<p class="text-warning mt-3">Sandbox penyedia · Jangan bayar dengan uang asli. Gunakan simulator penyedia lalu cek status.</p><code>${escapeHtml(order.reference||"")}</code>`;
+    return `<p class="text-warning mt-3">Simulasi lokal tanpa QR penyedia. Pilih hasil pembayaran.</p>
         <div class="d-flex gap-2 justify-content-center flex-wrap">
         <button class="btn btn-success" onclick="simulateOutcome('paid')">Berhasil</button>
         <button class="btn btn-outline-danger" onclick="simulateOutcome('failed')">Gagal</button>
@@ -474,11 +474,39 @@ function paymentLogoClass(code) {
     return normalizePaymentCode(code).toLowerCase().replace(/[^a-z0-9_-]/g, "");
 }
 
+function paymentBrand(channel, compact=false) {
+    const label=escapeHtml(channel.name || channel.code || "Pembayaran");
+    const src=safeMediaUrl(channel.icon_url);
+    const code=normalizePaymentCode(channel.code);
+    const path=/QR|DANA/.test(code)
+        ? "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h3v3h-3z M21 13v5h-2v3h-5"
+        : /VA|BANK/.test(code) ? "M2 9l10-6 10 6z M5 12v6m7-6v6m7-6v6M2 21h20"
+        : "M3 5h18v14H3z M3 10h18 M6 15h4";
+    return `<span class="lf-brand" title="${label}">
+        ${src?`<img data-provider-logo src="${escapeHtml(src)}" referrerpolicy="no-referrer" alt="${label}" width="76" height="26">`:""}
+        <span class="lf-brand-default"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.8" fill="none"><path d="${path}"/></svg>${compact?"":label}</span>
+    </span>`;
+}
+
+document.addEventListener("error",event=>{
+    if (event.target?.matches?.("img[data-provider-logo]")) event.target.remove();
+    if (event.target?.matches?.("img[data-payment-qr]")) {
+        event.target.replaceWith("Gambar QR gagal dimuat. Cek status tagihan sebelum mencoba lagi.");
+    }
+},true);
+
 function renderPublicPaymentDisplays() {
     const channels = availablePaymentChannels();
     const homeContainer = document.getElementById("homepagePaymentChannels");
     const footerContainer = document.getElementById("footerPaymentChannels");
-    const visibleChannels = channels.filter((channel) => normalizePaymentCode(channel.code) !== "WALLET");
+    const seenLogos = new Set();
+    const visibleChannels = channels.filter(channel=>{
+        if (normalizePaymentCode(channel.code)==="WALLET") return false;
+        const url=safeMediaUrl(channel.icon_url);
+        if (url && seenLogos.has(url)) return false;
+        if (url) seenLogos.add(url);
+        return true;
+    });
 
     if (homeContainer) {
         if (!visibleChannels.length) {
@@ -503,7 +531,7 @@ function renderPublicPaymentDisplays() {
                     <div class="payment-logos">
                         ${items.map((channel) => {
                             const code = normalizePaymentCode(channel.code);
-                            return `<div class="payment-logo ${escapeHtml(paymentLogoClass(code))}">${escapeHtml(channel.name || code)}</div>`;
+                            return `<div class="payment-logo ${escapeHtml(paymentLogoClass(code))}">${paymentBrand(channel)}</div>`;
                         }).join("")}
                     </div>
                 </div>
@@ -513,7 +541,7 @@ function renderPublicPaymentDisplays() {
 
     if (footerContainer) {
         footerContainer.innerHTML = visibleChannels.length
-            ? visibleChannels.slice(0, 12).map((channel) => `<span class="fp-logo">${escapeHtml(channel.name || channel.code || "Pembayaran")}</span>`).join("")
+            ? visibleChannels.slice(0, 12).map((channel) => `<span class="fp-logo">${paymentBrand(channel)}</span>`).join("")
             : `<span class="fp-logo">${escapeHtml(paymentChannelLoading ? "Memuat..." : "Belum tersedia")}</span>`;
     }
 }
@@ -629,6 +657,10 @@ function renderPaymentChannels() {
             </div>`;
         return;
     }
+    if (trialStore) {
+        const priority = c => !c.provider_test ? 2 : /^TRIPAY_QRIS/.test(c.code) ? 0 : 1;
+        channels.sort((a,b)=>priority(a)-priority(b));
+    }
     const firstEnabled = channels.find((channel) => channelAvailability(channel, amount).enabled);
     const resolvedMethod = channels.some((channel) => normalizePaymentCode(channel.code) === currentMethod && channelAvailability(channel, amount).enabled)
         ? currentMethod
@@ -661,14 +693,13 @@ function renderPaymentChannels() {
             const availability = channelAvailability(channel, amount);
             const isActive = code === resolvedMethod && availability.enabled;
             const feeLabel = paymentFeeLabel(channel, amount);
-            const showCode = !trialStore && code !== normalizePaymentCode(channel.name || code) && code.length <= 6;
             return `
                 <button type="button" class="payment-option-txn ${isActive ? "active" : ""} ${availability.enabled ? "" : "disabled"}"
                     data-payment-method="${escapeHtml(code)}" aria-pressed="${isActive ? "true" : "false"}"
                     aria-label="${escapeHtml(`${channel.name || code}, ${feeLabel}${availability.note ? `, ${availability.note}` : ""}`)}"
                     ${availability.enabled ? "" : "disabled aria-disabled=\"true\""}>
                     <div class="payment-option-left-txn">
-                        ${safeMediaUrl(channel.icon_url) ? `<img src="${escapeHtml(safeMediaUrl(channel.icon_url))}" alt="${escapeHtml(channel.name || code)}" style="height:22px;max-width:72px;object-fit:contain;">` : showCode ? `<span class="payment-option-logo-txn">${paymentIconLabel(channel)}</span>` : ""}
+                        ${paymentBrand(channel,true)}
                         <div class="payment-option-copy">
                             <span style="font-size:12px;">${escapeHtml(channel.name || code)}</span>
                             ${availability.note ? `<small class="payment-option-note">${escapeHtml(availability.note)}</small>` : ""}
@@ -681,6 +712,9 @@ function renderPaymentChannels() {
                 </button>`;
         }).join("")}
     `).join("");
+    if (trialStore && !channels.some(c=>c.provider_test && /^TRIPAY_QRIS/.test(c.code))) {
+        container.insertAdjacentHTML("beforeend",'<p class="small text-warning mt-2">QRIS Tripay belum tersedia di sesi ini. Untuk menguji QR, simpan akun Tripay Sandbox dan buka etalase dari browser owner.</p>');
+    }
     if (automaticTransition?.method && selectedSku && !isSelectedPostpaid()) {
         scheduleBaseQuoteThenPromoRevalidation(automaticTransition.revalidateCode, 0);
     }
@@ -1616,7 +1650,7 @@ function renderPaymentGuide(data = {}) {
     const payCode = String(data.pay_code || "").trim();
     const qrUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.qr_url || "") ? data.qr_url : safeMediaUrl(data.qr_url);
     const qrString = String(data.qr_string || "").trim();
-    const payUrl = safeHref(data.pay_url || "");
+    const payUrl = safeHref(data.pay_url || data.invoice_url || "");
     const expiredAt = formatPaymentExpiry(data.payment_expired_at || data.expired_time || data.expired_at);
     const instructions = Array.isArray(data.payment_instructions) ? data.payment_instructions : [];
 
@@ -1628,7 +1662,7 @@ function renderPaymentGuide(data = {}) {
 
     const qrHtml = qrUrl ? `
         <div class="text-center mt-3">
-            <img src="${escapeHtml(qrUrl)}" alt="QRIS" style="width:240px;max-width:100%;border-radius:12px;background:#fff;padding:10px;">
+            <img data-payment-qr referrerpolicy="no-referrer" src="${escapeHtml(qrUrl)}" alt="QRIS" style="width:240px;max-width:100%;border-radius:12px;background:#fff;padding:10px;">
         </div>` : "";
 
     const payCodeHtml = payCode ? `

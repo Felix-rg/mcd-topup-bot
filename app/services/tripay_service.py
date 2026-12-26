@@ -1,3 +1,9 @@
+import asyncio
+import base64
+from io import BytesIO
+from urllib.parse import urlsplit
+
+import qrcode
 import hashlib
 import hmac
 import logging
@@ -641,7 +647,7 @@ async def create_invoice(
                     "pay_code": str(tripay_data.get("pay_code") or ""),
                     "pay_url": tripay_data.get("pay_url", ""),
                     "checkout_url": tripay_data.get("checkout_url", ""),
-                    "qr_url": tripay_data.get("qr_url", ""),
+                    "qr_url": await asyncio.to_thread(qr_image, tripay_data) or tripay_data.get("qr_url", ""),
                     "qr_string": tripay_data.get("qr_string", ""),
                     "fee_merchant": fee.merchant_fee,
                     "fee_customer": fee.customer_fee,
@@ -672,3 +678,30 @@ async def create_invoice(
             "error": "Pembayaran belum dapat dipastikan",
             "_invoice_outcome": TRIPAY_INVOICE_OUTCOME_SENT_UNKNOWN,
         }
+
+def provider_image(url):
+    """Only pass HTTPS images from Tripay to the browser."""
+    if not isinstance(url, str) or len(url) > 2048 or not url.isprintable() or "\\" in url:
+        return ""
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname or ""
+        if (parsed.scheme == "https" and not parsed.username and parsed.port in (443, None)
+                and (host == "tripay.co.id" or host.endswith(".tripay.co.id"))):
+            return url
+    except ValueError:
+        pass
+    return ""
+
+
+def qr_image(data):
+    """Encode the exact provider payload locally so it never goes to a QR service."""
+    payload = data.get("qr_string")
+    if isinstance(payload, str) and 0 < len(payload.encode()) <= 2200:
+        try:
+            out = BytesIO()
+            qrcode.make(payload.encode()).save(out, format="PNG")
+            return "data:image/png;base64," + base64.b64encode(out.getvalue()).decode()
+        except Exception:
+            logger.warning("Tripay QR rendering unavailable")
+    return provider_image(data.get("qr_url"))

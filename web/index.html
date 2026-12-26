@@ -574,6 +574,13 @@
     border-radius: 6px; padding: 5px 10px;
     font-size: 11px; font-weight: 600; color: #BBB;
   }
+  .lf-brand, .lf-brand-default {display:inline-flex;align-items:center;justify-content:center;gap:6px;vertical-align:middle}
+  .lf-brand img {width:80px;height:32px;object-fit:contain;background:white;padding:5px 7px;border-radius:7px;box-sizing:border-box}
+  .lf-brand img + .lf-brand-default {display:none}
+  .lf-brand-default svg {color:#f5c865;flex-shrink:0}
+  .payment-option-left-txn .lf-brand img {width:62px;height:30px}
+  .payment-option-left-txn .lf-brand-default {width:32px}
+  .fp-logo:has([data-provider-logo]), .payment-logo:has([data-provider-logo]) {padding:0;background:none;border:none}
   .footer-bottom {
     border-top: 1px solid var(--border); padding-top: 24px;
     text-align: center; color: var(--muted); font-size: 12px;
@@ -1794,7 +1801,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=42"></script>
+<script defer src="/web/js/topup.js?v=43"></script>
 
 <script>
 /* ===================================================

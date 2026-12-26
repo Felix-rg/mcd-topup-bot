@@ -47,13 +47,20 @@ async def test_trip_basic(server):
         with pytest.raises(HTTPException):
             await call(server, "save", fields=fields)
     sb.send.assert_not_called()
-    sb.send.return_value = dict(success=True, data=[dict(active=True, code="QRIS")])
+    sb.send.return_value = dict(
+        success=True,
+        data=[dict(active=True, code="QRIS", icon_url="https://tripay.co.id/qris.png")],
+    )
     await call(server, "test", fields=KEYS)
     assert not sb.vault.FILE.exists()
     result = await call(server, "save", fields=KEYS)
     assert (
         "test-secret" not in str(result)
         and b"test-secret" not in sb.vault.FILE.read_bytes()
+    )
+    assert (
+        sb.vault.state["sandbox"]["tripay"]["icons"]["QRIS"]
+        == "https://tripay.co.id/qris.png"
     )
     assert sb.vault.load(server.secret_key)["accounts"] == {"tripay": "live"}
 
@@ -66,12 +73,15 @@ async def test_trip_basic(server):
                 merchant_ref=kw["json"]["merchant_ref"],
                 amount=10000,
                 reference="REF1",
+                qr_string="MOCK-TEST-PAYLOAD",
                 checkout_url="https://bad.invalid/",
             ),
         )
 
     sb.send.side_effect = invoice
-    row = (await call(server, "invoice", **BILL))["sandbox"]["invoice"]
+    result = await call(server, "invoice", **BILL)
+    assert result["qr"].startswith("data:image/png;base64,iVBOR")
+    row = result["sandbox"]["invoice"]
     assert "link" not in row
     with pytest.raises(HTTPException):
         await call(server, "invoice", **BILL)
@@ -192,3 +202,12 @@ async def test_unreadable(server):
     with pytest.raises(HTTPException) as exc:
         await call(server, "save", fields=KEYS)
     assert exc.value.status_code == 502 and "secret" not in exc.value.detail
+
+
+async def test_provider_qr_url_only():
+    url = "https://payment.tripay.co.id/qr/img.png"
+    assert sb.tripay_service.qr_image({"qr_url": url}) == url
+    assert not sb.tripay_service.qr_image(
+        {"qr_url": "https://tripay.co.id.bad.invalid/code"}
+    )
+    assert not sb.tripay_service.qr_image({"qr_url": "javascript:bad"})
