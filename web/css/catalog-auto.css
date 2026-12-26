@@ -160,3 +160,10 @@
 .ca-why small,.ca-example{display:block;color:#d9d6ce}
 .ca-example{margin:10px 0;font-size:.9rem}
 .ca-example.ca-high{color:#ffc184;font-weight:700}
+.px-views{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 8px}
+.px-views button{padding:10px 14px;background:#191917;color:#ddd8cf;border:1px solid #393833;border-radius:10px;font-size:14px}
+.px-views button[aria-pressed=true]{background:#f2ca70;color:#241903;border-color:#f2ca70}
+.px-views b{padding:2px 7px;border-radius:8px;background:#91897530}
+#px-guide{color:#c6c1b5;font-size:14px}
+#px-origin[hidden],#px-pending[hidden]{display:none!important}
+@media(max-width:650px){.px-views{display:grid;grid-template-columns:1fr 1fr}.px-views button{padding:9px 5px;font-size:13px}}

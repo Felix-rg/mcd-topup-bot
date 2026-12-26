@@ -71,6 +71,36 @@ class AdminRoutesTests(unittest.TestCase):
         response = self.client.get("/admin/api/products")
         self.assertEqual(response.status_code, 401)
 
+    def test_product_suggestion_uses_finance_without_writing_product(self):
+        token, _ = self.login()
+        headers = {"token": token}
+        url = "/admin/api/products/suggest-price"
+        params = {"sku": "ff50", "category": "Games", "cost": 10000}
+        self.assertNotEqual(self.client.get(url, params=params).status_code, 200)
+        before = self.client.get("/admin/api/products", headers=headers).json()
+        quote = self.client.get(url, params=params, headers=headers).json()
+        self.assertEqual(quote["breakeven"], 10050)
+        self.assertEqual(quote["price"], 10800)
+        self.assertEqual(quote["profit"], 750)
+        self.assertTrue(quote["missing_fee"])
+        self.assertEqual(self.client.get("/admin/api/products", headers=headers).json(), before)
+        import sqlite3
+        from contextlib import closing
+        with closing(sqlite3.connect(self.temp_db.name)) as conn:
+            conn.execute("""INSERT INTO finance_policy (revision,period,payload,actor)
+                VALUES(1,'2001-01','{"volume":100,"expenses":[{"name":"VPS","amount":30000}],
+                "rates":[{"name":"Tripay","flat":750,"bps":75}],"categories":{"Games":{"target":1200}}}','test')""")
+            conn.commit()
+        priced = self.client.get(url, params=params, headers=headers).json()
+        self.assertEqual(priced["scope"], "kategori")
+        self.assertEqual(priced["overhead"], 300)
+        self.assertEqual(priced["price"], 12400)
+        self.assertEqual(priced["fee"], 843)
+        self.assertEqual(priced["profit"], 1207)
+        self.assertEqual(priced["breakeven"], 11184)
+        params["cost"] = 0
+        self.assertEqual(self.client.get(url, params=params, headers=headers).status_code, 422)
+
     def test_product_cost_alias_matches_dashboard_contract(self):
         token, _ = self.login()
 
@@ -121,6 +151,15 @@ class AdminRoutesTests(unittest.TestCase):
         self.assertEqual(updated_product["cost"], 9000)
         self.assertEqual(updated_product["price"], 12000)
         self.assertEqual(updated_product["promo_text"], "Promo metadata update")
+
+        self.assertTrue(updated_product["storefront_visible"])
+        self.assertEqual(updated_product["visibility_reason"], "")
+        toggle = self.client.put("/admin/api/products/test-product/toggle", headers={"token": token})
+        self.assertEqual(toggle.status_code, 200)
+        archived = self.client.get("/admin/api/products", headers={"token": token}).json()["Test Category"]["Test Provider"][0]
+        self.assertFalse(archived["storefront_visible"])
+        self.assertFalse(archived["catalog_managed"])
+        self.assertIn("manual", archived["visibility_reason"])
 
     def test_legacy_catalog_sync_is_feature_disabled_without_affecting_product_crud(self):
         token, _ = self.login()

@@ -3027,6 +3027,36 @@ async def get_catalog_provider_candidates(
         _raise_catalog_error(exc)
 
 
+@router.get("/api/products/suggest-price")
+async def suggest_product_price(
+    cost: int = Query(gt=0, le=10**12),
+    sku: str = Query(min_length=1, max_length=250),
+    category: str = Query(min_length=1, max_length=200),
+    admin: Dict[str, Any] = Depends(_require_admin),
+) -> Dict[str, Any]:
+    permissions = set(admin.get("permissions", []))
+    if not permissions.intersection({"products:manage", "catalog:review"}):
+        raise HTTPException(403, "Akses produk tidak tersedia.")
+    async with db_transaction() as conn:
+        revision, policy, overhead, _ = await finance.current(conn)
+    sku, category = sku.strip(), category.strip()
+    if not sku or not category:
+        raise HTTPException(400, "Lengkapi kode produk dan kategori.")
+    rec = finance.recommend(policy, overhead, sku, category, cost)
+    rate = policy.planning_rate()
+    result = {
+        "price": rec["price"], "safe": rec["safe"] and rec["price"] > cost,
+        "missing_fee": not (rate.flat or rate.bps), "default_policy": revision == 0,
+        "scope": "produk" if sku in policy.products else "kategori" if category in policy.categories else "umum",
+    }
+    if "finance:view" in permissions:
+        result.update(
+            breakeven=finance.ceildiv((cost + overhead + rec["reserve"] + rate.flat) * 10000, 10000 - rate.bps),
+            profit=rec["profit"], fee=rec["fee"], overhead=overhead, reserve=rec["reserve"], rate=rate.name,
+        )
+    return result
+
+
 @router.get("/api/products")
 async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
     rows = await db_query(
@@ -3071,7 +3101,10 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
                 WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
             ) AS success_count,
             NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
-                        AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
+                        AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP)),
+            (SELECT a.source_sku FROM catalog_auto_listings a WHERE a.sku=p.sku),
+            EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
+                    AND a.active=1 AND a.valid_until<=CURRENT_TIMESTAMP)
         FROM products p
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.name
         """
@@ -3110,18 +3143,30 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
             provider_description,
             order_count,
             success_count,
-            listing_valid,
+            listing_valid, source_sku, expired,
         ) = row
         managed = catalog_routing.managed(sku)
         visible = bool(active and listing_valid) and (
             not managed or catalog_routing.open_for_sale(start_cut_off, end_cut_off)
         )
+        reason = ""
+        if not visible:
+            if not managed:
+                reason = "Produk manual nonaktif atau masih berupa draf."
+            elif expired:
+                reason = "Harga sudah kedaluwarsa. Perbarui daftar harga di katalog."
+            elif active and listing_valid:
+                reason = "Di luar jam layanan atau jadwal pemasok tidak terbaca."
+            else:
+                reason = "Penawaran tidak terpilih saat penghitungan terakhir atau penjualan dijeda."
         cat_name = category or "Lainnya"
         provider_name = provider or "Lainnya"
         grouped.setdefault(cat_name, {}).setdefault(provider_name, []).append(
             {
                 "catalog_managed": managed,
                 "storefront_visible": visible,
+                "visibility_reason": reason,
+                "catalog_search": source_sku if managed else None,
                 "sku": sku,
                 "provider": provider_name,
                 "name": name,

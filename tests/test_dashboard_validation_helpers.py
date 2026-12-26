@@ -624,7 +624,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('id="edit_promo_simulation_identity_mode"', dashboard_html)
         self.assertIn('id="edit_promo_simulation_customer_id"', dashboard_html)
         self.assertIn('/web/css/admin.css?v=20', dashboard_html)
-        self.assertIn('/web/js/dashboard.js?v=office1', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=store2', dashboard_html)
         self.assertIn('/web/js/topup.js?v=41', storefront_html)
 
     def test_promo_save_uses_json_and_dashboard_has_unique_ids(self):
@@ -659,7 +659,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertEqual(runtime_collisions, [], f"Runtime promo IDs collide with base HTML: {runtime_collisions}")
         self.assertIn('<option value="banner">Konten banner</option>', dashboard_js)
         self.assertIn('<option value="payment_method">Promo metode pembayaran</option>', dashboard_js)
-        self.assertIn('/web/js/dashboard.js?v=office1', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=store2', dashboard_html)
 
     def test_admin_actions_use_forms_and_named_product_picker(self):
         web = Path(__file__).resolve().parents[1] / "web"
@@ -680,7 +680,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertEqual(dashboard_html.count("Katalog Digiflazz"), 2)  # desktop and mobile navigation
         self.assertIn('id="catalog_container"', dashboard_html)
         self.assertIn('data-permission="catalog:preview"', dashboard_html)
-        self.assertIn('window.loadCatalog = async function()', dashboard_js)
+        self.assertIn('window.loadCatalog = async function(filter = {})', dashboard_js)
         self.assertIn('api("/admin/api/catalog/status")', dashboard_js)
         self.assertIn('api("/admin/api/catalog/sync-runs?limit=30")', dashboard_js)
         self.assertIn('/admin/api/catalog/digiflazz/prepaid/preview', dashboard_js)

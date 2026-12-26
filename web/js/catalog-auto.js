@@ -1,5 +1,5 @@
 // Provider data is untrusted. Escape strings, bind actions by index and send only decision keys.
-window.loadAutoCatalog = async function (root, owner) {
+window.loadAutoCatalog = async function (root, owner, filter = {}) {
     const endpoint = "/admin/api/catalog/auto";
     const labels = {pending:"Menunggu persetujuan", selected:"Terpilih", reserve:"Cadangan", review:"Perlu dicek", excluded:"Disisihkan", blocked:"Diblokir"};
     const esc = escapeHtml;
@@ -7,7 +7,7 @@ window.loadAutoCatalog = async function (root, owner) {
     const date = value => value ? new Date(value).toLocaleString("id-ID", {
         timeZone:"Asia/Jakarta", day:"numeric", month:"short", hour:"2-digit", minute:"2-digit",
     }) + " WIB" : "Belum ada";
-    let data, q = "", status = "", page = 1, busy = false;
+    let data, q = String(filter.q || "").slice(0,150), status = filter.status==="pending"?"pending":"", page = 1, busy = false;
 
     const field = (name, label, value, min, max, step=1) =>
         `<label>${label}<input type="number" name="${name}" required min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
@@ -167,6 +167,7 @@ window.loadAutoCatalog = async function (root, owner) {
         ${data.enabled ? `<p>Perhitungan terakhir mengubah ${s.repriced || 0} harga, mengganti ${s.switched || 0} pemasok dan menyembunyikan ${s.hidden || 0} produk.</p>` :
             ""}
         ${owner ? settings() : ""}
+        ${status==="pending" ? '<p>Menunggu persetujuan produk baru. Periksa harga dan pemasok sebelum menyetujui.</p>' : ""}
         <form id="ca-filter" class="ca-row">
             <input aria-label="Cari penawaran" type="search" class="ca-grow" placeholder="Cari produk, SKU atau pemasok" name="q" maxlength="150" value="${esc(q)}">
             <select name="status" aria-label="Status penawaran"><option value="">Semua status</option>
