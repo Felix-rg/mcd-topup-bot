@@ -7,16 +7,13 @@ async function loadLoginBranding() {
         const logo = document.getElementById("loginLogo");
         const siteName = data.site_name || "LIXAFA";
         if (title) title.innerText = `${siteName} Dashboard`;
-        if (logo && data.logo_url) {
+        if (logo) {
             logo.innerHTML = "";
             logo.classList.add("has-image");
             const img = document.createElement("img");
-            img.src = data.logo_url;
+            img.src = data.logo_url || "/web/lixafa.webp";
             img.alt = siteName;
             logo.appendChild(img);
-        } else if (logo) {
-            logo.classList.remove("has-image");
-            logo.innerText = "L";
         }
     } catch (error) {
         console.error("Gagal memuat branding login:", error);

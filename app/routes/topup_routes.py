@@ -3101,14 +3101,11 @@ async def latest_promo_page():
     if promos:
         settings_data = await get_public_site_settings()
         site_name = html.escape(settings_data["site_name"])
-        logo_url = html.escape(settings_data.get("logo_url") or "")
-        logo_html = f'<img src="{logo_url}" alt="{site_name}" class="page-logo-img">' if logo_url else '<span class="page-logo-mark">L</span>'
+        logo_url = html.escape(settings_data.get("logo_url") or "/web/lixafa.webp")
         promo_count = len(promos)
-        hero_title = f"{promo_count} Promo Aktif" if promo_count > 1 else "1 Promo Aktif"
-        hero_desc = "Pilih promo yang paling cocok lalu lanjutkan checkout langsung dari website." if promo_count > 1 else "Promo ini sedang aktif dan siap dipakai untuk transaksi kamu."
-
+        search = '<input type="search" id="findOffer" placeholder="Cari produk atau kode promo" aria-label="Cari promo">' if promo_count > 1 else ""
         card_chunks: list[str] = []
-        for promo in promos:
+        for index, promo in enumerate(promos):
             promo_title = html.escape(promo.get("title") or "Promo LIXAFA")
             promo_badge = html.escape(promo.get("badge") or "Promo")
             promo_discount = html.escape(promo.get("discount_label") or "Promo spesial")
@@ -3121,8 +3118,9 @@ async def latest_promo_page():
             promo_cta_href = html.escape(_promo_cta_href(promo_cta_value, allow_external=allow_external_cta))
             promo_cta_attrs = ' target="_blank" rel="noopener"' if _promo_cta_is_external(promo_cta_value, allow_external=allow_external_cta) else ""
             promo_image = promo.get("card_image_url") or promo.get("image_url") or ""
+            loading = "lazy" if index else "eager"
             image_html = (
-                f'<img width="800" height="400" loading="lazy" decoding="async" src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
+                f'<img width="800" height="400" loading="{loading}" decoding="async" src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
                 if promo_image
                 else '<div class="promo-art-fallback">%</div>'
             )
@@ -3134,7 +3132,7 @@ async def latest_promo_page():
             card_chunks.append(
                 f"""
                 <article class="promo-card">
-                    {image_html}
+                    <div class="offer-art">{image_html}</div>
                     <div class="promo-card-body">
                         <div class="promo-chip-row">
                             <span class="promo-chip">{promo_badge}</span>
@@ -3144,7 +3142,7 @@ async def latest_promo_page():
                         <p class="promo-copy">{promo_description}</p>
                         <div class="promo-meta-grid">
                             <div class="promo-meta-item">
-                                <span class="meta-label">Target</span>
+                                <span class="meta-label">Berlaku untuk</span>
                                 <strong>{promo_target}</strong>
                             </div>
                             <div class="promo-meta-item">
@@ -3155,7 +3153,7 @@ async def latest_promo_page():
                         {code_html}
                         <div class="promo-card-actions">
                             <a class="primary-cta" href="{promo_cta_href}"{promo_cta_attrs}>{promo_cta_text}</a>
-                            <a class="secondary-cta" href="/">Kembali ke Beranda</a>
+
                         </div>
                     </div>
                 </article>
@@ -3170,62 +3168,22 @@ async def latest_promo_page():
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>Promo Aktif - {site_name}</title>
-            <style>
-                :root {{ --accent-a:#EBC166; --accent-b:#9E6710; --bg:#050505; --panel:rgba(255,255,255,.045); --line:rgba(235,193,102,.22); --text:#f5f0e6; --muted:#cbbfa9; }}
-                * {{ box-sizing:border-box; }}
-                body {{ margin:0; background:var(--bg); color:var(--text); font-family:Arial, sans-serif; }}
-                body::before {{ content:""; position:fixed; inset:0; pointer-events:none; background:radial-gradient(circle at 16% 10%, rgba(235,193,102,.14), transparent 28%), radial-gradient(circle at 84% 12%, rgba(255,255,255,.06), transparent 24%); }}
-                .page-shell {{ width:min(1180px, 100%); margin:0 auto; padding:24px 18px 64px; position:relative; z-index:1; }}
-                .page-nav {{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:10px 0 28px; }}
-                .page-logo {{ display:flex; align-items:center; gap:10px; color:#f2d074; text-decoration:none; font-weight:900; }}
-                .page-logo-img {{ width:auto; max-width:160px; height:40px; object-fit:contain; }}
-                .page-logo-mark {{ width:38px; height:38px; display:inline-flex; align-items:center; justify-content:center; border-radius:10px; background:linear-gradient(135deg,var(--accent-b),var(--accent-a)); color:#050505; }}
-                .page-back {{ color:#f2d074; text-decoration:none; border:1px solid rgba(235,193,102,.4); padding:9px 13px; border-radius:8px; }}
-                .hero-card {{ padding:34px; border-radius:20px; border:1px solid var(--line); background:linear-gradient(135deg, rgba(255,255,255,.07), rgba(255,255,255,.02)); box-shadow:0 24px 80px rgba(0,0,0,.35); }}
-                .hero-badge {{ display:inline-flex; padding:7px 12px; border-radius:999px; background:rgba(235,193,102,.14); color:var(--accent-a); font-size:12px; font-weight:900; margin-bottom:16px; }}
-                h1 {{ margin:0 0 10px; font-size:clamp(34px, 6vw, 62px); line-height:1.02; color:#fff; }}
-                .hero-copy {{ margin:0; max-width:700px; color:var(--muted); font-size:17px; line-height:1.7; }}
-                .promo-grid {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; margin-top:24px; }}
-                .promo-card {{ border:1px solid var(--line); border-radius:18px; overflow:hidden; background:linear-gradient(160deg, rgba(255,255,255,.055), rgba(0,0,0,.18)); }}
-                .promo-cover {{ width:100%; height:auto; aspect-ratio:16/8; object-fit:cover; display:block; }}
-                .promo-art-fallback {{ width:100%; aspect-ratio:16/8; display:flex; align-items:center; justify-content:center; font-size:72px; font-weight:900; color:var(--accent-a); background:linear-gradient(135deg, rgba(235,193,102,.16), rgba(255,255,255,.04)); }}
-                .promo-card-body {{ padding:18px; }}
-                .promo-chip-row {{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }}
-                .promo-chip {{ display:inline-flex; align-items:center; min-height:28px; padding:4px 10px; border-radius:999px; background:rgba(255,255,255,.06); color:#f1e7cf; font-size:11px; font-weight:800; }}
-                .promo-chip.accent {{ background:rgba(235,193,102,.16); color:var(--accent-a); }}
-                h2 {{ margin:0 0 8px; color:#fff; font-size:24px; line-height:1.2; }}
-                .promo-copy {{ margin:0; color:var(--muted); font-size:14px; line-height:1.7; min-height:72px; }}
-                .promo-meta-grid {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; margin-top:16px; }}
-                .promo-meta-item {{ border:1px solid rgba(255,255,255,.08); border-radius:12px; padding:12px; background:rgba(255,255,255,.03); }}
-                .meta-label {{ display:block; color:#bcae92; font-size:11px; text-transform:uppercase; font-weight:800; margin-bottom:6px; }}
-                .promo-meta-item strong {{ color:#f7f2e8; font-size:13px; line-height:1.5; }}
-                .promo-code-box {{ margin-top:14px; border:1px dashed rgba(235,193,102,.42); border-radius:12px; padding:14px; background:rgba(235,193,102,.06); }}
-                .promo-code-box span {{ display:block; color:#bcae92; font-size:11px; text-transform:uppercase; font-weight:800; margin-bottom:6px; }}
-                .promo-code-box strong {{ color:var(--accent-a); font-size:24px; letter-spacing:.5px; }}
-                .promo-card-actions {{ display:flex; flex-wrap:wrap; gap:10px; margin-top:18px; }}
-                .primary-cta,.secondary-cta {{ display:inline-flex; align-items:center; justify-content:center; min-height:46px; padding:12px 18px; border-radius:10px; text-decoration:none; font-weight:900; }}
-                .primary-cta {{ background:linear-gradient(135deg,var(--accent-b),var(--accent-a)); color:#050505; }}
-                .secondary-cta {{ border:1px solid rgba(235,193,102,.42); color:var(--accent-a); }}
-                @media (max-width: 860px) {{
-                    .promo-grid {{ grid-template-columns:1fr; }}
-                    .hero-card {{ padding:24px; }}
-                    .promo-copy {{ min-height:0; }}
-                    .promo-meta-grid {{ grid-template-columns:1fr; }}
-                }}
-            </style>
+            <link rel="stylesheet" href="/web/css/lixafa.css?v=1"><script defer src="/web/js/offers.js?v=1"></script>
         </head>
-        <body>
+        <body class="lx-page offers">
             <main class="page-shell">
                 <nav class="page-nav">
-                    <a class="page-logo" href="/">{logo_html}<span>{site_name}</span></a>
-                    <a class="page-back" href="/">Beranda</a>
+                    <a class="page-logo" href="/"><img src="{logo_url}" alt="" class="page-logo-img"><span>{site_name}</span></a>
+                    <a class="page-back" href="/">← Beranda</a>
                 </nav>
-                <section class="hero-card">
-                    <div class="hero-badge">Website Promo</div>
-                    <h1>{hero_title}</h1>
-                    <p class="hero-copy">{hero_desc}</p>
-                </section>
-                <section class="promo-grid">{cards_html}</section>
+                <header class="offer-head">
+                    <h1>Promo <em>pilihan</em></h1>
+                    <small id="offerCount" aria-live="polite">{promo_count} Promo Aktif</small>
+                    {search}
+                </header>
+                <section class="offer-list" aria-label="Daftar promo">{cards_html}</section>
+                <p hidden id="noOffer">Promo tidak ditemukan. Coba nama produk atau kode lain.</p>
+                <footer><a href="/#produk-section">Lihat semua produk →</a></footer>
             </main>
         </body>
         </html>
@@ -3282,7 +3240,7 @@ async def information_page(slug: str):
     h1,h2{{line-height:1.28}}h1{{font-size:clamp(26px,4vw,38px);margin:10px 0 22px}}h2{{margin:30px 0 8px;font-size:20px}}
     p{{margin:0 0 14px;color:#cdc9c1}}footer{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
     @media(max-width:740px){{main{{display:flex;flex-direction:column-reverse;margin-top:24px}}nav{{margin-top:24px}}header{{font-size:14px}}}}
-    </style></head><body><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
+    </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"></head><body class="lx-page info"><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
     <a href="/">← Beranda</a></header><main><nav aria-label="Informasi">{links}</nav>
     <article><small>{updated}</small><h1>{title}</h1>{''.join(blocks)}
     <footer><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</footer></article></main></body></html>""")
@@ -3308,8 +3266,8 @@ async def render_public_page(slug: str) -> HTMLResponse:
     excerpt = html.escape(page.get("excerpt") or "")
     image_url = html.escape(page.get("image_url") or "")
     content_html = _render_text_blocks(page.get("content") or "")
-    logo_url = html.escape(settings_data.get("logo_url") or "")
-    logo_html = f'<img src="{logo_url}" alt="{site_name}" class="page-logo-img">' if logo_url else '<span class="page-logo-mark">L</span>'
+    logo_url = html.escape(settings_data.get("logo_url") or "/web/lixafa.webp")
+    logo_html = f'<img src="{logo_url}" alt="" class="page-logo-img">'
     image_html = f'<img src="{image_url}" alt="{title}" class="promo-cover">' if image_url else ""
     page_type = page.get("page_type") or "general"
     badge = html.escape(page.get("badge") or ("Promo Terbaru" if page_type == "promo" else "Info"))
@@ -3338,9 +3296,9 @@ async def render_public_page(slug: str) -> HTMLResponse:
         f"""
         <section class="promo-section promo-grid">
             <div>
-                <div class="section-kicker">Benefit</div>
+                <div class="section-kicker">Keuntungan</div>
                 <h2>{highlight_title}</h2>
-                <div class="benefit-list">{highlight_html or '<p class="muted">Tambahkan benefit promo dari dashboard admin.</p>'}</div>
+                <div class="benefit-list">{highlight_html or '<p class="muted">Cek ketentuan promo sebelum membayar.</p>'}</div>
             </div>
             <aside class="claim-panel">
                 {promo_code_html}
@@ -3412,13 +3370,13 @@ async def render_public_page(slug: str) -> HTMLResponse:
                 h1 {{ font-size:40px; }}
                 .promo-section {{ padding:20px; }}
             }}
-        </style>
+        </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><script defer src="/web/js/offers.js?v=1"></script>
     </head>
-    <body>
+    <body class="lx-page detail">
         <main class="page-shell">
             <nav class="page-nav">
                 <a class="page-logo" href="/">{logo_html}<span>{site_name}</span></a>
-                <a class="page-back" href="/">Beranda</a>
+                <a class="page-back" href="/">← Beranda</a>
             </nav>
             <section class="hero-card">
                 <div>
@@ -3435,54 +3393,6 @@ async def render_public_page(slug: str) -> HTMLResponse:
             <section class="promo-section content">{content_html}</section>
             {promo_extra_html}
             {terms_section}
-        </main>
-    </body>
-    </html>
-    """
-    return HTMLResponse(body)
-
-    page = _public_page_dict(rows[0], include_content=True)
-    settings_data = await get_public_site_settings()
-    site_name = html.escape(settings_data["site_name"])
-    title = html.escape(page["title"])
-    excerpt = html.escape(page.get("excerpt") or "")
-    image_url = html.escape(page.get("image_url") or "")
-    content = html.escape(page.get("content") or "").replace("\n", "<br>")
-    logo_url = html.escape(settings_data.get("logo_url") or "")
-    logo_html = f'<img src="{logo_url}" alt="{site_name}" class="page-logo-img">' if logo_url else '<span class="page-logo-mark">L</span>'
-    image_html = f'<img src="{image_url}" alt="{title}" class="page-cover">' if image_url else ""
-
-    body = f"""
-    <!DOCTYPE html>
-    <html lang="id">
-    <head>
-        <meta charset="UTF-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <title>{title} - {site_name}</title>
-        <style>
-            body {{ margin:0; background:#050505; color:#e8e1cf; font-family: Arial, sans-serif; }}
-            .page-shell {{ max-width: 860px; margin: 0 auto; padding: 28px 18px 56px; }}
-            .page-nav {{ display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 0; }}
-            .page-logo {{ display:flex; align-items:center; gap:10px; color:#e9c15d; text-decoration:none; font-weight:800; }}
-            .page-logo-img {{ width:auto; max-width:160px; height:40px; border-radius:0; object-fit:contain; background:transparent; border:none; }}
-            .page-logo-mark {{ color:#c19b32; }}
-            .page-back {{ color:#e9c15d; text-decoration:none; border:1px solid rgba(193,155,50,.45); padding:8px 12px; border-radius:8px; }}
-            .page-cover {{ width:100%; max-height:380px; object-fit:cover; border-radius:14px; border:1px solid rgba(193,155,50,.25); margin:22px 0; }}
-            h1 {{ color:#fff; font-size: clamp(32px, 7vw, 58px); line-height:1.05; margin:28px 0 12px; }}
-            .excerpt {{ color:#b9b1a2; font-size:17px; line-height:1.65; margin-bottom:26px; }}
-            .content {{ color:#e8e1cf; font-size:16px; line-height:1.85; border-top:1px solid rgba(193,155,50,.2); padding-top:24px; }}
-        </style>
-    </head>
-    <body>
-        <main class="page-shell">
-            <nav class="page-nav">
-                <a class="page-logo" href="/">{logo_html}<span>{site_name}</span></a>
-                <a class="page-back" href="/">Beranda</a>
-            </nav>
-            {image_html}
-            <h1>{title}</h1>
-            <div class="excerpt">{excerpt}</div>
-            <article class="content">{content}</article>
         </main>
     </body>
     </html>
