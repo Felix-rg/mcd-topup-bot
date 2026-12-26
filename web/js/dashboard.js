@@ -5470,7 +5470,18 @@ function providerSetup(data) {
     return `<section class="api-settings-card mb-4">
       <h5>API pembayaran & pemasok</h5>
       <p>${blocked ? "Checkout terbuka. Jeda pesanan baru sebelum mengganti akun." : config.paused ? "Checkout dijeda. Pesanan lama tetap diproses." : "Checkout ditutup oleh server."}</p>
-      ${owner && config.checkout ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
+      ${owner ? `<section class="rounded border p-3 mb-3">
+        <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
+        <strong>Mode uji etalase · ${config.trial?"ON":"OFF"}</strong>
+        <a class="btn btn-outline-warning" href="${config.trial?"/uji":"/"}" target="_blank" rel="noopener">Lihat tampilan pelanggan ↗</a></div>
+        <p class="small mt-2">${config.trial?"Semua pengunjung melihat simulasi. Checkout asli tetap ditutup saat mode uji dimatikan.":"Aktifkan untuk mencoba pembelian di halaman pelanggan. Semua pengunjung masuk simulasi dan checkout asli dijeda."} Pesanan asli sebelumnya tetap diproses.</p>
+        ${config.owner_origin===location.origin ? `${start("etalase")}${password}
+        <button class="btn btn-warning mt-2" role="switch" aria-checked="${!!config.trial}" value="${config.trial?"trial_off":"trial_on"}">${config.trial?"Matikan":"Aktifkan"} mode uji</button>
+        ${config.trial?'<button class="btn btn-outline-warning mt-2" value="trial_on">Perbarui sesi owner</button>':""}
+        ${result}`:"Buka alamat resmi toko untuk mengubah mode."}
+        <small class="d-block mt-2">Sesi owner berlaku satu jam di browser ini. Metode sandbox penyedia memakai akun uji tersimpan dan menggantikan tagihan uji terakhir. Memperbarui sesi menghapus riwayat simulasi.</small>
+      </section>` : ""}
+      ${owner && config.checkout && !config.trial ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
         ${start("checkout")}${password}<button type="submit" value="${blocked ? "pause" : "resume"}" class="btn btn-warning mt-2">${blocked ? "Jeda pesanan baru" : "Buka kembali checkout"}</button>${result}</details>` : ""}
       ${owner ? sandboxPanel(config) : ""}
       ${owner ? profileManager(config,password,blocked) : ""}

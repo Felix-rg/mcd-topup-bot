@@ -21,7 +21,7 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services import catalog_automation, media
-from app.routes import topup_routes
+from app.routes import topup_routes, trial
 from app.routes.admin_routes import router as admin_router
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,9 @@ app = FastAPI(
 
 RateRule = Tuple[str, str, int, int]
 RATE_LIMIT_RULES: tuple[RateRule, ...] = (
+    ("POST", "/uji/topup", 15, 60),
+    ("POST", "/uji/api/postpaid/inquiry", 30, 60),
+    ("POST", "/uji/api/promos/quote", 90, 60),
     ("POST", "/topup", 30, 60),
     ("POST", "/api/postpaid/inquiry", 20, 60),
     ("POST", "/api/pln/inquiry", 30, 60),
@@ -130,6 +133,8 @@ async def rate_limit_middleware(request: Request, call_next):
 @app.middleware("http")
 async def storefront_guard(request: Request, call_next):
     path = request.url.path.rstrip("/")
+    if connections.state.get("trial") and path in ("/api/payment/channels","/api/payment/quote","/api/customer/wallet/sync-open-payment","/check-nickname","/api/promos/quote"):
+        return JSONResponse({"detail":"Mode uji aktif. Muat ulang beranda."}, status_code=409)
     if request.method == "POST" and path in ORDER_PATHS and not settings.checkout_for(_client_ip(request)):
         return JSONResponse({"detail": "Transaksi belum dibuka. Tidak ada saldo yang dipotong."}, status_code=503)
     entering = request.method == "POST" and path in ORDER_PATHS
@@ -198,7 +203,17 @@ async def health(request: Request):
 
 
 @app.get("/")
-def home() -> FileResponse:
+def home():
+    if connections.state.get("trial"):
+        from fastapi.responses import RedirectResponse
+        return RedirectResponse("/uji",status_code=307)
+    return FileResponse(WEB / "index.html")
+
+
+@app.get("/uji")
+def trial_home():
+    if not connections.state.get("trial"):
+        return PlainTextResponse("Mode uji tidak aktif. Buka beranda untuk melihat toko.",status_code=409)
     return FileResponse(WEB / "index.html")
 
 
@@ -210,6 +225,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(trial.router)
 app.include_router(topup_routes.router)
 app.include_router(admin_router)
 

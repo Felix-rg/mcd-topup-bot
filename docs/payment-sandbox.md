@@ -25,3 +25,12 @@ Untuk panggilan keluar, administrator VPS perlu memeriksa dokumentasi resmi peny
 Terapkan konfigurasi dengan docker compose --env-file .env.vps up -d --no-deps --wait app. Host harus mengandung label sandbox, test, dev, staging atau uat. Hindari URL produksi dan jangan taruh token dalam URL. Pilih profil tersimpan di panel uji.
 
 Didukung POST JSON untuk tagihan, GET atau POST JSON untuk status, Bearer, X-API-Key dan header tambahan builder. Status dikenali dalam huruf kapital PAID, SUCCESS, FAILED, EXPIRED, UNPAID atau PENDING. Gateway dengan tanda tangan khusus, OAuth dinamis, callback wajib atau pengecekan memakai referensi eksternal memerlukan konektor tersendiri. Hasil uji tidak mengaktifkan gateway pada checkout.
+
+## Mode uji etalase
+
+Buka **API & Pemasok → Mode uji etalase** lewat domain HTTPS resmi. Masukkan password owner, aktifkan mode, lalu pilih **Lihat tampilan pelanggan**. Pengunjung beranda juga diarahkan ke /uji. Checkout asli dijeda. Pesanan yang sudah dibuat sebelumnya tetap diproses.
+
+- Pengunjung bisa mencoba produk etalase, memilih metode simulasi, menggunakan promo COBA (10%) dan memilih hasil pembayaran. Biaya lokal contoh Rp500. Gunakan data fiktif. Jika katalog kosong, simulasi menyediakan contoh produk. Stok, verifikasi nama dan tagihan pascabayar disimulasikan.
+- Browser yang menyalakan mode juga mendapat akses sandbox penyedia selama satu jam. Simpan akun sandbox lebih dulu. Pilih kelompok **Sandbox penyedia · owner** dan gunakan simulator penyedia. Untuk profil custom, metode mengikuti tagihan sandbox terakhir atau QRIS saat belum ada tagihan. Hanya satu tagihan sandbox terakhir per gateway yang dipantau. Tarif akhir mengikuti hasil sandbox.
+- ID uji hanya bisa ditelusuri di etalase uji. Simulasi tidak membuat pesanan toko, tidak mengirim WhatsApp, tidak memotong saldo dan tidak memesan produk asli. Login, deposit dan akun pelanggan tidak digunakan. Data simulasi bersifat sementara, maksimal 500 pesanan. Restart aplikasi atau pembaruan sesi owner menghapus riwayat uji etalase.
+- **Matikan mode uji** mengembalikan etalase biasa. Muat ulang beranda. Untuk berjualan, periksa kesiapan server lalu buka kembali checkout secara terpisah.

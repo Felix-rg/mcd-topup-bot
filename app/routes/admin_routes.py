@@ -2249,6 +2249,7 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
         provider_payload["connection_state"]["profiles"] = public_profiles(connections.state)
         from app.services.payment_sandbox import public_state
         provider_payload["connection_state"]["sandbox"] = public_state(connections.state)
+        provider_payload["connection_state"]["trial"] = bool(connections.state.get("trial"))
         provider_payload["connection_state"]["owner_origin"] = settings.app_base_url.rstrip("/")
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     try:

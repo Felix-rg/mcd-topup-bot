@@ -98,7 +98,7 @@ async def manage(request, admin):
     if action == "sandbox":
         from app.services.payment_sandbox import run
         return await run(data, settings, admin["id"])
-    if action not in ("read_profile", "pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
+    if action not in ("trial_on","trial_off","read_profile", "pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
         raise HTTPException(400, "Tindakan tidak tersedia.")
     async with vault.lock:
         current = vault.state
@@ -125,11 +125,21 @@ async def manage(request, admin):
             provider = profile["adapter"]
             action = {"use_profile": "save", "test_profile": "test", "detach_profile": "remove"}.get(action, "profile")
             message = "Profil dihapus." if original_action == "delete_profile" else "Profil tersimpan. Belum dipakai untuk transaksi."
-        if action == "profile":
+        if action in ("trial_on","trial_off"):
+            from secrets import token_hex
+            if vault.orders:
+                raise HTTPException(409, "Ada checkout berjalan. Tunggu sampai selesai.")
+            provider = "storefront"
+            new["trial"] = token_hex(16) if action=="trial_on" else ""
+            if action=="trial_on" and settings.checkout_enabled:
+                new["paused"] = True
+        elif action == "profile":
             pass
         elif action in ("pause", "resume"):
             provider = "checkout"
             if action == "resume":
+                if current.get("trial"):
+                    raise HTTPException(409,"Matikan mode uji sebelum membuka checkout.")
                 if not settings.checkout_enabled or not all(getattr(settings, k) for p in ("tripay","digiflazz") for k in vault.FIELDS[p]):
                     raise HTTPException(409, "Checkout server belum aktif atau akun utama belum lengkap.")
             new["paused"] = action == "pause"
@@ -177,4 +187,7 @@ async def manage(request, admin):
                 raise HTTPException(503, "Volume akun tidak dapat ditulis.") from None
             vault.apply(settings, new)
             logging.getLogger(__name__).info("Provider account changed %s", new["last"])
+    if action in ("trial_on","trial_off"):
+        from app.routes.trial import switch_response
+        return switch_response(action=="trial_on")
     return {"message": message}

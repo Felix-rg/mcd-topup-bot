@@ -1,0 +1,392 @@
+"""Isolated customer rehearsal. Never create orders, reserve stock or call fulfillment."""
+
+import asyncio
+import hmac
+import secrets
+import time
+from collections import OrderedDict
+from hashlib import sha256
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from app.core import connections as vault
+from app.core.settings import settings
+from app.routes import topup_routes as shop
+from app.services import payment_sandbox as gateway
+
+router = APIRouter(prefix="/uji")
+orders = OrderedDict()
+lock = asyncio.Lock()
+grant = {}
+COOKIE = "lf_trial_owner"
+
+
+def switch_response(enabled):
+    response = JSONResponse(
+        {"message": "Mode uji aktif." if enabled else "Mode uji dimatikan."}
+    )
+    grant.clear()
+    if enabled:
+        token = secrets.token_urlsafe()
+        grant["trial_cookie"] = sha256(token.encode()).hexdigest()
+        grant["trial_until"] = time.monotonic() + 3600
+        response.set_cookie(
+            COOKIE,
+            token,
+            max_age=3600,
+            secure=True,
+            httponly=True,
+            samesite="strict",
+            path="/uji",
+        )
+    else:
+        response.delete_cookie(COOKIE, path="/uji")
+    orders.clear()
+    return response
+
+
+def require_mode():
+    if not vault.state.get("trial"):
+        raise HTTPException(409, "Mode uji sudah berakhir. Kembali ke beranda.")
+    return vault.state["trial"]
+
+
+def owner(request):
+    # The temporary browser grant has no production permissions.
+    return time.monotonic() < grant.get("trial_until", 0) and hmac.compare_digest(
+        sha256(request.cookies.get(COOKIE, "").encode()).hexdigest(),
+        grant.get("trial_cookie", ""),
+    )
+
+
+def methods(request):
+    result = {
+        "DEMOQR": ("QRIS · Tripay", None, "QRIS"),
+        "DEMODANA": ("DANA QRIS", None, "QRIS"),
+        "DEMOVA": ("Transfer bank", None, "VA"),
+    }
+    for key, p in vault.state.get("profiles", {}).items():
+        if p.get("sandbox"):
+            result["SIM" + key.upper()] = (p["name"], None, "QRIS")
+            if owner(request) and {"invoice", "status"} <= p["plans"].keys():
+                last = vault.state.get("sandbox", {}).get(key, {}).get("invoice", {})
+                method = last.get("method", "QRIS")
+                result["API" + key.upper() + "_" + method.upper()] = (
+                    p["name"] + " · " + method,
+                    key,
+                    method,
+                )
+    if owner(request):
+        for key, name in (("tripay", "Tripay"), ("dana", "DANA")):
+            for code in vault.state.get("sandbox", {}).get(key, {}).get("channels", []):
+                result[key.upper() + "_" + code.upper()] = (
+                    name + " · " + code,
+                    key,
+                    code,
+                )
+    return result
+
+
+@router.get("/api/payment/channels")
+async def channels(request: Request):
+    require_mode()
+    return dict(
+        success=True,
+        source="sandbox",
+        channels=[
+            dict(
+                code=code,
+                name=name,
+                group="Sandbox penyedia · owner" if key else "Simulasi langsung",
+                active=True,
+                maintenance=False,
+                minimum_amount=1000 if key else 1,
+                maximum_amount=1000000 if key else 0,
+            )
+            for code, (name, key, _) in methods(request).items()
+        ],
+    )
+
+
+@router.get("/api/site-settings")
+async def branding():
+    require_mode()
+    return {
+        **await shop.get_public_site_settings(),
+        "checkout_enabled": True,
+        "sandbox": True,
+    }
+
+
+@router.get("/api/products")
+async def catalog():
+    require_mode()
+    current = await shop.get_public_products()
+    items = [
+        dict(
+            p,
+            buyer_product_status=True,
+            seller_product_status=True,
+            unlimited_stock=True,
+            price=25000 if p.get("product_type") == "postpaid" else p["price"],
+        )
+        for p in current["products"]
+        if p.get("product_type") == "postpaid" or p["price"] > 0
+    ]
+    if not items:
+        for sku, brand, name, price, category in [
+            ("demo-ff", "Free Fire", "50 Diamond", 10000, "Games"),
+            ("demo-ml", "Mobile Legends", "12 Diamond", 5000, "Games"),
+            ("demo-tel", "Telkomsel", "Pulsa 10.000", 11500, "Pulsa"),
+        ]:
+            items.append(
+                dict(
+                    sku=sku,
+                    provider=brand,
+                    name=name,
+                    price=price,
+                    original_price=price,
+                    category=category,
+                    product_type="prepaid",
+                    unlimited_stock=True,
+                    buyer_product_status=True,
+                    seller_product_status=True,
+                    promo_badge="Contoh",
+                )
+            )
+        items.append(
+            dict(
+                sku="demo-tagihan",
+                provider="PLN",
+                name="Tagihan contoh",
+                price=25000,
+                original_price=25000,
+                category="Tagihan",
+                product_type="postpaid",
+                unlimited_stock=True,
+            )
+        )
+    return {"products": items}
+
+
+@router.post("/check-nickname")
+async def nickname():
+    require_mode()
+    return dict(verified=True, nickname="Pemain Uji")
+
+
+async def prices(body, request):
+    sku = body.get("sku") or body.get("nominal")
+    if not isinstance(sku, str) or not isinstance(body.get("method"), str):
+        raise HTTPException(400, "Pilih produk dan pembayaran.")
+    item = next(
+        (i for i in (await catalog())["products"] if i["sku"].lower() == sku.lower()),
+        None,
+    )
+    channel = methods(request).get(body["method"])
+    if not item or not channel:
+        raise HTTPException(409, "Produk atau metode uji berubah. Muat ulang.")
+    price = int(item["price"])
+    if body.get("promo_code") and body["promo_code"] != "COBA":
+        raise HTTPException(400, "Gunakan kode COBA untuk simulasi promo.")
+    discount = price // 10 if body.get("promo_code") else 0
+    fee = 0 if channel[1] else 500
+    return (
+        dict(
+            success=True,
+            product_name=item["name"],
+            original_amount=price,
+            base_amount=price - discount,
+            discount_amount=discount,
+            payment_fee=fee,
+            total=price - discount + fee,
+        ),
+        channel,
+    )
+
+
+@router.post("/api/promos/quote")
+async def quote(body: dict, request: Request):
+    return (await prices(body, request))[0]
+
+
+def view(row):
+    now = time.monotonic()
+    if row["stage"] == "processing" and now - row["paid_at"] >= 4:
+        row.update(stage="success", topup_status="SUCCESS")
+    if row["stage"] == "pending_payment" and now > row["expires"]:
+        row.update(stage="failed", payment_status="EXPIRED")
+    row["amount"] = row["total"]
+    row["status"] = (
+        row["topup_status"]
+        if row["payment_status"] == "PAID"
+        else row["payment_status"]
+    )
+    row["note"] = "Mode uji · Tidak ada pembayaran atau pengiriman asli."
+    row["timeline"] = [
+        dict(label="Pesanan uji dibuat", done=True),
+        dict(
+            label="Pembayaran uji",
+            done=row["payment_status"] == "PAID",
+            active=row["stage"] == "pending_payment",
+        ),
+        dict(
+            label="Simulasi pengiriman",
+            done=row["stage"] == "success",
+            active=row["stage"] == "processing",
+        ),
+    ]
+    return {
+        k: v
+        for k, v in row.items()
+        if not k.startswith("_") and k not in ("paid_at", "expires")
+    }
+
+
+def settle(row, status):
+    if status in ("SUCCESS", "PAID"):
+        row.update(
+            stage="processing",
+            payment_status="PAID",
+            paid_at=time.monotonic(),
+            topup_status="PROCESSING",
+        )
+    elif status in ("FAILED", "EXPIRED", "CANCELED"):
+        row.update(stage="failed", payment_status=status, topup_status="FAILED")
+
+
+def get_row(oid, request):
+    epoch = require_mode()
+    row = orders.get(oid)
+    if (
+        not row
+        or row["_epoch"] != epoch
+        or time.monotonic() > row["expires"] + 1800
+        or (row["_key"] and not owner(request))
+    ):
+        raise HTTPException(404, "Tagihan uji sudah tidak tersedia.")
+    return row
+
+
+@router.post("/api/postpaid/inquiry")
+async def postpaid(body: dict, request: Request):
+    if body.get("preview_only") is True:
+        return dict(
+            **(await prices(body, request))[0],
+            preview_only=True,
+            customer_name="Pelanggan Uji"
+        )
+    return await checkout(body, request)
+
+
+@router.post("/topup")
+async def checkout(body: dict, request: Request):
+    epoch = require_mode()
+    nonce = request.headers.get("idempotency-key", "")
+    if not 8 <= len(nonce) <= 128:
+        raise HTTPException(400, "Ulangi dari konfirmasi pesanan.")
+    oid = (
+        "UJI-"
+        + hmac.digest(
+            settings.secret_key.encode(), (epoch + nonce).encode(), "sha256"
+        ).hex()[:32]
+    )
+    amounts, (name, key, method) = await prices(body, request)
+    if body.get("confirmed_total") != amounts["total"]:
+        raise HTTPException(409, "Total uji berubah. Periksa lagi.")
+    async with lock:
+        if require_mode() != epoch:
+            raise HTTPException(409, "Mode berubah. Muat ulang.")
+        if oid in orders:
+            return view(get_row(oid, request))
+        row = dict(
+            **amounts,
+            id=oid,
+            stage="pending_payment",
+            payment_status="UNPAID",
+            topup_status="PENDING",
+            payment_name=name,
+            payment_method=method,
+            sandbox=True,
+            simulated=not key,
+            expires=time.monotonic() + 900,
+            _key=key,
+            _epoch=epoch
+        )
+        if key:
+            if not owner(request) or request.headers.get(
+                "origin"
+            ) != settings.app_base_url.rstrip("/"):
+                raise HTTPException(403, "Buka kembali sesi uji dari dashboard owner.")
+            last = vault.state.get("sandbox", {}).get(key, {}).get("invoice", {})
+            result = await gateway.run(
+                dict(
+                    operation="invoice",
+                    provider=key,
+                    revision=vault.state["revision"],
+                    amount=row["total"],
+                    method=method,
+                    id=last.get("id"),
+                ),
+                settings,
+                "trial",
+            )
+            inv = result["sandbox"]["invoice"]
+            row.update(
+                _invoice=inv["id"],
+                _checked=time.monotonic(),
+                reference=inv["reference"],
+                total=inv["total"],
+                qr_url=result.get("qr"),
+                pay_url=inv.get("link"),
+            )
+        if require_mode() != epoch:
+            raise HTTPException(409, "Mode berubah.")
+        orders[oid] = row
+        if len(orders) > 500:
+            orders.popitem(last=False)
+        return view(row)
+
+
+@router.get("/topup/{oid}")
+async def status(oid: str, request: Request):
+    row = get_row(oid, request)
+    view(row)
+    key = row["_key"]
+    if key and row["stage"] == "pending_payment":
+        inv = vault.state.get("sandbox", {}).get(key, {}).get("invoice", {})
+        if inv.get("id") != row["_invoice"]:
+            raise HTTPException(404, "Tagihan uji telah diganti.")
+        if (
+            inv["status"] not in gateway.TERMINAL
+            and time.monotonic() - row["_checked"] >= 15
+        ):
+            row["_checked"] = time.monotonic()
+            result = await gateway.run(
+                dict(
+                    operation="status",
+                    provider=key,
+                    revision=vault.state["revision"],
+                    id=row["_invoice"],
+                ),
+                settings,
+                "trial",
+            )
+            inv = result["sandbox"]["invoice"]
+        if row["stage"] == "pending_payment":
+            settle(row, inv["status"])
+    return view(row)
+
+
+@router.post("/topup/{oid}/{decision}")
+async def decide(oid: str, decision: str, request: Request):
+    row = get_row(oid, request)
+    if view(row)["stage"] != "pending_payment" or not (
+        decision == "cancel"
+        or row["simulated"]
+        and decision in ("paid", "failed", "expired")
+    ):
+        raise HTTPException(409, "Status uji tidak dapat diubah.")
+    settle(row, "CANCELED" if decision == "cancel" else decision.upper())
+    return view(row)

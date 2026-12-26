@@ -165,6 +165,8 @@ class Settings(BaseSettings):
     @property
     def accepts_orders(self) -> bool:
         from app.core import connections
+        if connections.state.get("trial"):
+            return False
         return (self.checkout_enabled and not connections.state["paused"]) or self.app_env in {"development", "test"}
 
     @property

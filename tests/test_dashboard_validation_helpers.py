@@ -624,8 +624,8 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('id="edit_promo_simulation_identity_mode"', dashboard_html)
         self.assertIn('id="edit_promo_simulation_customer_id"', dashboard_html)
         self.assertIn('/web/css/admin.css?v=20', dashboard_html)
-        self.assertIn('/web/js/dashboard.js?v=sandbox1', dashboard_html)
-        self.assertIn('/web/js/topup.js?v=41', storefront_html)
+        self.assertIn('/web/js/dashboard.js?v=trial2', dashboard_html)
+        self.assertIn('/web/js/topup.js?v=42', storefront_html)
 
     def test_promo_save_uses_json_and_dashboard_has_unique_ids(self):
         root = Path(__file__).resolve().parents[1]
@@ -659,7 +659,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertEqual(runtime_collisions, [], f"Runtime promo IDs collide with base HTML: {runtime_collisions}")
         self.assertIn('<option value="banner">Konten banner</option>', dashboard_js)
         self.assertIn('<option value="payment_method">Promo metode pembayaran</option>', dashboard_js)
-        self.assertIn('/web/js/dashboard.js?v=sandbox1', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=trial2', dashboard_html)
 
     def test_admin_actions_use_forms_and_named_product_picker(self):
         web = Path(__file__).resolve().parents[1] / "web"

@@ -1,3 +1,45 @@
+const trialStore = typeof location !== "undefined" && /^\/uji\/?$/.test(location.pathname);
+const shopStorage = trialStore ? {
+    getItem: key => sessionStorage.getItem("trial:"+key),
+    setItem: (key,value) => sessionStorage.setItem("trial:"+key,value),
+    removeItem: key => sessionStorage.removeItem("trial:"+key)
+} : localStorage;
+
+function shopRequest(path, options={}) {
+    if (!trialStore) return fetch(path,options);
+    if (path==="/api/promos/active") return Promise.resolve(Response.json({promos:[]}));
+    if (path==="/api/storefront/stats") return Promise.resolve(Response.json({}));
+    if (options.body && typeof options.body==="string") {
+        const body = JSON.parse(options.body);
+        for (const key of ["phone","target_id","nickname","customer_no","user_id","zone_id"]) delete body[key];
+        options = {...options,body:JSON.stringify(body)};
+    }
+    const url = new URL("/uji"+path,location.origin);
+    if (!url.pathname.startsWith("/uji/")) throw new Error("Alamat uji tidak valid.");
+    return fetch(url,{...options,redirect:"error",cache:"no-store"});
+}
+
+async function simulateOutcome(decision) {
+    if (!trialStore || !currentOrderId) return;
+    try {
+        const res=await shopRequest("/topup/"+encodeURIComponent(currentOrderId)+"/"+decision,{method:"POST"});
+        if (!res.ok) throw new Error();
+        await updateStatusRealtime();
+    } catch {
+        Swal.fire("Simulasi selesai atau sesi berubah","Muat ulang etalase untuk mencoba lagi.","info");
+    }
+}
+
+function trialActions(order) {
+    if (!trialStore) return "";
+    if (!order.simulated) return `<p class="text-warning mt-3">Sandbox penyedia · Jangan bayar dengan uang asli. Gunakan simulator penyedia lalu cek status.</p><code>${escapeHtml(order.reference||"")}</code>`;
+    return `<p class="text-warning mt-3">Simulasikan hasil pembayaran</p>
+        <div class="d-flex gap-2 justify-content-center flex-wrap">
+        <button class="btn btn-success" onclick="simulateOutcome('paid')">Berhasil</button>
+        <button class="btn btn-outline-danger" onclick="simulateOutcome('failed')">Gagal</button>
+        <button class="btn btn-outline-light" onclick="simulateOutcome('expired')">Kedaluwarsa</button></div>`;
+}
+
 let products = [];
 let productCategories = [];
 let providerIndex = {};
@@ -7,7 +49,7 @@ let selectedItemName = null;
 let selectedPrice = null;
 let selectedProviderData = null;
 let currentOrderId = null;
-let currentOrderAccessToken = localStorage.getItem("last_order_access_token") || "";
+let currentOrderAccessToken = shopStorage.getItem("last_order_access_token") || "";
 const ORDER_ACCESS_TOKENS_STORAGE_KEY = "order_access_tokens";
 const MAX_STORED_ORDER_ACCESS_TOKENS = 10;
 let checkoutIdempotencyKey = "";
@@ -15,7 +57,7 @@ let confirmModal;
 let activePromos = [];
 let initialPromos;
 let appliedPromoCode = null;
-let customerToken = localStorage.getItem("customer_token") || "";
+let customerToken = shopStorage.getItem("customer_token") || "";
 let currentCustomer = null;
 let activeCategoryFilter = "ALL";
 let storefrontStats = {};
@@ -85,7 +127,7 @@ function buildCheckoutQuoteHeaders(token = "") {
 
 function storedOrderAccessTokens() {
     try {
-        const parsed = JSON.parse(localStorage.getItem(ORDER_ACCESS_TOKENS_STORAGE_KEY) || "{}");
+        const parsed = JSON.parse(shopStorage.getItem(ORDER_ACCESS_TOKENS_STORAGE_KEY) || "{}");
         return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
     } catch (_) {
         return {};
@@ -98,24 +140,24 @@ function saveOrderAccessToken(orderId, token) {
         delete tokens[orderId];
         tokens[orderId] = token;
         const retainedEntries = Object.entries(tokens).slice(-MAX_STORED_ORDER_ACCESS_TOKENS);
-        localStorage.setItem(ORDER_ACCESS_TOKENS_STORAGE_KEY, JSON.stringify(Object.fromEntries(retainedEntries)));
+        shopStorage.setItem(ORDER_ACCESS_TOKENS_STORAGE_KEY, JSON.stringify(Object.fromEntries(retainedEntries)));
         return;
     }
     delete tokens[orderId];
-    localStorage.setItem(ORDER_ACCESS_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
+    shopStorage.setItem(ORDER_ACCESS_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
 }
 
 function rememberOrderAccess(order) {
     const orderId = String(order?.id || "").trim();
     if (!orderId) return;
     currentOrderId = orderId;
-    localStorage.setItem("last_order_id", currentOrderId);
+    shopStorage.setItem("last_order_id", currentOrderId);
     currentOrderAccessToken = String(order?.order_access_token || "").trim();
     saveOrderAccessToken(orderId, currentOrderAccessToken);
     if (currentOrderAccessToken) {
-        localStorage.setItem("last_order_access_token", currentOrderAccessToken);
+        shopStorage.setItem("last_order_access_token", currentOrderAccessToken);
     } else {
-        localStorage.removeItem("last_order_access_token");
+        shopStorage.removeItem("last_order_access_token");
     }
 }
 
@@ -123,10 +165,10 @@ function clearRememberedOrder(orderId = currentOrderId, keepReceipt = false) {
     const resolvedOrderId = String(orderId || "").trim();
     if (resolvedOrderId && !keepReceipt) saveOrderAccessToken(resolvedOrderId, "");
 
-    const storedOrderId = localStorage.getItem("last_order_id") || "";
+    const storedOrderId = shopStorage.getItem("last_order_id") || "";
     if (!resolvedOrderId || storedOrderId === resolvedOrderId) {
-        localStorage.removeItem("last_order_id");
-        localStorage.removeItem("last_order_access_token");
+        shopStorage.removeItem("last_order_id");
+        shopStorage.removeItem("last_order_access_token");
     }
     if (!resolvedOrderId || String(currentOrderId || "") === resolvedOrderId) {
         currentOrderId = null;
@@ -137,8 +179,8 @@ function clearRememberedOrder(orderId = currentOrderId, keepReceipt = false) {
 function orderAccessHeaders(orderId = currentOrderId) {
     const headers = {};
     const resolvedOrderId = String(orderId || "");
-    const storedOrderId = localStorage.getItem("last_order_id") || "";
-    const storedToken = localStorage.getItem("last_order_access_token") || "";
+    const storedOrderId = shopStorage.getItem("last_order_id") || "";
+    const storedToken = shopStorage.getItem("last_order_access_token") || "";
     const tokenMap = storedOrderAccessTokens();
     if (currentOrderAccessToken && resolvedOrderId === String(currentOrderId || "")) {
         headers["X-Order-Access-Token"] = currentOrderAccessToken;
@@ -330,7 +372,7 @@ function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang d
 
 async function loadSiteBranding() {
     try {
-        const res = await fetch("/api/site-settings");
+        const res = await shopRequest("/api/site-settings");
         if (!res.ok) throw new Error("Status toko tidak tersedia");
         const data = await res.json();
         setStoreAvailability(data.checkout_enabled === true);
@@ -619,7 +661,7 @@ function renderPaymentChannels() {
             const availability = channelAvailability(channel, amount);
             const isActive = code === resolvedMethod && availability.enabled;
             const feeLabel = paymentFeeLabel(channel, amount);
-            const showCode = code !== normalizePaymentCode(channel.name || code) && code.length <= 6;
+            const showCode = !trialStore && code !== normalizePaymentCode(channel.name || code) && code.length <= 6;
             return `
                 <button type="button" class="payment-option-txn ${isActive ? "active" : ""} ${availability.enabled ? "" : "disabled"}"
                     data-payment-method="${escapeHtml(code)}" aria-pressed="${isActive ? "true" : "false"}"
@@ -656,7 +698,7 @@ async function loadPaymentChannels() {
     renderPaymentChannels();
     renderPublicPaymentDisplays();
     try {
-        const res = await fetch("/api/payment/channels", {
+        const res = await shopRequest("/api/payment/channels", {
             signal: controller.signal,
             cache: "no-store",
         });
@@ -689,7 +731,7 @@ async function loadPaymentChannels() {
 async function customerFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (customerToken) headers["customer-token"] = customerToken;
-    const res = await fetch(url, { ...options, headers });
+    const res = await shopRequest(url, { ...options, headers });
     const raw = await res.text();
     let data = {};
     if (raw) {
@@ -707,8 +749,8 @@ function setCustomerSession(token, customer) {
     const transition = selectionPromoTransition(document.getElementById("promo_code")?.value, appliedPromoCode);
     customerToken = token || "";
     currentCustomer = customer || null;
-    if (customerToken) localStorage.setItem("customer_token", customerToken);
-    else localStorage.removeItem("customer_token");
+    if (customerToken) shopStorage.setItem("customer_token", customerToken);
+    else shopStorage.removeItem("customer_token");
     const navLabel = document.getElementById("customer_nav_label");
     if (navLabel) navLabel.textContent = currentCustomer ? (currentCustomer.name || "Akun") : "Akun";
     const waInput = document.getElementById("wa_pembeli");
@@ -737,7 +779,7 @@ async function loadCustomerSession() {
 
 async function loadStorefrontStats() {
     try {
-        const res = await fetch("/api/storefront/stats");
+        const res = await shopRequest("/api/storefront/stats");
         if (!res.ok) return;
         storefrontStats = await res.json();
         const successRate = Number(storefrontStats.success_rate || 0);
@@ -778,7 +820,7 @@ async function authenticateCustomer(action, payload) {
     buttons.forEach(button => button.disabled = true);
     feedback.textContent = "";
     try {
-        const response = await fetch("/api/customer/" + action, {
+        const response = await shopRequest("/api/customer/" + action, {
             method: "POST",
             headers: {"Content-Type": "application/json"},
             body: JSON.stringify(payload),
@@ -819,7 +861,7 @@ async function prepareGoogleLogin() {
     button.replaceChildren();
     if (location.protocol !== "https:" || customerToken) return;
     try {
-        const response = await fetch("/api/customer/google/config", {cache: "no-store"});
+        const response = await shopRequest("/api/customer/google/config", {cache: "no-store"});
         if (!response.ok) return;
         const config = await response.json();
         if (!config.enabled || config.origin !== location.origin || version !== googleVersion) return;
@@ -1216,21 +1258,30 @@ function bindStorefrontInteractions() {
 document.addEventListener("DOMContentLoaded", () => {
     confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
     bindStorefrontInteractions();
-    bindCustomerAuth();
+    if (trialStore) {
+        document.querySelectorAll('[data-bs-target="#customerAccountModal"]').forEach(el=>el.remove());
+        document.body.insertAdjacentHTML("afterbegin",`<aside style="position:fixed;inset:0 0 auto;z-index:20000;background:#ffce62;color:#15120c;text-align:center;font:bold 12px/26px system-ui;pointer-events:none">MODE UJI · Tanpa pembayaran atau pengiriman asli</aside>`);
+        document.getElementById("navbar").style.top="26px";
+        document.body.style.paddingTop="26px";
+        document.getElementById("promo_code")?.setAttribute("placeholder","Coba kode COBA · diskon 10%");
+        const phone=document.getElementById("wa_pembeli");
+        if (phone) phone.value="080000000000";
+        document.getElementById("wa_pembeli")?.insertAdjacentHTML("afterend",'<small class="text-warning">Gunakan data contoh. Promo COBA memberi diskon uji 10%. Biaya simulasi Rp500.</small>');
+    } else bindCustomerAuth();
     loadSiteBranding();
 
     loadProducts();
     initialPromos = loadActivePromos();
-    loadCustomerSession();
+    if (!trialStore) loadCustomerSession();
     loadStorefrontStats();
     syncCheckoutControls();
 
-    const lastOrderId = localStorage.getItem("last_order_id");
+    const lastOrderId = shopStorage.getItem("last_order_id");
 
 
     if (lastOrderId) {
         currentOrderId = lastOrderId;
-        currentOrderAccessToken = localStorage.getItem("last_order_access_token") || "";
+        currentOrderAccessToken = shopStorage.getItem("last_order_access_token") || "";
         currentPopupStatus = null; // Reset status popup
         currentPopupPaymentKey = null;
         
@@ -1252,7 +1303,7 @@ async function loadActivePromos() {
         container.innerHTML = `<div class="empty-storefront">Memuat promo aktif...</div>`;
     }
     try {
-        const res = await fetch("/api/promos/active");
+        const res = await shopRequest("/api/promos/active");
         if (!res.ok) throw new Error("Gagal memuat promo aktif");
         const data = await res.json();
         activePromos = Array.isArray(data.promos) ? data.promos : [];
@@ -1363,7 +1414,7 @@ async function loadProducts() {
         container.innerHTML = `<div class="empty-storefront">Memuat katalog produk...</div>`;
     }
     try {
-        const res = await fetch("/api/products");
+        const res = await shopRequest("/api/products");
         if (!res.ok) throw new Error("Gagal mengambil data produk");
         const data = await res.json();
         if (Array.isArray(data)) {
@@ -1609,7 +1660,7 @@ function renderPaymentGuide(data = {}) {
             <strong class="text-end" style="color:#f6f7fb;">${escapeHtml(value)}</strong>
         </div>`).join("");
 
-    const emptyHtml = !qrHtml && !payCodeHtml && !qrStringHtml && !payUrlHtml
+    const emptyHtml = !data.sandbox && !qrHtml && !payCodeHtml && !qrStringHtml && !payUrlHtml
         ? `<div class="alert alert-warning mt-3 mb-0">Detail pembayaran belum tersedia. Cek status beberapa saat lagi.</div>`
         : "";
 
@@ -2093,7 +2144,7 @@ async function requestCheckoutQuote(context, signal) {
     let fallbackError = null;
 
     try {
-        const response = await fetch("/api/promos/quote", {
+        const response = await shopRequest("/api/promos/quote", {
             method: "POST",
             headers,
             body: JSON.stringify(payload),
@@ -2119,7 +2170,7 @@ async function requestCheckoutQuote(context, signal) {
         if (context.targetId) params.set("target_id", context.targetId);
         const legacyHeaders = {};
         if (customerToken) legacyHeaders["customer-token"] = customerToken;
-        const response = await fetch(`/api/payment/quote?${params.toString()}`, { headers: legacyHeaders, signal });
+        const response = await shopRequest(`/api/payment/quote?${params.toString()}`, { headers: legacyHeaders, signal });
         const data = await readResponseJson(response);
         if (response.ok && data.success !== false) return { data, source: "payment_quote" };
         const error = checkoutQuoteError(response, data, "Quote pembayaran tidak tersedia.");
@@ -2475,7 +2526,7 @@ function cekNicknameOtomatis() {
     typingTimer = setTimeout(async () => {
         let verifiedName = "";
         try {
-            const res = await fetch("/check-nickname", {
+            const res = await shopRequest("/check-nickname", {
                 method: "POST", headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({ game_code: selectedProvider, user_id: uid, zone_id: zoneId })
             });
@@ -2557,7 +2608,7 @@ async function preparePostpaidOrder(accountId, method) {
     if (!waPembeli) throw new Error("Nomor WhatsApp wajib diisi.");
     const headers = { "Content-Type": "application/json" };
     if (customerToken) headers["customer-token"] = customerToken;
-    const res = await fetch("/api/postpaid/inquiry", {
+    const res = await shopRequest("/api/postpaid/inquiry", {
         method: "POST",
         headers,
         body: JSON.stringify({
@@ -2678,7 +2729,7 @@ async function validasiSebelumBeli() {
     document.getElementById("conf-id").innerText = accountId;
     document.getElementById("conf-nick").innerText = nickname; // Nickname ditaruh di sini
     document.getElementById("conf-item").innerText = selectedItemName;
-    document.getElementById("conf-method").innerText = paymentMethodDisplay(freeCheckout ? "FREE_PROMO" : method);
+    document.getElementById("conf-method").innerText = trialStore ? getPaymentChannelByCode(method)?.name || method : paymentMethodDisplay(freeCheckout ? "FREE_PROMO" : method);
     
     document.getElementById("conf-base-price").innerText = formatCurrency(originalPrice);
     const discountNode = document.getElementById("conf-discount");
@@ -2689,7 +2740,7 @@ async function validasiSebelumBeli() {
     document.getElementById("conf-price").innerText = formatCurrency(totalPrice);
 
     // 6. Tampilkan Modalnya ke layar
-    document.getElementById("btnEksekusi").textContent = freeCheckout ? "Konfirmasi pesanan gratis" : "Bayar sekarang";
+    document.getElementById("btnEksekusi").textContent = trialStore ? "Buat pesanan uji" : freeCheckout ? "Konfirmasi pesanan gratis" : "Bayar sekarang";
     lastConfirmedAmount = totalPrice;
     confirmModal.show();
     if (continueButton) continueButton.disabled = false;
@@ -2739,7 +2790,7 @@ async function eksekusiBeli() {
             ...(postpaid ? { preview_only: false, customer_no: uid, sku: selectedSku }
                 : { target_id, provider: selectedProvider, nominal: selectedSku, nickname })
         };
-        const res = await fetch(postpaid ? "/api/postpaid/inquiry" : "/topup", {
+        const res = await shopRequest(postpaid ? "/api/postpaid/inquiry" : "/topup", {
             method: "POST", headers: requestHeaders, body: JSON.stringify(payload)
         });
         const data = await res.json();
@@ -2798,7 +2849,7 @@ async function updateStatusRealtime() {
     const orderId = currentOrderId;
     const sequence = ++statusSequence;
     try {
-        const res = await fetch("/topup/" + encodeURIComponent(orderId), { headers: orderAccessHeaders() });
+        const res = await shopRequest("/topup/" + encodeURIComponent(orderId), { headers: orderAccessHeaders() });
         if (sequence !== statusSequence || currentOrderId !== orderId) return;
         if (!res.ok) {
             if ([401, 403, 404].includes(res.status)) {
@@ -2816,8 +2867,8 @@ async function updateStatusRealtime() {
         if (stage === "success") {
             if (currentPopupStatus !== "success") {
                 Swal.fire({
-                    title: 'Berhasil!',
-                    text: `Pesanan ${orderId} berhasil dikirim. Simpan ID ini untuk mengecek kembali statusnya.`,
+                    title: trialStore ? 'Simulasi berhasil' : 'Berhasil!',
+                    text: trialStore ? `ID uji ${orderId}. Produk tidak dikirim dan saldo tidak berubah.` : `Pesanan ${orderId} berhasil dikirim. Simpan ID ini untuk mengecek kembali statusnya.`,
                     icon: 'success',
                     background: '#111111',
                     color: '#f5f5f5',
@@ -2831,7 +2882,7 @@ async function updateStatusRealtime() {
             if (currentPopupStatus !== "failed") {
                 Swal.fire({
                     title: 'Pesanan belum berhasil',
-                    text: String(data.payment_status).toUpperCase() === "PAID"
+                    text: trialStore ? (data.payment_status==="EXPIRED"?"Tagihan uji kedaluwarsa.":"Pembayaran uji gagal. Tidak ada uang yang dipotong.") : String(data.payment_status).toUpperCase() === "PAID"
                         ? `Pembayaran sudah masuk. Jangan bayar lagi. Hubungi bantuan dengan ID ${orderId} untuk pemeriksaan.`
                         : `Cek status pembayaran untuk pesanan ${orderId}. Bila saldo terpotong, hubungi bantuan sebelum membeli lagi.`,
                     icon: 'error',
@@ -2889,9 +2940,11 @@ function showStatusResult(status, orderData = {}) {
         });
     } else if (status === "pending_payment") {
         Swal.fire({
-            title: 'Selesaikan Pembayaran',
+            title: trialStore ? 'Pembayaran uji' : 'Selesaikan Pembayaran',
             html: `
                 ${renderPaymentGuide(orderData)}
+                ${trialStore ? `<div class="text-break small">ID uji · <code>${escapeHtml(orderData.id)}</code></div>` : ""}
+                ${trialActions(orderData)}
                 <button onclick="updateStatusRealtime()" class="btn btn-warning rounded-pill px-4 py-2 mt-3 fw-bold w-100">
                     <i class="bi bi-arrow-repeat"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 0 1 17-3M20 3v5h-5M21 13a9 9 0 0 1-17 3M4 21v-5h5"/></svg></i> Cek Status
                 </button>
@@ -2908,11 +2961,11 @@ function showStatusResult(status, orderData = {}) {
         });
     } else if (status === "processing") {
         Swal.fire({
-            title: 'Menunggu Pesanan Dikirim',
+            title: trialStore ? 'Simulasi pengiriman' : 'Menunggu Pesanan Dikirim',
             html: `
                 <div class="spinner-border text-success my-3" role="status" style="width: 3rem; height: 3rem;"></div><br>
-                <h5 class="text-success fw-bold mb-2">Pembayaran diterima, pesanan sedang dikirim ke provider.</h5>
-                <p class="small text-muted">Mohon tunggu sebentar, pesanan sedang dikirim ke provider dan akan otomatis berubah jika sudah masuk.</p>
+                <h5 class="text-success fw-bold mb-2">${trialStore?"Pembayaran uji diterima.":"Pembayaran diterima, pesanan sedang dikirim ke provider."}</h5>
+                <p class="small text-muted">${trialStore?"Menunggu hasil simulasi. Pemasok tidak dihubungi.":"Mohon tunggu sebentar, pesanan sedang dikirim ke provider dan akan otomatis berubah jika sudah masuk."}</p>
             `,
             showConfirmButton: false,
             allowOutsideClick: false,
@@ -2955,7 +3008,7 @@ window.batalkanTransaksi = function() {
             // 1. LAPOR KE SERVER BUAT GANTI STATUS DATABASE JADI CANCELED
             if (currentOrderId) {
                 try {
-                    const cancelResponse = await fetch(`/topup/${currentOrderId}/cancel`, {
+                    const cancelResponse = await shopRequest(`/topup/${currentOrderId}/cancel`, {
                         method: "POST",
                         headers: orderAccessHeaders(),
                     });
@@ -3025,7 +3078,7 @@ async function cekStatusPesanan() {
     submit.setAttribute("aria-disabled", "true");
     resultBox.textContent = "Mencari pesanan…";
     try {
-        const response = await fetch(`/topup/${encodeURIComponent(identifier)}`, {
+        const response = await shopRequest(`/topup/${encodeURIComponent(identifier)}`, {
             headers: orderAccessHeaders(identifier),
             signal: request.signal,
         });
