@@ -566,6 +566,22 @@ class AdminRoutesTests(unittest.TestCase):
         support_response = self.client.get("/admin/api/provider-status", headers={"token": support_token})
         self.assertEqual(support_response.status_code, 403)
 
+    def test_late_payment_queue_excludes_normal_cancellations_and_refunds(self):
+        token, _ = self.login()
+        from app import database
+        for oid, state in [("late", "PAYMENT_RECEIVED_AFTER_CANCEL"), ("other", "CANCEL_CONFIRMED")]:
+            asyncio.run(database.db_execute(
+                """INSERT INTO topup (id, phone, nominal, amount, payment_status, topup_status, refund_status)
+                   VALUES (:id, '08123456789', 'ff', 12000, 'CANCELED', 'FAILED', :state)""",
+                {"id": oid, "state": state},
+            ))
+        url = "/admin/api/orders?payment_status=LATE_PAYMENT&limit=1"
+        headers = {"token": token}
+        self.assertEqual([o["id"] for o in self.client.get(url, headers=headers).json()], ["late"])
+        response = self.client.post("/admin/api/orders/late/refund", headers=headers, json={"note": "Manual"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(url, headers=headers).json(), [])
+
     def test_owner_can_operate_orders_reports_customers_and_audit(self):
         owner_token, _ = self.login()
 

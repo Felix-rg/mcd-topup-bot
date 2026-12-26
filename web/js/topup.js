@@ -1598,7 +1598,7 @@ function safeMediaUrl(url) {
     return safeWebUrl(url, { allowHash: false, allowRelative: true, externalHttpsOnly: true });
 }
 
-function formatPaymentExpiry(value) {
+function paymentDeadline(value) {
     if (!value) return "";
     const raw = String(value).trim();
     let date = null;
@@ -1606,10 +1606,36 @@ function formatPaymentExpiry(value) {
         const numeric = Number(raw);
         date = new Date((raw.length <= 10 ? numeric * 1000 : numeric));
     } else {
-        date = new Date(raw);
+        // Database timestamps without an offset are UTC.
+        date = new Date(/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(raw)
+            ? raw.replace(" ", "T") + "Z" : raw);
     }
-    if (!date || Number.isNaN(date.getTime())) return raw;
-    return date.toLocaleString("id-ID");
+    return Number.isFinite(date.getTime()) && date.getTime() > 0 ? date.getTime() : null;
+}
+
+function formatPaymentExpiry(value) {
+    const deadline = paymentDeadline(value);
+    return deadline ? new Date(deadline).toLocaleString("id-ID") : "";
+}
+
+function refreshPaymentTimers() {
+    document.querySelectorAll("[data-payment-deadline]").forEach(node => {
+        const seconds = Math.ceil((Number(node.dataset.paymentDeadline) - Date.now()) / 1000);
+        const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
+        node.textContent = seconds > 0
+            ? "Sisa waktu " + parts.map(n => String(n).padStart(2, "0")).join(":")
+            : "Batas bayar lewat. Jangan bayar lagi. Cek status pesanan.";
+        if (seconds <= 0) {
+            if (node.nextElementSibling?.matches(".payment-guide")) node.nextElementSibling.hidden = true;
+            node.removeAttribute("data-payment-deadline");
+        }
+    });
+}
+window.setInterval(refreshPaymentTimers, 1000);
+
+function paymentTimer(value) {
+    const deadline = paymentDeadline(value);
+    return deadline ? `<div class="text-warning fw-bold mt-2" data-payment-deadline="${deadline}"></div>` : "";
 }
 
 function normalizeInstructionSteps(value) {
@@ -1698,7 +1724,12 @@ function renderPaymentGuide(data = {}) {
     const qrUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.qr_url || "") ? data.qr_url : safeMediaUrl(data.qr_url);
     const qrString = String(data.qr_string || "").trim();
     const payUrl = safeHref(data.pay_url || data.invoice_url || "");
-    const expiredAt = formatPaymentExpiry(data.payment_expired_at || data.expired_time || data.expired_at);
+    const expiry = data.payment_expired_at || data.expired_time || data.expired_at;
+    const deadline = paymentDeadline(expiry);
+    if (deadline && deadline <= Date.now()) {
+        return '<p class="text-warning">Batas bayar lewat. Jangan bayar lagi. Cek status pesanan.</p>';
+    }
+    const expiredAt = formatPaymentExpiry(expiry);
     const instructions = Array.isArray(data.payment_instructions) ? data.payment_instructions : [];
 
     const rows = [
@@ -1747,6 +1778,7 @@ function renderPaymentGuide(data = {}) {
         : "";
 
     return `
+        ${paymentTimer(expiry)}
         <div class="payment-guide mt-3 p-3 rounded border border-warning-subtle" style="background:rgba(255,255,255,0.03);">
             ${rowsHtml ? `<div class="small text-start">${rowsHtml}</div>` : ""}
             ${qrHtml}
@@ -3033,7 +3065,7 @@ function showStatusResult(status, orderData = {}) {
                     <i class="bi bi-arrow-repeat"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 0 1 17-3M20 3v5h-5M21 13a9 9 0 0 1-17 3M4 21v-5h5"/></svg></i> Cek Status
                 </button>
                 <button onclick="batalkanTransaksi()" class="btn btn-outline-danger rounded-pill px-4 py-2 mt-3 fw-bold w-100">
-                    <i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> Batalkan & Buat Pesanan Baru
+                    <i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> Batalkan pesanan
                 </button>
                 <p class="small text-muted mt-3">Popup ini akan otomatis berubah jika pembayaran sudah terdeteksi.</p>
             `,
@@ -3079,7 +3111,7 @@ function showStatusResult(status, orderData = {}) {
 window.batalkanTransaksi = function() {
     Swal.fire({
         title: 'Batalkan Pesanan?',
-        text: "Anda yakin ingin membatalkan tagihan ini dan memilih nominal lain?",
+        text: "Tagihan di penyedia bisa tetap aktif. Jangan bayar QR atau kode lama setelah batal. Kalau sudah membayar, kembali dan cek status.",
         icon: 'warning',
         showCancelButton: true,
         confirmButtonColor: '#d33',
@@ -3110,16 +3142,16 @@ window.batalkanTransaksi = function() {
                 }
             }
 
+            const canceledId = currentOrderId;
             // 2. Hapus ingatan tagihan dari browser
             clearRememberedOrder();
             currentPopupPaymentKey = null;
             
             Swal.fire({
                 title: 'Dibatalkan!',
-                text: 'Pesanan telah dibatalkan.',
-                icon: 'success',
-                timer: 1500,
-                showConfirmButton: false
+                text: 'Pesanan dibatalkan di LIXAFA. Jangan bayar tagihan lama meski masih aktif. Jika sudah terbayar, hubungi admin dengan ID pesanan ' + canceledId,
+                icon: 'info',
+                confirmButtonText: 'Mengerti'
             }).then(() => {
                 location.reload(); // Refresh halaman biar bersih total
             });
@@ -3178,7 +3210,8 @@ async function cekStatusPesanan() {
         let badgeColor = "bg-secondary";
         let statusText = data.status;
         
-        if (statusText === "SUCCESS") { badgeColor = "bg-success"; statusText = "Berhasil"; }
+        if (["CANCELED", "CANCELLED"].includes(data.payment_status)) statusText = "Dibatalkan";
+        else if (statusText === "SUCCESS") { badgeColor = "bg-success"; statusText = "Berhasil"; }
         else if (statusText === "UNPAID") { badgeColor = "bg-danger"; statusText = "Belum dibayar"; }
         else if (statusText === "PAID" || statusText === "PROCESSING") {
             badgeColor = "bg-warning text-dark";
@@ -3218,7 +3251,9 @@ async function cekStatusPesanan() {
             ${timelineHtml}
         `;
 
-        if (data.can_pay || data.payment_status === "UNPAID") {
+        if (["CANCELED", "CANCELLED"].includes(data.payment_status)) {
+            htmlResult += '<p class="text-warning">Pesanan dibatalkan. Jangan bayar tagihan lama. Jika sudah membayar, hubungi admin dengan ID pesanan.</p>';
+        } else if (data.can_pay || data.payment_status === "UNPAID") {
             htmlResult += `
                 <div class="mt-3">
                     <p class="small mb-2">Pesanan belum dibayar, selesaikan pembayaran dari detail berikut:</p>

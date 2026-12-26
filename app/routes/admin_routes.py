@@ -1916,7 +1916,9 @@ def _order_filters(
         params["q"] = f"%{cleaned_q.lower()}%"
 
     cleaned_payment = _clean_text(payment_status)
-    if cleaned_payment:
+    if cleaned_payment == "LATE_PAYMENT":
+        clauses.append("t.refund_status = 'PAYMENT_RECEIVED_AFTER_CANCEL'")
+    elif cleaned_payment:
         clauses.append("COALESCE(t.payment_status, '') = :payment_status")
         params["payment_status"] = cleaned_payment.upper()
 

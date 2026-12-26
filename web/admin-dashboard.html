@@ -413,12 +413,18 @@
                 </div>
 
                 <div id="order_container">
+                    <div class="d-flex flex-wrap gap-2 mb-3">
+                        <button class="btn btn-outline-light" onclick="openOrderQueue('')">Semua transaksi</button>
+                        <button class="btn btn-outline-warning" onclick="openOrderQueue('LATE_PAYMENT')">Pembayaran setelah pembatalan</button>
+                    </div>
+                    <p id="late_payment_help" hidden>Pengiriman diblokir. Cocokkan dana masuk dengan referensi di penyedia. Kembalikan dana secara manual, lalu catat di sini. Pencatatan tidak mengirim uang.</p>
                     <div class="dashboard-panel p-3 mb-3">
                         <div class="row g-2 align-items-end">
                             <div class="col-md-2">
                                 <label class="form-label fw-bold small">Payment</label>
                                 <select id="order_filter_payment" class="form-select">
                                     <option value="">Semua</option>
+                                    <option value="LATE_PAYMENT">Dibayar setelah batal</option>
                                     <option value="UNPAID">UNPAID</option>
                                     <option value="PAID">PAID</option>
                                     <option value="REFUNDED">REFUNDED</option>

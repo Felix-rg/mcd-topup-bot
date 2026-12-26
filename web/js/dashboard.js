@@ -834,6 +834,14 @@ window.loadStats = async function() {
     }
 };
 
+window.openOrderQueue = function(status) {
+    for (const id of ["searchInput", "order_filter_topup", "order_filter_from", "order_filter_to"]) {
+        if (byId(id)) byId(id).value = "";
+    }
+    byId("order_filter_payment").value = status;
+    return window.loadOrders();
+};
+
 window.loadOrders = async function() {
     if (!ensurePermission("orders:view")) return;
     hideWorkspace();
@@ -851,6 +859,7 @@ window.loadOrders = async function() {
         const dateTo = byId("order_filter_to")?.value || "";
         const limit = byId("order_filter_limit")?.value || "150";
         if (search) params.set("q", search);
+        byId("late_payment_help").hidden = paymentStatus !== "LATE_PAYMENT";
         if (paymentStatus) params.set("payment_status", paymentStatus);
         if (topupStatus) params.set("topup_status", topupStatus);
         if (dateFrom) params.set("date_from", dateFrom);
@@ -864,10 +873,11 @@ window.loadOrders = async function() {
 
         const canManage = hasPermission("orders:manage");
         const rows = data.map((order) => {
+            const late = order.refund_status === "PAYMENT_RECEIVED_AFTER_CANCEL";
             const actionButtons = `
                 <button class="btn btn-sm btn-outline-primary" onclick="showOrderDetail('${escapeJs(order.id)}')"><i class="bi bi-eye"></i> Detail</button>
-                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>` : ""}
-                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Pengembalian dana</button>` : ""}
+                ${canManage && !late && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>` : ""}
+                ${canManage && (late || order.payment_status === "PAID") ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> ${late ? "Catat refund manual" : "Pengembalian dana"}</button>` : ""}
             `;
             return `
                 <tr>
@@ -882,7 +892,7 @@ window.loadOrders = async function() {
                     </td>
                     <td>${formatCurrency(order.amount)}</td>
                     <td>${formatCurrency(order.realized_profit)}</td>
-                    <td><span class="badge ${paymentBadge(order.payment_status)}">${officeStatus(order.payment_status || "-")}</span></td>
+                    <td><span class="badge ${paymentBadge(order.payment_status)}">${late ? "Dibayar setelah batal" : officeStatus(order.payment_status || "-")}</span></td>
                     <td><span class="badge ${topupBadge(order.topup_status)}">${officeStatus(order.topup_status || "-")}</span></td>
                     <td><small class="text-muted">${formatDate(order.created_at)}</small></td>
                     <td class="text-end">
