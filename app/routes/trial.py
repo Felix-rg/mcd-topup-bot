@@ -1,13 +1,14 @@
 """Isolated customer rehearsal. Never create orders, reserve stock or call fulfillment."""
 
 import asyncio
+import httpx
 import hmac
 import secrets
 import time
 from collections import OrderedDict
 from hashlib import sha256
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Query
 from fastapi.responses import JSONResponse
 
 from app.core import connections as vault
@@ -167,6 +168,39 @@ async def channels(request: Request):
     )
 
 
+@router.get("/api/payment/fees")
+async def trial_fees(request: Request, amount: int = Query(gt=0, le=1_000_000_000)):
+    epoch = require_mode()
+    available = methods(request)
+    table = {}
+    box = vault.state.get("sandbox", {}).get("tripay", {})
+    if box.get("fields") and any(key == "tripay" for _, key, _ in available.values()):
+        try:
+            response = await gateway.send(
+                "GET",
+                gateway.TRIPAY + "/merchant/fee-calculator",
+                params={"amount": amount},
+                headers={"Authorization": "Bearer " + box["fields"]["tripay_api_key"]},
+            )
+            table = shop.fee_table(response, amount)
+        except (HTTPException, httpx.HTTPError, ValueError):
+            pass  # Keep local demo fees available without claiming a missing rate is zero.
+    if require_mode() != epoch:
+        raise HTTPException(409, "Sesi berubah. Muat ulang.")
+    fees = {}
+    for code, (_, key, method) in available.items():
+        if key == "tripay":
+            if method.upper() in table:
+                fees[code] = table[method.upper()].customer_fee
+        else:
+            fees[code] = trial_fee(key)
+    return {"amount": amount, "fees": fees}
+
+
+def trial_fee(key):
+    return 0 if key else 500
+
+
 @router.get("/api/site-settings")
 async def branding():
     require_mode()
@@ -258,7 +292,7 @@ async def prices(body, request):
         raise HTTPException(
             400, f"{kind} {method} Rp{limit:,} setelah diskon.".replace(",", ".")
         )
-    fee = 0 if key else 500
+    fee = trial_fee(key)
     if key == "tripay":
         box = vault.state["sandbox"]["tripay"]
         fee = await gateway.customer_fee(box["fields"], method, net)

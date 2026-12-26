@@ -548,6 +548,7 @@ function renderPublicPaymentDisplays() {
 
 function getSelectedBaseAmount() {
     const context = getCheckoutQuoteContext();
+    if (isSelectedPostpaid()) return pendingPostpaidOrder?.key === context.key ? Number(pendingPostpaidOrder.base_amount) : 0;
     const quote = currentPaymentQuote?.key === context.key ? currentPaymentQuote : null;
     return Number(quote?.base_amount ?? selectedPrice ?? 0);
 }
@@ -594,25 +595,61 @@ function channelAvailability(channel, amount) {
     return { enabled: true, note: "" };
 }
 
+// Comparison is keyed by subtotal. It never authorizes a checkout.
+let feePreview = null;
+
+function resetFeePreview() {
+    if (!feePreview) return;
+    clearTimeout(feePreview.timer);
+    feePreview.controller.abort();
+    feePreview = null;
+}
+
+function previewFees(amount) {
+    if (!selectedSku || !Number.isSafeInteger(amount) || amount <= 0 || !paymentChannels.length) {
+        resetFeePreview();
+        return;
+    }
+    if (feePreview?.amount === amount && Date.now() < feePreview.expires) return;
+    resetFeePreview();
+    const batch = { amount, controller: new AbortController(), fees: null, expires: Infinity };
+    feePreview = batch;
+    batch.timer = setTimeout(async () => {
+        try {
+            const res = await shopRequest("/api/payment/fees?amount=" + amount, {
+                signal: batch.controller.signal, cache: "no-store"
+            });
+            if (!res.ok) throw new Error();
+            const payload = await res.json();
+            if (payload.amount !== amount || !payload.fees) throw new Error();
+            batch.fees = payload.fees;
+        } catch {
+            batch.fees = {};
+        }
+        if (batch !== feePreview) return;
+        batch.expires = Date.now() + (Object.keys(batch.fees).length ? 60000 : 10000);
+        renderPaymentChannels();
+    }, 120);
+}
+
 function paymentFeeLabel(channel, amount) {
     const method = normalizePaymentCode(channel?.code);
     if (!selectedSku) return "Pilih nominal";
     if (method === "WALLET") return "Tanpa admin";
+    if (!amount) return "Menunggu tagihan";
     const context = getCheckoutQuoteContext();
-    const quote = currentPaymentQuote?.key === context.key ? currentPaymentQuote : null;
-    if (quote && method === context.method) {
-        const quotedFee = Math.max(0, Number(quote.payment_fee || 0));
-        if (quotedFee > 0) return `+ ${formatCurrency(quotedFee)}`;
-        return quote.fee_source === "dana" ? "Rp0 untuk pembeli · DANA" : "Rp0 untuk pembeli";
-    }
-    if (method === context.method) return paymentQuoteError ? "Belum tersedia" : "Menghitung…";
-    return "Pilih untuk cek biaya";
+    const quote = isSelectedPostpaid() ? pendingPostpaidOrder : currentPaymentQuote;
+    const selected = method === context.method && quote?.key === context.key;
+    const fee = selected ? quote.payment_fee : feePreview?.fees?.[method];
+    if (Number.isSafeInteger(fee) && fee >= 0) return fee ? `+ ${formatCurrency(fee)}` : "Rp0";
+    return feePreview?.fees ? "Biaya belum tersedia" : "Menghitung…";
 }
 
 function renderPaymentChannels() {
     const container = document.getElementById("payment-options-container");
     if (!container) return;
     const amount = getSelectedBaseAmount();
+    previewFees(amount);
     const currentMethodInput = document.getElementById("method");
 
     if (isFreeCheckoutAmount(amount)) {
@@ -694,7 +731,7 @@ function renderPaymentChannels() {
             const code = normalizePaymentCode(channel.code);
             const availability = channelAvailability(channel, amount);
             const isActive = code === resolvedMethod && availability.enabled;
-            const feeLabel = availability.enabled ? paymentFeeLabel(channel, amount) : "Di luar batas";
+            const feeLabel = paymentFeeLabel(channel, amount);
             return `
                 <button type="button" class="payment-option-txn ${isActive ? "active" : ""} ${availability.enabled ? "" : "disabled"}"
                     data-payment-method="${escapeHtml(code)}" aria-pressed="${isActive ? "true" : "false"}"
@@ -714,6 +751,10 @@ function renderPaymentChannels() {
                 </button>`;
         }).join("")}
     `).join("");
+    if (feePreview?.fees && channels.some(c=>!Number.isSafeInteger(feePreview.fees[normalizePaymentCode(c.code)]) && c.code !== "WALLET")) {
+        container.insertAdjacentHTML("beforeend",'<button type="button" class="btn btn-outline-warning btn-sm mt-2" data-refresh-fees>Coba lagi biaya yang belum tersedia</button>');
+        container.querySelector("[data-refresh-fees]").onclick = () => { resetFeePreview(); renderPaymentChannels(); };
+    }
     if (trialStore && channels.some(c=>c.provider_test && /^TRIPAY_/.test(c.code))) {
         container.insertAdjacentHTML("beforeend",'<button type="button" class="btn btn-sm btn-outline-warning mt-2" data-retry-payment-channels>Muat ulang metode Tripay</button><small class="d-block mt-2">Perubahan di Tripay bisa perlu 1 menit. Batas nominal berlaku setelah diskon.</small>');
     }
@@ -726,6 +767,7 @@ function renderPaymentChannels() {
 }
 
 async function loadPaymentChannels() {
+    resetFeePreview();
     if (paymentChannelAbortController) paymentChannelAbortController.abort();
     const controller = new AbortController();
     paymentChannelAbortController = controller;
@@ -2664,6 +2706,8 @@ async function preparePostpaidOrder(accountId, method) {
     if (!res.ok || !data.preview_only) throw new Error(quoteErrorMessage(data, "Cek tagihan gagal."));
     if (key !== getCheckoutQuoteContext().key) throw new Error("Data berubah. Cek tagihan kembali.");
     pendingPostpaidOrder = { ...data, key, sku: selectedSku, customer_no: accountId, method };
+    renderPaymentChannels();
+    if (!pendingPostpaidOrder) throw new Error("Pilih metode yang sesuai dengan nominal tagihan.");
     return pendingPostpaidOrder;
 }
 

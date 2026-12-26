@@ -227,3 +227,21 @@ def test_live_fee_selects_matching_channel_not_first():
             "tripay",
             0,
         )
+
+
+def test_live_batch_omits_code_and_compares_dana(monkeypatch):
+    from app.services import tripay_service
+    request = AsyncMock(return_value=_provider_response(
+        dict(code="BRIVA", total_fee=dict(customer=4250, merchant=0)),
+        dict(code="QRIS", total_fee=dict(customer=300, merchant=250)),
+    ))
+    monkeypatch.setattr(tripay_service, "_tripay_request", request)
+    monkeypatch.setattr(topup_routes.dana_qris, "enabled", lambda: True)
+    monkeypatch.setattr(topup_routes.dana_qris, "fee", lambda n: 100)
+    monkeypatch.setattr(topup_routes.settings, "dana_minimum", 1000)
+    monkeypatch.setattr(topup_routes.settings, "dana_maximum", 20000)
+    fees = asyncio.run(topup_routes.payment_fees(10000))["fees"]
+    assert request.call_args.kwargs["params"] == {"amount": 10000}
+    request.assert_awaited_once()
+    assert fees == {"BRIVA": 4250, "QRIS": 0, "WALLET": 0}
+    assert asyncio.run(topup_routes.payment_fees(30000))["fees"]["QRIS"] == 300

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
@@ -73,7 +73,7 @@ from app.services.tripay_service import (
     get_payment_instruction,
     list_open_payment_transactions,
     parse_tripay_fee,
-    channel_fee_result,
+    channel_fee_result, fee_table,
     paid_total,
 )
 from app.services.wallet_service import (
@@ -1767,6 +1767,19 @@ async def payment_channels() -> Any:
         }
     )
     return {"success": True, "channels": channels, "source": "tripay"}
+
+
+@router.get("/api/payment/fees")
+async def payment_fees(amount: int = Query(gt=0, le=1_000_000_000)):
+    # Display only. Checkout still validates the selected method and final amount.
+    table = fee_table(await calculate_fee("", amount), amount)
+    fees = {code: fee.customer_fee for code, fee in table.items()}
+    fees["WALLET"] = 0
+    if dana_qris.enabled() and settings.dana_minimum <= amount <= settings.dana_maximum:
+        qris = table.get("QRIS")
+        if not qris or not qris.merchant_known or dana_qris.fee(amount) <= qris.merchant_fee:
+            fees["QRIS"] = 0
+    return {"amount": amount, "fees": fees}
 
 
 @router.get("/api/payment/quote")

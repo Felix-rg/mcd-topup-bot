@@ -63,6 +63,8 @@ app = FastAPI(
 
 RateRule = Tuple[str, str, int, int]
 RATE_LIMIT_RULES: tuple[RateRule, ...] = (
+    ("GET", "/uji/api/payment/fees", 60, 60),
+    ("GET", "/api/payment/fees", 60, 60),
     ("POST", "/uji/topup", 15, 60),
     ("POST", "/uji/api/postpaid/inquiry", 30, 60),
     ("POST", "/uji/api/promos/quote", 90, 60),
@@ -133,7 +135,7 @@ async def rate_limit_middleware(request: Request, call_next):
 @app.middleware("http")
 async def storefront_guard(request: Request, call_next):
     path = request.url.path.rstrip("/")
-    if connections.state.get("trial") and path in ("/api/payment/channels","/api/payment/quote","/api/customer/wallet/sync-open-payment","/check-nickname","/api/promos/quote"):
+    if connections.state.get("trial") and path in ("/api/payment/channels","/api/payment/fees","/api/payment/quote","/api/customer/wallet/sync-open-payment","/check-nickname","/api/promos/quote"):
         return JSONResponse({"detail":"Mode uji aktif. Muat ulang beranda."}, status_code=409)
     if request.method == "POST" and path in ORDER_PATHS and not settings.checkout_for(_client_ip(request)):
         return JSONResponse({"detail": "Transaksi belum dibuka. Tidak ada saldo yang dipotong."}, status_code=503)

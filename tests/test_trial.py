@@ -233,3 +233,38 @@ async def test_briva_dynamic_fee_and_code(session, monkeypatch):
             "pay_code"
         ] == "000123"
         assert len(invoices) == 1
+
+
+@pytest.mark.asyncio
+async def test_preview_all_sandbox_methods_in_one_call(session, monkeypatch):
+    trial.vault.state["sandbox"] = {
+        "tripay": dict(
+            channels=["BRIVA", "QRIS2", "BNIVA", "MISSING"],
+            fields={"tripay_api_key": "DEV-demo"},
+        )
+    }
+    send = AsyncMock(
+        return_value={
+            "success": True,
+            "data": [
+                dict(code="BRIVA", total_fee=dict(customer=4250, merchant=0)),
+                dict(code="QRIS2", total_fee=dict(customer=820, merchant=10)),
+                dict(code="BNIVA", total_fee=dict(customer=0, merchant=4250)),
+                dict(code="MISSING", total_fee=dict(merchant=2000)),
+            ],
+        }
+    )
+    monkeypatch.setattr(trial.gateway, "send", send)
+    async with session as c:
+        url = "/uji/api/payment/fees?amount=10000"
+        public = (await c.get(url)).json()["fees"]
+        assert public["DEMOVA"] == 500 and "TRIPAY_BRIVA" not in public
+        send.assert_not_called()
+        monkeypatch.setattr(trial, "owner", lambda r: True)
+        fees = (await c.get(url)).json()["fees"]
+        send.assert_awaited_once()
+        assert send.call_args.kwargs["params"] == {"amount": 10000}
+        assert fees["TRIPAY_BRIVA"] == 4250 and fees["TRIPAY_QRIS2"] == 820
+        assert fees["TRIPAY_BNIVA"] == 0 and "TRIPAY_MISSING" not in fees
+        assert (await c.get("/api/payment/fees?amount=10000")).status_code == 409
+        trial.gateway.run.assert_not_called()

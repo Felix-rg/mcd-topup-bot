@@ -433,7 +433,7 @@ async def calculate_fee(method: str, amount: int) -> Dict[str, Any]:
     return await _tripay_request(
         "GET",
         "merchant/fee-calculator",
-        params={"code": (method or "").strip().upper(), "amount": int(amount)},
+        params={"amount": int(amount), **({"code": method.strip().upper()} if method else {})},
         timeout=10.0,
     )
 
@@ -726,3 +726,21 @@ def channel_fee_result(response, method, amount):
         if fee.valid and fee.source != "missing":
             return fee
     return None
+
+def fee_table(response, amount):
+    """Only use explicit customer amounts when comparing multiple channels."""
+    if not isinstance(response, dict) or response.get("success") is not True:
+        return {}
+    rows = response.get("data")
+    if not isinstance(rows, list):
+        return {}
+    fees = {}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("code"), str):
+            continue
+        code = row["code"].strip().upper()
+        total = row.get("total_fee")
+        if not code or not isinstance(total, dict) or _rupiah(total.get("customer")) is None:
+            continue
+        fees[code] = parse_tripay_fee(row, amount=amount)
+    return fees
