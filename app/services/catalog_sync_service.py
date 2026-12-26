@@ -2019,7 +2019,7 @@ async def apply_catalog_snapshot(*, preview_run_id: str, actor: str) -> dict[str
     return {"success": True, "already_applied": False, "run": _run_payload(applied)}
 
 
-async def list_catalog_logical_products(*, limit: int = 100) -> dict[str, Any]:
+async def list_catalog_logical_products(*, limit: int = 100, q: str = "") -> dict[str, Any]:
     """Small safe picker for review; it neither publishes nor changes products."""
 
     safe_limit = min(max(int(limit), 1), 200)
@@ -2032,10 +2032,12 @@ async def list_catalog_logical_products(*, limit: int = 100) -> dict[str, Any]:
                        active, store_enabled
                 FROM products
                 WHERE catalog_product_id IS NOT NULL
+                  AND LOWER(name || ' ' || COALESCE(brand,'') || ' ' || COALESCE(category,'') || ' ' || sku)
+                      LIKE LOWER(:search) ESCAPE '!'
                 ORDER BY COALESCE(category, ''), name, sku
                 LIMIT :limit
                 """,
-                {"limit": safe_limit},
+                {"limit": safe_limit, "search": "%" + q.strip().replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%"},
             )
     except SQLAlchemyError:
         logger.warning("Catalog logical product list failed without database detail")

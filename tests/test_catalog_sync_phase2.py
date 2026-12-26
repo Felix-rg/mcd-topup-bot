@@ -207,6 +207,14 @@ class CatalogSyncPhase2Tests(unittest.TestCase):
         )
         return review_id
 
+    def test_admin_picker_searches_by_name_and_escapes_wildcards(self):
+        products = asyncio.run(self.service.list_catalog_logical_products())["items"]
+        self.assertTrue(products)
+        first = products[0]
+        found = asyncio.run(self.service.list_catalog_logical_products(q=first["name"].upper()))["items"]
+        self.assertIn(first, found)
+        self.assertFalse(asyncio.run(self.service.list_catalog_logical_products(q="%"))["items"])
+
     def test_preview_is_snapshot_only_and_keeps_storefront_product_unchanged(self) -> None:
         before = self._rows("SELECT sku, cost_price, price, active, store_enabled FROM products ORDER BY sku")
         result = self._preview([_candidate()])

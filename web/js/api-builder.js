@@ -147,7 +147,7 @@ window.apiBuilder = (() => {
       if(action==="preview"){out.textContent=preview(el);return;}
       const password=f.elements.password;
       if(!password.value)throw Error("Isi password owner di bawah, lalu ulangi tes.");
-      if(!confirm("Kirim GET dengan konfigurasi dan kredensial tersimpan ke "+el.dataset.destination+"?"))return;
+      if(!await officeConfirm("Kirim GET dengan konfigurasi dan kredensial tersimpan ke "+el.dataset.destination+"?"))return;
       const payload={action:"read_profile",id:f.dataset.id,operation:el.dataset.op,revision:Number(f.dataset.revision),password:password.value};
       password.value="";
       e.target.disabled=true;

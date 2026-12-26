@@ -49,6 +49,18 @@ window.loadAutoCatalog = async function (root, owner) {
         ${reasons.map(([reason,n])=>`<div><b>${Number(n)} × ${esc(reason)}</b><small>${help(reason)}</small></div>`).join("") || "<p>Ringkasan muncul setelah penghitungan berikutnya.</p>"}
         <button type="button" data-action="excluded">Lihat yang disisihkan</button></details>`;
     }
+    function sellerTag(key,value){
+        return `<button type="button" data-remove-seller title="Hapus dari daftar"><input type="hidden" name="${key}" value="${esc(value)}">${esc(value)} ×</button>`;
+    }
+    root.onchange=e=>{
+        if(!e.target.matches("[data-seller-select]")||!e.target.value)return;
+        const box=e.target.closest("[data-sellers]"), value=e.target.value;
+        const normalize=v=>v.trim().toLowerCase().replace(/\s+/g," ");
+        e.target.value="";
+        if([...root.querySelectorAll("[data-sellers] input")].some(i=>normalize(i.value)===normalize(value)))
+            return officeInfo("Pemasok sudah dipilih. Hapus dulu dari daftar sebelumnya.");
+        box.querySelector("[data-list]").insertAdjacentHTML("beforeend",sellerTag(box.dataset.sellers,value));
+    };
     function settings() {
         const p = data.policy;
         return `<details class="ca-config"><summary>Atur kategori, harga dan pemasok</summary>
@@ -61,10 +73,11 @@ window.loadAutoCatalog = async function (root, owner) {
                     ${field("min_success","Sukses min. (%)",p.min_success,0,100)}
                     ${field("min_samples","Min. transaksi",p.min_samples,1,1000)}
                 </div>
-                <p>Pisahkan nama dengan koma. Pemasok prioritas didahulukan sesuai urutan, meski lebih mahal. Kosongkan untuk memilih harga termurah.</p>
+                <p>Pilih pemasok dari hasil yang tampil di halaman ini. Urutan prioritas berlaku meski harga lebih mahal. Kosongkan untuk memilih harga termurah.</p>
                 <div class="ca-fields">
-                    <label>Prioritas<input name="preferred" value="${esc(p.preferred.join(", "))}"></label>
-                    <label>Blokir<input name="blocked" value="${esc(p.blocked.join(", "))}"></label>
+                    ${["preferred","blocked"].map(key=>`<div data-sellers="${key}"><label>${key==="preferred"?"Prioritas":"Blokir"}<select data-seller-select>
+                    <option value="">Pilih pemasok…</option>${[...new Set(data.items.map(i=>i.seller).filter(Boolean))].map(v=>`<option value="${esc(v)}">${esc(v)}</option>`).join("")}</select></label>
+                    <div data-list>${p[key].map(v=>sellerTag(key,v)).join("")}</div></div>`).join("")}
                 </div>
                 <button class="ca-primary">Simpan dan hitung ulang</button>
             </form></details>`;
@@ -180,7 +193,7 @@ window.loadAutoCatalog = async function (root, owner) {
             return {category, brands, percent:+f.get(category+"-percent"), minimum:+f.get(category+"-minimum"), round_to:+f.get(category+"-round_to")};
         });
         if (!rules.length) throw new Error("Pilih minimal satu kategori.");
-        const names = key => f.get(key).split(",").map(v => v.trim()).filter(Boolean);
+        const names = key => f.getAll(key).map(v => v.trim()).filter(Boolean);
         return {rules, preferred:names("preferred"), blocked:names("blocked"),
             interval_minutes:+f.get("interval_minutes"), max_increase:+f.get("max_increase"),
             min_success:+f.get("min_success"), min_samples:+f.get("min_samples")};
@@ -234,7 +247,7 @@ window.loadAutoCatalog = async function (root, owner) {
         }
     }
 
-    root.onsubmit = e => {
+    root.onsubmit = async e => {
         e.preventDefault();
         if (e.target.id === "ca-filter") {
             const fields = new FormData(e.target);
@@ -245,13 +258,15 @@ window.loadAutoCatalog = async function (root, owner) {
         } else if (owner && e.target.id === "ca-rules") {
             try {
                 const policy = readPolicy(e.target);
-                if (policy.rules.some(r=>r.percent>=100) && !confirm("Markup mencapai 100% atau lebih. Periksa contoh harga. Tetap simpan?")) return;
-                if (!data.enabled || confirm("Terapkan aturan baru ke produk yang sedang dijual?"))
+                if (policy.rules.some(r=>r.percent>=100) && !await officeConfirm("Markup mencapai 100% atau lebih. Periksa contoh harga. Tetap simpan?")) return;
+                if (!data.enabled || await officeConfirm("Terapkan aturan baru ke produk yang sedang dijual?"))
                     void load("change",{action:"policy",revision:data.revision,policy});
             } catch (err) { showError(err,"Periksa aturan harga."); }
         }
     };
-    root.onclick = e => {
+    root.onclick = async e => {
+        const remove=e.target.closest("[data-remove-seller]");
+        if(remove && owner && !busy)return remove.remove();
         const button = e.target.closest("[data-action]");
         if (!button || busy) return;
         const action = button.dataset.action;
@@ -283,7 +298,7 @@ window.loadAutoCatalog = async function (root, owner) {
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",
             approve_price:"Setujui perubahan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",
         };
-        if (prompts[action] && confirm(prompts[action])) void load("change",{action,revision:data.revision,key:item?.key});
+        if (prompts[action] && await officeConfirm(prompts[action])) void load("change",{action,revision:data.revision,key:item?.key});
     };
     root.textContent = "Memuat katalog otomatis…";
     await load();

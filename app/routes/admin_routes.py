@@ -2949,11 +2949,12 @@ async def get_catalog_run(
 
 @router.get("/api/catalog/logical-products")
 async def get_catalog_logical_products(
+    q: str = Query(default="", max_length=150),
     limit: int = Query(default=100, ge=1, le=200),
     _: Dict[str, Any] = Depends(_require_permission("catalog:review")),
 ) -> Dict[str, Any]:
     try:
-        return await list_catalog_logical_products(limit=limit)
+        return await list_catalog_logical_products(limit=limit, q=q)
     except CatalogSyncError as exc:
         _raise_catalog_error(exc)
 

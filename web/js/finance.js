@@ -128,7 +128,7 @@ window.financeLab = function (root, owner) {
       <details><summary>Aturan khusus per kategori dan SKU (${Object.keys(p.categories).length + Object.keys(p.products).length})</summary>
       <p>Aturan SKU menggantikan aturan kategori. Aturan kategori menggantikan aturan umum. Baris baru menyalin angka saat ini.</p>
       ${group("categories","Tambah kategori",Object.entries(p.categories).map(([key,rule])=>({key,rule})))}
-      ${group("products","Tambah SKU",Object.entries(p.products).map(([key,rule])=>({key,rule})))}</details></fieldset>
+      ${group("products","Pilih produk",Object.entries(p.products).map(([key,rule])=>({key,rule})))}</details></fieldset>
       <fieldset><legend>4 · Pembagian laba</legend>
       <div class="row g-2">            ${splits.map((s, i) => field("share" + i, s + " (%)", p.allocation[i])).join("")}
 </div><output id="lf-total"></output></fieldset>
@@ -391,7 +391,7 @@ window.financeLab = function (root, owner) {
       root.onclick = async (e) => {
         const a = e.target.dataset;
         if ("connect" in a) {
-          if (confirm("Buka API & Pemasok? Perubahan yang belum disimpan akan hilang.")) window.loadApiMonitor();
+          if (await officeConfirm("Buka API & Pemasok? Perubahan yang belum disimpan akan hilang.")) window.loadApiMonitor();
           return;
         }
         if ("import" in a) {
@@ -421,8 +421,8 @@ window.financeLab = function (root, owner) {
           const rate = offers[Number(a.offer)];
           const rows = Array.from(root.querySelectorAll('[data-row="rates"]'));
           const old = rows.find(r=>r.querySelector('[name=name]').value.trim().toLowerCase() === rate.name.toLowerCase());
-          if (old && !confirm("Ganti tarif " + rate.name + " di formulir dengan angka dari API?")) return;
-          if (!old && rows.length >= 20) return alert("Maksimal 20 tarif. Hapus satu tarif dulu.");
+          if (old && !await officeConfirm("Ganti tarif " + rate.name + " di formulir dengan angka dari API?")) return;
+          if (!old && rows.length >= 20) return officeInfo("Maksimal 20 tarif. Hapus satu tarif dulu.");
           const html = row("rates",{...rate,available:true});
           if (old) old.outerHTML = html;
           else find('[data-rows=rates]').insertAdjacentHTML("beforeend",html);
@@ -434,13 +434,21 @@ window.financeLab = function (root, owner) {
           return;
         }
         if (a.add && ["categories","products"].includes(a.add)) {
-          try { readRule(find("[data-general]")); } catch (err) { return alert(err.message); }
+          try { readRule(find("[data-general]")); } catch (err) { return officeInfo(err.message); }
+        }
+        let selectedKey="";
+        if(a.add==="products"){
+          const picked=await officeForm("Aturan harga produk",[["sku","Cari produk","sku"]],"Gunakan produk");
+          if(!picked||!e.target.isConnected)return;
+          selectedKey=picked.sku;
+          if(Array.from(root.querySelectorAll('[data-row="products"] input[name=key]')).some(input=>input.value===selectedKey))
+            return officeInfo("Produk ini sudah memiliki aturan. Edit aturan yang ada.");
         }
         if (a.add)
           find('[data-rows="' + a.add + '"]').insertAdjacentHTML(
             "beforeend",
             row(a.add, ["categories","products"].includes(a.add)
-              ? { key: "", rule: readRule(find("[data-general]")) }
+              ? { key: selectedKey, rule: readRule(find("[data-general]")) }
               : { name: "", available: true, flat: 0, amount: 0 }),
           );
         if ("delete" in a) e.target.closest("[data-row]").remove();
@@ -458,7 +466,7 @@ window.financeLab = function (root, owner) {
             link.click();
             setTimeout(() => URL.revokeObjectURL(link.href), 1000);
           } catch (err) {
-            alert(err.message);
+            officeInfo(err.message);
           }
         }
         if ("csv" in a) {
@@ -504,7 +512,7 @@ window.financeLab = function (root, owner) {
         try {
           if (f.id === "lf-settle") {
             if (
-              !confirm(
+              !await officeConfirm(
                 "Catat dana masuk? Referensi hanya dapat digunakan sekali.",
               )
             )
@@ -571,7 +579,7 @@ window.financeLab = function (root, owner) {
               return;
             }
             if (
-              !confirm(
+              !await officeConfirm(
                 "Simpan revisi baru? Proteksi " +
                   (p.guard ? "aktif" : "mati") +
                   ", Smart Pricing " +
@@ -584,7 +592,7 @@ window.financeLab = function (root, owner) {
           }
           await load(query);
         } catch (err) {
-          alert(err.message);
+          officeInfo(err.message);
         } finally {
           submit.disabled = false;
         }

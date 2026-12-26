@@ -1,0 +1,15 @@
+dialog.lf-office{color-scheme:dark;color:#f9f6ed;background:#191916;border:1px solid #514831;border-radius:18px;padding:0;width:min(510px,94vw);max-height:90dvh;box-shadow:0 24px 84px #000a}
+.lf-office::backdrop{background:#050504bb}
+.lf-office form{padding:clamp(16px,4vw,26px);display:grid;gap:14px;overflow-wrap:anywhere}
+.lf-office h2{font-size:22px;margin:0;color:white}
+.lf-office small{font-size:12px;color:#ecc56e;letter-spacing:.04em}
+.lf-office p{margin:0;white-space:pre-wrap;color:#ddd8ca;max-height:42vh;overflow:auto}
+.lf-office p:empty,.lf-office .office-fields:empty{display:none}
+.lf-office label{display:grid;gap:6px;font-size:14px;color:#f6f2e9;margin-bottom:12px}
+.lf-office :is(input,select,button){min-width:0;max-width:100%;border-radius:9px;background:#10100f;border:1px solid #49473e;color:white;padding:10px;font-size:16px}
+.lf-office select[size]{width:100%;overflow:auto}
+.lf-office option{padding:8px;font-size:14px;white-space:normal}
+.lf-office footer{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.lf-office button[type=submit]{background:#f0c568;color:#221c13;font-weight:700}
+.lf-office button:disabled{opacity:.45}
+.lf-office :focus-visible{outline:2px solid #eac567;outline-offset:2px}

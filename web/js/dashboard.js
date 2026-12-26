@@ -581,7 +581,7 @@ async function api(url, options = {}) {
 }
 
 function showError(error, fallback) {
-    alert(adminNotice(error.message || fallback, error.status));
+    officeInfo(adminNotice(error.message || fallback, error.status));
 }
 
 function hasPermission(permission) {
@@ -660,6 +660,14 @@ function formatDate(value) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return escapeHtml(value);
     return date.toLocaleString("id-ID", { timeZone: APP_TIME_ZONE });
+}
+
+function officeStatus(value) {
+    const labels={OPEN:"Baru",IN_PROGRESS:"Sedang ditangani",RESOLVED:"Terselesaikan",CLOSED:"Ditutup",
+        UNPAID:"Belum dibayar",PAID:"Lunas",EXPIRED:"Kedaluwarsa",CANCELED:"Dibatalkan",FAILED:"Gagal",
+        REFUNDED:"Dana dikembalikan",PENDING_PAYMENT:"Menunggu pembayaran",PROCESSING:"Diproses",
+        PENDING_PROVIDER:"Menunggu pemasok",SUCCESS:"Berhasil"};
+    return escapeHtml(Object.hasOwn(labels,value)?labels[value]:value);
 }
 
 function paymentBadge(status) {
@@ -857,9 +865,9 @@ window.loadOrders = async function() {
         const canManage = hasPermission("orders:manage");
         const rows = data.map((order) => {
             const actionButtons = `
-                <button class="btn btn-sm btn-outline-primary" onclick="showOrderDetail('${escapeJs(order.id)}')"><i class="bi bi-eye"></i></button>
-                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i></button>` : ""}
-                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i></button>` : ""}
+                <button class="btn btn-sm btn-outline-primary" onclick="showOrderDetail('${escapeJs(order.id)}')"><i class="bi bi-eye"></i> Detail</button>
+                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>` : ""}
+                ${canManage && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Pengembalian dana</button>` : ""}
             `;
             return `
                 <tr>
@@ -874,8 +882,8 @@ window.loadOrders = async function() {
                     </td>
                     <td>${formatCurrency(order.amount)}</td>
                     <td>${formatCurrency(order.realized_profit)}</td>
-                    <td><span class="badge ${paymentBadge(order.payment_status)}">${escapeHtml(order.payment_status || "-")}</span></td>
-                    <td><span class="badge ${topupBadge(order.topup_status)}">${escapeHtml(order.topup_status || "-")}</span></td>
+                    <td><span class="badge ${paymentBadge(order.payment_status)}">${officeStatus(order.payment_status || "-")}</span></td>
+                    <td><span class="badge ${topupBadge(order.topup_status)}">${officeStatus(order.topup_status || "-")}</span></td>
                     <td><small class="text-muted">${formatDate(order.created_at)}</small></td>
                     <td class="text-end">
                         <div class="btn-group btn-group-sm">${actionButtons}</div>
@@ -885,7 +893,7 @@ window.loadOrders = async function() {
 
         byId("main_table").innerHTML = `
             <thead class="table-light">
-                <tr><th>ID</th><th>Customer</th><th>Produk</th><th>Total</th><th>Profit</th><th>Pembayaran</th><th>Topup</th><th>Waktu</th><th class="text-end">Aksi</th></tr>
+                <tr><th>ID</th><th>Pelanggan</th><th>Produk</th><th>Total</th><th>Profit</th><th>Pembayaran</th><th>Topup</th><th>Waktu</th><th class="text-end">Aksi</th></tr>
             </thead>
             <tbody>${rows}</tbody>`;
     } catch (error) {
@@ -901,30 +909,30 @@ function renderOrderDetail(order) {
         ["Customer", `${escapeHtml(order.phone || "-")}<br><small class="text-muted">Target: ${escapeHtml(order.target_id || "-")}</small>`],
         ["Produk", `${escapeHtml(order.product_name || order.nominal || "-")}<br><small class="text-muted">${escapeHtml(order.nominal || "-")}</small>`],
         ["Nickname", escapeHtml(order.nickname || "-")],
-        ["Pembayaran", `<span class="badge ${paymentBadge(order.payment_status)}">${escapeHtml(order.payment_status || "-")}</span>`],
-        ["Topup", `<span class="badge ${topupBadge(order.topup_status)}">${escapeHtml(order.topup_status || "-")}</span>`],
+        ["Pembayaran", `<span class="badge ${paymentBadge(order.payment_status)}">${officeStatus(order.payment_status || "-")}</span>`],
+        ["Topup", `<span class="badge ${topupBadge(order.topup_status)}">${officeStatus(order.topup_status || "-")}</span>`],
         ["Metode", escapeHtml(order.payment_method || "-")],
         ["Nama Payment", escapeHtml(order.payment_name || "-")],
         ["Reference Tripay", order.payment_reference ? `<code>${escapeHtml(order.payment_reference)}</code>` : "-"],
-        ["Pay Code", order.pay_code ? `<code>${escapeHtml(order.pay_code)}</code>` : "-"],
-        ["Tipe Order", escapeHtml(order.order_type || "PREPAID")],
+        ["Kode pembayaran", order.pay_code ? `<code>${escapeHtml(order.pay_code)}</code>` : "-"],
+        ["Jenis pesanan", escapeHtml(order.order_type || "PREPAID")],
         ["Total", formatCurrency(order.amount)],
         ["Harga Produk", formatCurrency(order.price)],
         ["Modal Produk", formatCurrency(order.product_cost)],
-        ["Fee Payment", formatCurrency(order.payment_fee)],
-        ["Profit Realisasi", formatCurrency(order.realized_profit)],
+        ["Biaya pembayaran", formatCurrency(order.payment_fee)],
+        ["Laba aktual", formatCurrency(order.realized_profit)],
         ["Promo", escapeHtml(order.promo_code || "-")],
-        ["SN", escapeHtml(order.sn || "-")],
+        ["Nomor seri", escapeHtml(order.sn || "-")],
         ["Catatan", escapeHtml(order.note || "-")],
-        ["RC Provider", escapeHtml(order.provider_rc || "-")],
-        ["Harga Provider", formatCurrency(order.provider_price || 0)],
-        ["Saldo Provider", formatCurrency(order.provider_last_balance || 0)],
+        ["Kode respons pemasok", escapeHtml(order.provider_rc || "-")],
+        ["Harga pemasok", formatCurrency(order.provider_price || 0)],
+        ["Saldo pemasok", formatCurrency(order.provider_last_balance || 0)],
         ...(order.catalog_route ? [
             ["Pemasok", escapeHtml(order.catalog_route.seller)],
             ["SKU Digiflazz", escapeHtml(order.catalog_route.source_sku)],
             ["Rute pesanan", order.catalog_route.locked_at ? "Terkunci" : "Menunggu pengiriman"],
         ] : []),
-        ["Error Provider", escapeHtml(order.provider_last_error || "-")],
+        ["Kendala pemasok", escapeHtml(order.provider_last_error || "-")],
         ["Invoice", safeHref(order.invoice_url) ? `<a href="${escapeHtml(safeHref(order.invoice_url))}" target="_blank" rel="noopener">Buka invoice</a>` : "-"],
         ["Refund", order.refund_status ? `${escapeHtml(order.refund_status)}<br><small>${escapeHtml(order.refund_note || "")}</small>` : "-"],
         ["Dibuat", formatDate(order.created_at)],
@@ -936,19 +944,19 @@ function renderOrderDetail(order) {
         <input type="hidden" id="detail_order_id" value="${escapeHtml(order.id)}">
         <div class="row">
             <div class="col-md-6 mb-2">
-                <label class="form-label fw-bold">Payment Status</label>
+                <label class="form-label fw-bold">Status pembayaran</label>
                 <select id="detail_payment_status" class="form-select">
-                    ${["UNPAID", "PAID", "EXPIRED", "CANCELED", "FAILED", "REFUNDED"].map((item) => `<option value="${item}" ${order.payment_status === item ? "selected" : ""}>${item}</option>`).join("")}
+                    ${["UNPAID", "PAID", "EXPIRED", "CANCELED", "FAILED", "REFUNDED"].map((item) => `<option value="${item}" ${order.payment_status === item ? "selected" : ""}>${officeStatus(item)}</option>`).join("")}
                 </select>
             </div>
             <div class="col-md-6 mb-2">
-                <label class="form-label fw-bold">Topup Status</label>
+                <label class="form-label fw-bold">Status pengisian</label>
                 <select id="detail_topup_status" class="form-select">
-                    ${["PENDING_PAYMENT", "PROCESSING", "PENDING_PROVIDER", "SUCCESS", "FAILED"].map((item) => `<option value="${item}" ${order.topup_status === item ? "selected" : ""}>${item}</option>`).join("")}
+                    ${["PENDING_PAYMENT", "PROCESSING", "PENDING_PROVIDER", "SUCCESS", "FAILED"].map((item) => `<option value="${item}" ${order.topup_status === item ? "selected" : ""}>${officeStatus(item)}</option>`).join("")}
                 </select>
             </div>
             <div class="col-md-6 mb-2">
-                <label class="form-label fw-bold">SN</label>
+                <label class="form-label fw-bold">Nomor seri</label>
                 <input id="detail_sn" class="form-control" value="${escapeHtml(order.sn || "")}">
             </div>
             <div class="col-md-6 mb-2">
@@ -959,8 +967,8 @@ function renderOrderDetail(order) {
         <div class="d-flex flex-wrap gap-2 justify-content-end">
             <button class="btn btn-outline-primary" onclick="syncOrderTripay('${escapeJs(order.id)}')"><i class="bi bi-credit-card"></i> Sync Tripay</button>
             <button class="btn btn-outline-info" onclick="syncOrderProvider('${escapeJs(order.id)}')"><i class="bi bi-lightning-charge"></i> Sync Provider</button>
-            <button class="btn btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Retry</button>
-            <button class="btn btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Refund</button>
+            <button class="btn btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>
+            <button class="btn btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Pengembalian dana</button>
             <button class="btn btn-primary" onclick="saveOrderStatus()"><i class="bi bi-save"></i> Simpan Status</button>
         </div>` : "";
 
@@ -993,7 +1001,7 @@ window.showOrderDetail = async function(orderId) {
 
 window.retryOrder = async function(orderId) {
     if (!ensurePermission("orders:manage")) return;
-    if (!confirm("Retry order ini ke provider?")) return;
+    if (!await officeConfirm("Kirim ulang pesanan ini ke pemasok? Pastikan transaksi sebelumnya belum berhasil.")) return;
     try {
         await api(`/admin/api/orders/${encodeURIComponent(orderId)}/retry`, { method: "POST" });
         await window.loadOrders();
@@ -1010,7 +1018,7 @@ window.syncOrderTripay = async function(orderId) {
         await api(`/admin/api/orders/${encodeURIComponent(orderId)}/sync-tripay`, { method: "POST" });
         await showOrderDetail(orderId);
         await window.loadOrders();
-        alert("Status Tripay berhasil disinkronkan.");
+        officeInfo("Status Tripay berhasil disinkronkan.");
     } catch (error) {
         showError(error, "Gagal sync Tripay.");
     }
@@ -1022,7 +1030,7 @@ window.syncOrderProvider = async function(orderId) {
         await api(`/admin/api/orders/${encodeURIComponent(orderId)}/sync-provider`, { method: "POST" });
         await showOrderDetail(orderId);
         await window.loadOrders();
-        alert("Status provider berhasil disinkronkan.");
+        officeInfo("Status provider berhasil disinkronkan.");
     } catch (error) {
         showError(error, "Gagal sync provider.");
     }
@@ -1030,8 +1038,9 @@ window.syncOrderProvider = async function(orderId) {
 
 window.refundOrder = async function(orderId) {
     if (!ensurePermission("orders:manage")) return;
-    const note = prompt("Catatan refund:", "Refund manual dari dashboard admin");
-    if (note === null) return;
+    const result=await officeForm("Catat pengembalian dana",[["note","Alasan pengembalian"]],"Konfirmasi pengembalian","Pesanan "+orderId);
+    if(!result)return;
+    const {note}=result;
     try {
         await api(`/admin/api/orders/${encodeURIComponent(orderId)}/refund`, {
             method: "POST",
@@ -1106,11 +1115,11 @@ window.saveBulkMarkup = async function() {
     const minProfit = parseInt(byId("bulk_min_profit").value, 10) || 0;
 
     if (!brand) {
-        alert("Pilih provider dulu.");
+        officeInfo("Pilih provider dulu.");
         return;
     }
     if (Number.isNaN(percent) || percent <= 0) {
-        alert("Masukkan persentase profit yang valid.");
+        officeInfo("Masukkan persentase profit yang valid.");
         return;
     }
 
@@ -1125,7 +1134,7 @@ window.saveBulkMarkup = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ brand, percent, min_profit: minProfit })
         });
-        alert(res.message || "Harga berhasil diperbarui.");
+        officeInfo(res.message || "Harga berhasil diperbarui.");
         bootstrap.Modal.getInstance(byId("bulkMarkupModal"))?.hide();
         window.loadProducts();
     } catch (error) {
@@ -1301,7 +1310,7 @@ window.showEditModal = function(sku) {
     if (!ensurePermission("products:manage")) return;
     const product = findProductBySku(sku);
     if (!product) {
-        alert("Produk tidak ditemukan di cache dashboard. Silakan refresh halaman produk.");
+        officeInfo("Produk tidak ditemukan di cache dashboard. Silakan refresh halaman produk.");
         return;
     }
     byId("edit_id").value = sku;
@@ -1365,7 +1374,7 @@ window.toggleProduct = async function(sku) {
 
 window.deleteProduct = async function(sku) {
     if (!ensurePermission("products:manage")) return;
-    if (!confirm(`Hapus permanen SKU: ${sku}?`)) return;
+    if (!await officeConfirm(`Hapus permanen produk ${findProductBySku(sku)?.name || sku}?`)) return;
     try {
         await api(`/admin/api/products/${encodeURIComponent(sku)}`, { method: "DELETE" });
         window.loadProducts();
@@ -1388,7 +1397,7 @@ function catalogStatusBadge(status) {
             : (["RUNNING", "APPLYING", "PENDING", "MAPPING_REQUIRED"].includes(value)
                 ? "warning"
                 : (["NEW", "CHANGED"].includes(value) ? "info" : "neutral")));
-    return `<span class="catalog-status catalog-status--${tone}">${catalogValue(value)}</span>`;
+    return `<span class="catalog-status catalog-status--${tone}">${catalogValue(({PREVIEW_READY:"Siap diperiksa",APPLIED:"Tersimpan",FAILED:"Gagal",AVAILABLE:"Tersedia",UNAVAILABLE:"Tidak tersedia",PENDING:"Belum dipilih",NEW:"Baru",APPROVED:"Disetujui",REJECTED:"Ditolak",CHANGED:"Berubah",RUNNING:"Diproses",APPLYING:"Menyimpan",MAPPING_REQUIRED:"Perlu dicocokkan"})[value]||value)}</span>`;
 }
 
 function renderCatalogWorkspace() {
@@ -1400,9 +1409,9 @@ function renderCatalogWorkspace() {
     const applyAllowed = hasPermission("catalog:apply");
     const lastPreview = status.last_preview || {};
     const statusCards = [
-        ["Preview terakhir", lastPreview.run_id || "Belum ada", lastPreview.status || "-"],
-        ["Apply berhasil", status.last_successful_run_id || "Belum ada", status.last_success_at || "-"],
-        ["Preview berikutnya", status.next_allowed_at || "Sekarang", status.last_failure_code || "Aman"]
+        ["Pemeriksaan manual", lastPreview.run_id ? "Sudah diperiksa" : "Belum ada", ""],
+        ["Terakhir disimpan", status.last_success_at ? formatDate(status.last_success_at) : "Belum ada", ""],
+        ["Bisa diambil lagi", status.next_allowed_at ? formatDate(status.next_allowed_at) : "Sekarang", ""]
     ].map(([label, value, detail]) => `
         <div class="col-md-4 mb-3"><section class="catalog-status-card h-100">
             <div class="catalog-meta">${catalogValue(label)}</div>
@@ -1411,24 +1420,24 @@ function renderCatalogWorkspace() {
         </section></div>`).join("");
     const runRows = runs.map((run) => `
         <tr>
-            <td><code class="catalog-run-id">${catalogValue(run.run_id)}</code><div class="catalog-meta">${catalogValue(run.operation)}</div></td>
+            <td><div class="catalog-meta">${run.operation==="PREVIEW"?"Pemeriksaan":"Penyimpanan"}</div></td>
             <td>${catalogStatusBadge(run.status)}</td>
             <td>${catalogValue(run.received_count, "0")} / ${catalogValue(run.valid_count, "0")}</td>
             <td>${catalogValue(run.review_required_count, "0")}</td>
-            <td class="catalog-meta">${catalogValue(run.finished_at || run.started_at)}</td>
+            <td class="catalog-meta">${formatDate(run.finished_at || run.started_at)}</td>
             <td class="catalog-action-cell"><button type="button" class="btn btn-sm catalog-action catalog-action--secondary" onclick="openCatalogRun('${escapeJs(run.run_id)}')">Detail</button></td>
         </tr>`).join("") || `<tr><td colspan="6" class="catalog-empty">Belum ada preview katalog.</td></tr>`;
     const active = catalogState.activeRun;
     container.innerHTML = `
         <section class="catalog-workspace" aria-label="Katalog Digiflazz">
             <div class="catalog-toolbar">
-                <div class="catalog-intro"><p class="mb-0">Preview hanya menyimpan kandidat provider. Apply tidak mengaktifkan produk, mengubah harga jual, atau memilih supplier checkout.</p></div>
-                <button type="button" class="btn catalog-action catalog-action--primary" ${previewAllowed ? "" : "disabled"} onclick="previewDigiflazzCatalog()"><i class="bi bi-eye me-1"></i> Preview Digiflazz</button>
+                <div class="catalog-intro"><p class="mb-0">Gunakan bila perlu mencocokkan produk secara manual. Ambil daftar, buka Detail, lalu hubungkan produk, buat draf atau tolak. Menyimpan hasil tidak mengubah harga atau menayangkan produk.</p></div>
+                <button type="button" class="btn catalog-action catalog-action--primary" ${previewAllowed ? "" : "disabled"} onclick="previewDigiflazzCatalog()"><i class="bi bi-eye me-1"></i> Ambil daftar manual</button>
             </div>
             <div class="row">${statusCards}</div>
             ${status.safe_failure_summary ? `<div class="catalog-alert catalog-alert--warning">Status provider terakhir: ${catalogValue(status.safe_failure_summary)}</div>` : ""}
-            <section class="catalog-card mb-3"><div class="catalog-section-header"><strong>Snapshot Catalog</strong><button type="button" class="btn btn-sm catalog-action catalog-action--secondary" onclick="loadCatalog()">Refresh</button></div>
-                <div class="table-responsive"><table class="table table-hover align-middle mb-0 catalog-table"><thead><tr><th>Run</th><th>Status</th><th>Data</th><th>Review</th><th>Waktu</th><th></th></tr></thead><tbody>${runRows}</tbody></table></div>
+            <section class="catalog-card mb-3"><div class="catalog-section-header"><strong>Riwayat pencocokan</strong><button type="button" class="btn btn-sm catalog-action catalog-action--secondary" onclick="loadCatalog()">Muat ulang</button></div>
+                <div class="table-responsive"><table class="table table-hover align-middle mb-0 catalog-table"><thead><tr><th>Proses</th><th>Status</th><th>Data</th><th>Perlu dicek</th><th>Waktu</th><th></th></tr></thead><tbody>${runRows}</tbody></table></div>
             </section>
             ${active ? renderCatalogRunDetail(active, applyAllowed) : ""}
         </section>`;
@@ -1442,31 +1451,32 @@ function renderCatalogRunDetail(detail, applyAllowed) {
             ? item.diff.changed_fields.map((field) => catalogValue(field, "")).filter(Boolean)
             : [];
         const diffSummary = changedFields.length
-            ? `<div class="catalog-meta">Diff: ${changedFields.join(", ")}</div>`
+            ? `<div class="catalog-meta">Perubahan: ${changedFields.join(", ")}</div>`
             : "";
         const reviewControls = item.requires_review && review.review_id && hasPermission("catalog:review")
             ? `<div class="btn-group btn-group-sm mt-1" role="group">
-                    <button type="button" class="btn catalog-action catalog-action--primary" onclick="attachCatalogCandidate('${escapeJs(review.review_id)}')">Attach</button>
-                    <button type="button" class="btn catalog-action catalog-action--secondary" onclick="createCatalogLogicalProduct('${escapeJs(review.review_id)}')">Buat Draft</button>
+                    <button type="button" class="btn catalog-action catalog-action--primary" onclick="attachCatalogCandidate('${escapeJs(review.review_id)}')">Hubungkan</button>
+                    <button type="button" class="btn catalog-action catalog-action--secondary" onclick="createCatalogLogicalProduct('${escapeJs(review.review_id)}')">Buat draf</button>
                     <button type="button" class="btn catalog-action catalog-action--danger" onclick="rejectCatalogCandidate('${escapeJs(review.review_id)}')">Tolak</button>
                 </div>`
             : "";
         return `<tr>
             <td><code class="catalog-id">${catalogValue(item.provider_sku)}</code><div class="catalog-meta">${catalogValue(item.product_name)}</div></td>
             <td>${catalogValue(item.brand)}<div class="catalog-meta">${catalogValue(item.category)} / ${catalogValue(item.type)}</div></td>
-            <td>${catalogValue(item.cost_price)}<div class="mt-1">${catalogStatusBadge(item.availability_state)}</div></td>
-            <td>${catalogStatusBadge(item.proposed_action)}<div class="catalog-meta">${catalogValue((item.reason_codes || []).join(", "), "")}</div>${diffSummary}</td>
-            <td><code class="catalog-id">${catalogValue((review.selected_catalog_product_id || item.catalog_product_id), "-")}</code><div class="mt-1">${review.status ? catalogStatusBadge(review.status) : ""}</div>${reviewControls}</td>
+            <td>${escapeHtml(formatCurrency(item.cost_price))}<div class="mt-1">${catalogStatusBadge(item.availability_state)}</div></td>
+            <td>${catalogStatusBadge(item.proposed_action)}${diffSummary ? `<details><summary>Info teknis</summary>${diffSummary}</details>` : ""}</td>
+            <td><div class="mt-1">${review.status ? catalogStatusBadge(review.status) : ""}</div>${reviewControls}</td>
         </tr>`;
-    }).join("") || `<tr><td colspan="5" class="catalog-empty">Snapshot tidak memiliki item.</td></tr>`;
+    }).join("") || `<tr><td colspan="5" class="catalog-empty">Daftar ini kosong.</td></tr>`;
     const canApply = Boolean(detail.can_apply && applyAllowed);
-    const blockers = (detail.blocked_reasons || []).map(catalogValue).join(", ");
+    const blockers = (detail.blocked_reasons || []).map(v=>catalogValue(v)).join(", ");
     return `<section class="catalog-card catalog-card--detail mt-3"><div class="catalog-section-header catalog-section-header--detail">
-            <div><strong>Detail Snapshot</strong> <code class="catalog-run-id">${catalogValue(run.run_id)}</code></div>
-            <div><button type="button" class="btn btn-sm catalog-action ${canApply ? "catalog-action--primary" : "catalog-action--disabled"}" ${canApply ? "" : "disabled"} onclick="applyCatalogRun('${escapeJs(run.run_id)}')">Apply reviewed snapshot</button></div>
+            <div><strong>Rincian produk</strong> </div>
+            <div><button type="button" class="btn btn-sm catalog-action ${canApply ? "catalog-action--primary" : "catalog-action--disabled"}" ${canApply ? "" : "disabled"} onclick="applyCatalogRun('${escapeJs(run.run_id)}')">Simpan hasil pencocokan</button></div>
         </div>
-        <div class="catalog-detail-meta">Hash: <code class="catalog-hash">${catalogValue(run.snapshot_hash)}</code>${blockers ? ` <span class="catalog-blocker">— Apply diblokir: ${blockers}</span>` : ""}</div>
-        <div class="table-responsive"><table class="table table-hover align-middle mb-0 catalog-table"><thead><tr><th>Candidate</th><th>Semantik</th><th>Cost / Status</th><th>Aksi Preview</th><th>Mapping</th></tr></thead><tbody>${itemRows}</tbody></table></div>
+        ${blockers?`<p>Belum bisa disimpan. ${detail.blocked_reasons.includes("review_pending")?"Selesaikan semua produk yang menunggu pemeriksaan.":"Periksa status daftar atau ambil daftar terbaru."}</p>`:""}
+        <details><summary>Info teknis</summary><code>${catalogValue(run.run_id)} · ${catalogValue(run.snapshot_hash)} · ${blockers}</code></details>
+        <div class="table-responsive"><table class="table table-hover align-middle mb-0 catalog-table"><thead><tr><th>Penawaran</th><th>Jenis produk</th><th>Modal / Status</th><th>Perubahan</th><th>Pencocokan</th></tr></thead><tbody>${itemRows}</tbody></table></div>
     </section>`;
 }
 
@@ -1481,7 +1491,7 @@ window.loadCatalog = async function() {
     const expanded = byId("manualPanel")?.open;
     wrapper.style.display = "block";
     wrapper.innerHTML = `<section id="autoCatalog" aria-label="Katalog otomatis"></section>
-        <details id="manualPanel"><summary>Riwayat dan pemetaan manual · terpisah dari sinkronisasi otomatis</summary><p>Hasil pratinjau lama di sini tidak menunjukkan status pengambilan terbaru. Cek waktu terakhir di Kontrol katalog.</p><div id="manualCatalog"></div></details>`;
+        <details id="manualPanel"><summary>Pencocokan produk manual · opsional</summary><p>Hasil pratinjau lama di sini tidak menunjukkan status pengambilan terbaru. Cek waktu terakhir di Kontrol katalog.</p><div id="manualCatalog"></div></details>`;
     void window.loadAutoCatalog(byId("autoCatalog"), currentAdmin?.role === "owner" && hasPermission("catalog:apply"));
     const panel = byId("manualPanel");
     panel.addEventListener("toggle", () => {
@@ -1513,7 +1523,7 @@ async function loadManualCatalog() {
 
 window.previewDigiflazzCatalog = async function() {
     if (!ensurePermission("catalog:preview")) return;
-    if (!confirm("Ambil satu snapshot price-list prepaid Digiflazz? Ini tidak akan menerbitkan produk atau menjalankan transaksi.")) return;
+    if (!await officeConfirm("Ambil daftar harga prabayar dari Digiflazz? Ini tidak akan menerbitkan produk atau menjalankan transaksi.")) return;
     try {
         await api("/admin/api/catalog/digiflazz/prepaid/preview", {
             method: "POST",
@@ -1536,20 +1546,20 @@ window.openCatalogRun = async function(runId) {
     }
 };
 
-async function catalogLogicalProductChoices() {
-    if (!hasPermission("catalog:review")) return [];
-    const response = await api("/admin/api/catalog/logical-products?limit=100");
-    catalogState.logicalProducts = response.items || [];
-    return catalogState.logicalProducts;
+function officeCandidate(id) {
+    return catalogState.activeRun?.items?.find(item=>item.review?.review_id===id);
 }
 
 window.attachCatalogCandidate = async function(reviewId) {
     if (!ensurePermission("catalog:review")) return;
+    const item=officeCandidate(reviewId);
+    if(!item)return;
     try {
-        const products = await catalogLogicalProductChoices();
-        const choices = products.slice(0, 20).map((product) => `${product.catalog_product_id} | ${product.sku} | ${product.name}`).join("\n");
-        const selected = prompt(`Masukkan Catalog Product ID untuk attach kandidat.\n\nPilihan awal:\n${choices}`);
-        if (!selected) return;
+        const result=await officeForm("Hubungkan produk",[
+            ["product","Produk di toko","product",item.product_name]
+        ],"Hubungkan","Dari Digiflazz • "+item.product_name+" · "+item.provider_sku+"\nCocokkan nominal, jenis dan masa berlaku. Harga toko tetap.");
+        if(!result)return;
+        const selected=result.product;
         await api(`/admin/api/catalog/mapping-reviews/${encodeURIComponent(reviewId)}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -1563,13 +1573,16 @@ window.attachCatalogCandidate = async function(reviewId) {
 
 window.createCatalogLogicalProduct = async function(reviewId) {
     if (!ensurePermission("catalog:review")) return;
-    const sku = prompt("SKU logical product baru (draft, unpublished):");
-    if (!sku) return;
-    const name = prompt("Nama logical product:");
-    if (!name) return;
-    const sellingPrice = prompt("Harga jual customer (ditetapkan admin, bukan harga provider):");
-    if (sellingPrice === null || sellingPrice.trim() === "") return;
-    const category = prompt("Kategori logical product (opsional):") || "Uncategorized";
+    const item=officeCandidate(reviewId);
+    if(!item)return;
+    const draft=await officeForm("Buat draf produk",[
+        ["name","Nama produk","text",item.product_name],
+        ["category","Kategori","text",item.category,true],
+        ["sellingPrice","Harga jual (Rp)","number"]
+    ],"Simpan draf","Modal "+formatCurrency(item.cost_price)+". Kode produk dibuat otomatis. Draf belum tayang.");
+    if(!draft)return;
+    const {name,category,sellingPrice}=draft;
+    const sku="draft-"+reviewId.toLowerCase();
     try {
         await api(`/admin/api/catalog/mapping-reviews/${encodeURIComponent(reviewId)}`, {
             method: "POST",
@@ -1587,7 +1600,9 @@ window.createCatalogLogicalProduct = async function(reviewId) {
 
 window.rejectCatalogCandidate = async function(reviewId) {
     if (!ensurePermission("catalog:review")) return;
-    const note = prompt("Alasan penolakan kandidat (opsional):") || "";
+    const result=await officeForm("Tolak penawaran",[["note","Alasan","text","",true]],"Tolak penawaran",officeCandidate(reviewId)?.product_name);
+    if(!result)return;
+    const {note}=result;
     try {
         await api(`/admin/api/catalog/mapping-reviews/${encodeURIComponent(reviewId)}`, {
             method: "POST",
@@ -1602,7 +1617,7 @@ window.rejectCatalogCandidate = async function(reviewId) {
 
 window.applyCatalogRun = async function(runId) {
     if (!ensurePermission("catalog:apply")) return;
-    if (!confirm("Apply snapshot yang sudah direview? Aksi ini hanya menyimpan kandidat provider dan mapping; produk tetap unpublished kecuali admin mengaktifkannya terpisah.")) return;
+    if (!await officeConfirm("Simpan hasil pencocokan? Produk baru tetap berupa draf. Harga dan pemasok saat pembayaran tidak berubah.")) return;
     try {
         await api(`/admin/api/catalog/sync-runs/${encodeURIComponent(runId)}/apply`, { method: "POST" });
         await window.loadCatalog();
@@ -2329,7 +2344,7 @@ function withPromoEligibilityKeys(rules) {
 function promoEligibilityUnsupportedReason(rules, metadata, extraReason = "") {
     if (extraReason) return extraReason;
     if (!metadata) return "";
-    if (rules?.invalid_json) return "JSON aturan eligibility tidak valid. Aturan tidak diubah agar promo tetap fail-closed.";
+    if (rules?.invalid_json) return "Aturan penerima promo tidak terbaca. Perubahan dibatalkan agar promo tidak salah sasaran.";
     if (Number(rules?.version || 0) !== 1 || Number(metadata.version || 0) !== 1) return "Versi aturan eligibility belum didukung dashboard ini.";
     const groupOperators = new Set(metadata.group_operators.map((item) => item.value));
     if (!groupOperators.has(String(rules.operator || ""))) return "Operator grup aturan tidak dikenali.";
@@ -3833,7 +3848,7 @@ window.showPromoUsage = async function(promoId) {
         const data = await api(`/admin/api/promos/${promoId}/usage`);
         const rows = data.items || data.usages || data.redemptions || [];
         const summary = data.summary || data;
-        content.innerHTML = `<div class="promo-usage-stats"><div><span>Pemakaian</span><strong>${Number(summary.usage_count || summary.total_usage || promo.usage_count || 0).toLocaleString("id-ID")}</strong></div><div><span>Total transaksi</span><strong>${formatCurrency(summary.total_transaction_value || 0)}</strong></div><div><span>Total diskon</span><strong>${formatCurrency(summary.total_discount || promo.discount_spent || 0)}</strong></div><div><span>Rata-rata diskon</span><strong>${formatCurrency(summary.average_discount || 0)}</strong></div></div>${rows.length ? `<div class="table-responsive mt-3"><table class="table"><thead><tr><th>Order</th><th>Pelanggan</th><th>Produk</th><th>Metode</th><th>Diskon</th><th>Status</th><th>Waktu</th></tr></thead><tbody>${rows.map((item) => `<tr><td>${escapeHtml(item.order_id || "-")}</td><td>${escapeHtml(item.customer_identifier || item.phone_masked || "-")}</td><td>${escapeHtml(item.product_name || item.sku || "-")}</td><td>${escapeHtml(item.payment_method || "-")}</td><td>${formatCurrency(item.discount_amount || 0)}</td><td>${escapeHtml(item.status || "-")}</td><td>${formatDate(item.used_at || item.created_at)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="alert alert-info mt-3 mb-0">Belum ada detail penggunaan yang tersedia.</div>`}`;
+        content.innerHTML = `<div class="promo-usage-stats"><div><span>Pemakaian</span><strong>${Number(summary.usage_count || summary.total_usage || promo.usage_count || 0).toLocaleString("id-ID")}</strong></div><div><span>Total transaksi</span><strong>${formatCurrency(summary.total_transaction_value || 0)}</strong></div><div><span>Total diskon</span><strong>${formatCurrency(summary.total_discount || promo.discount_spent || 0)}</strong></div><div><span>Rata-rata diskon</span><strong>${formatCurrency(summary.average_discount || 0)}</strong></div></div>${rows.length ? `<div class="table-responsive mt-3"><table class="table"><thead><tr><th>Pesanan</th><th>Pelanggan</th><th>Produk</th><th>Metode</th><th>Diskon</th><th>Status</th><th>Waktu</th></tr></thead><tbody>${rows.map((item) => `<tr><td>${escapeHtml(item.order_id || "-")}</td><td>${escapeHtml(item.customer_identifier || item.phone_masked || "-")}</td><td>${escapeHtml(item.product_name || item.sku || "-")}</td><td>${escapeHtml(item.payment_method || "-")}</td><td>${formatCurrency(item.discount_amount || 0)}</td><td>${escapeHtml(item.status || "-")}</td><td>${formatDate(item.used_at || item.created_at)}</td></tr>`).join("")}</tbody></table></div>` : `<div class="alert alert-info mt-3 mb-0">Belum ada detail penggunaan yang tersedia.</div>`}`;
     } catch (error) {
         content.innerHTML = `<div class="promo-usage-stats"><div><span>Pemakaian tercatat</span><strong>${Number(promo.usage_count || 0).toLocaleString("id-ID")}</strong></div><div><span>Total diskon</span><strong>${formatCurrency(promo.discount_spent || 0)}</strong></div><div><span>Sisa kuota</span><strong>${promo.usage_limit ? Math.max(Number(promo.usage_limit) - Number(promo.usage_count || 0), 0).toLocaleString("id-ID") : "Tanpa batas"}</strong></div></div><div class="alert alert-secondary mt-3 mb-0">Endpoint riwayat rinci belum tersedia. Ringkasan legacy tetap ditampilkan.</div>`;
     }
@@ -3852,7 +3867,7 @@ window.performPromoAction = async function(promoId, action) {
     const promo = promoById(promoId);
     if (!promo) return;
     const labels = { activate: "mengaktifkan", pause: "menjeda", end: "mengakhiri", archive: "mengarsipkan" };
-    if (!confirm(`Yakin ingin ${labels[action] || action} promo “${promo.title || promo.id}”?`)) return;
+    if (!await officeConfirm(`Yakin ingin ${labels[action] || action} promo “${promo.title || promo.id}”?`)) return;
     try {
         try {
             await api(`/admin/api/promos/${promo.id}/actions/${action}`, { method: "POST" });
@@ -3869,7 +3884,7 @@ window.performPromoAction = async function(promoId, action) {
 window.duplicatePromo = async function(promoId) {
     const promo = promoById(promoId);
     if (!promo) return;
-    if (!confirm(`Duplikat promo “${promo.title || promo.id}” sebagai draft?`)) return;
+    if (!await officeConfirm(`Duplikat promo “${promo.title || promo.id}” sebagai draft?`)) return;
     try {
         try {
             await api(`/admin/api/promos/${promo.id}/duplicate`, { method: "POST" });
@@ -4498,7 +4513,7 @@ window.saveEditAdmin = async function() {
 
 window.deleteAdmin = async function(adminId) {
     if (!ensurePermission("admins:manage")) return;
-    if (!confirm("Hapus akun admin ini?")) return;
+    if (!await officeConfirm("Hapus akun admin ini?")) return;
     try {
         await api(`/admin/api/admins/${adminId}`, { method: "DELETE" });
         window.loadAdmins();
@@ -4652,7 +4667,7 @@ window.saveEditPage = async function() {
 
 window.deletePage = async function(pageId) {
     if (!ensurePermission("content:manage")) return;
-    if (!confirm("Hapus konten ini?")) return;
+    if (!await officeConfirm("Hapus konten ini?")) return;
     try {
         await api(`/admin/api/pages/${pageId}`, { method: "DELETE" });
         window.loadPages();
@@ -4721,8 +4736,8 @@ window.loadReports = async function() {
                 <td>${escapeHtml(order.product_name || order.nominal || "-")}</td>
                 <td>${formatCurrency(order.amount || 0)}</td>
                 <td>${formatCurrency(order.realized_profit || 0)}</td>
-                <td><span class="badge ${paymentBadge(order.payment_status)}">${escapeHtml(order.payment_status || "-")}</span></td>
-                <td><span class="badge ${topupBadge(order.topup_status)}">${escapeHtml(order.topup_status || "-")}</span></td>
+                <td><span class="badge ${paymentBadge(order.payment_status)}">${officeStatus(order.payment_status || "-")}</span></td>
+                <td><span class="badge ${topupBadge(order.topup_status)}">${officeStatus(order.topup_status || "-")}</span></td>
                 <td>${formatDate(order.created_at)}</td>
             </tr>`).join("");
 
@@ -4748,7 +4763,7 @@ window.loadReports = async function() {
                 <h6 class="fw-bold mb-3">Produk Teratas</h6>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light"><tr><th>SKU</th><th>Produk</th><th>Provider</th><th>Order</th><th>Revenue</th><th>Profit</th></tr></thead>
+                        <thead class="table-light"><tr><th>SKU</th><th>Produk</th><th>Provider</th><th>Pesanan</th><th>Revenue</th><th>Profit</th></tr></thead>
                         <tbody>${productRows}</tbody>
                     </table>
                 </div>
@@ -4815,13 +4830,13 @@ window.loadCustomers = async function() {
                 <td>${Number(customer.failed_count || 0).toLocaleString("id-ID")}</td>
                 <td>${formatCurrency(customer.total_spend || 0)}</td>
                 <td>${formatCurrency(customer.wallet_balance || 0)}</td>
-                <td>${customer.blocked ? `<span class="badge bg-danger">Blacklist</span><br><small>${escapeHtml(customer.block_reason)}</small>` : `<span class="badge bg-success">Aman</span>`}</td>
+                <td>${customer.blocked ? `<span class="badge bg-danger">Diblokir</span><br><small>${escapeHtml(customer.block_reason)}</small>` : `<span class="badge bg-success">Aman</span>`}</td>
                 <td>${formatDate(customer.last_order_at)}</td>
                 <td class="text-end">
-                    ${customer.customer_id ? `<button class="btn btn-sm btn-outline-primary" onclick="adjustWallet('${escapeJs(customer.phone)}')"><i class="bi bi-wallet2"></i></button>` : ""}
+                    ${customer.customer_id ? `<button class="btn btn-sm btn-outline-primary" onclick="adjustWallet('${escapeJs(customer.phone)}')"><i class="bi bi-wallet2"></i> Sesuaikan saldo</button>` : ""}
                     ${customer.blocked
-                        ? `<button class="btn btn-sm btn-outline-success" onclick="unblockCustomer('${escapeJs(customer.phone)}')"><i class="bi bi-unlock"></i></button>`
-                        : `<button class="btn btn-sm btn-outline-danger" onclick="blockCustomer('${escapeJs(customer.phone)}')"><i class="bi bi-shield-x"></i></button>`}
+                        ? `<button class="btn btn-sm btn-outline-success" onclick="unblockCustomer('${escapeJs(customer.phone)}')"><i class="bi bi-unlock"></i> Buka blokir</button>`
+                        : `<button class="btn btn-sm btn-outline-danger" onclick="blockCustomer('${escapeJs(customer.phone)}')"><i class="bi bi-shield-x"></i> Blokir</button>`}
                 </td>
             </tr>`).join("") : `<tr><td colspan="9" class="text-center text-muted py-4">Belum ada customer.</td></tr>`;
 
@@ -4829,19 +4844,19 @@ window.loadCustomers = async function() {
             <div class="table-custom p-3">
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light"><tr><th>Customer</th><th>Order</th><th>Success</th><th>Failed</th><th>Total Belanja</th><th>Wallet</th><th>Status</th><th>Terakhir</th><th class="text-end">Aksi</th></tr></thead>
+                        <thead class="table-light"><tr><th>Pelanggan</th><th>Pesanan</th><th>Berhasil</th><th>Gagal</th><th>Total Belanja</th><th>Saldo</th><th>Status</th><th>Terakhir</th><th class="text-end">Aksi</th></tr></thead>
                         <tbody>${rows}</tbody>
                     </table>
                 </div>
             </div>
             <div class="table-custom p-3 mt-4">
                 <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h6 class="fw-bold mb-0">Ticket Support</h6>
+                    <h6 class="fw-bold mb-0">Tiket bantuan</h6>
                     <button class="btn btn-sm btn-outline-primary" onclick="loadCustomers()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
                 </div>
                 <div class="table-responsive">
                     <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light"><tr><th>Ticket</th><th>Customer</th><th>Order</th><th>Status</th><th>Prioritas</th><th>Waktu</th><th class="text-end">Aksi</th></tr></thead>
+                        <thead class="table-light"><tr><th>Tiket</th><th>Pelanggan</th><th>Pesanan</th><th>Status</th><th>Prioritas</th><th>Waktu</th><th class="text-end">Aksi</th></tr></thead>
                         <tbody id="support_ticket_rows"><tr><td colspan="7" class="text-center text-muted py-4">Memuat ticket...</td></tr></tbody>
                     </table>
                 </div>
@@ -4855,8 +4870,9 @@ window.loadCustomers = async function() {
 
 window.blockCustomer = async function(phone) {
     if (!ensurePermission("customers:manage")) return;
-    const reason = prompt("Alasan blacklist customer:", "Aktivitas transaksi mencurigakan");
-    if (!reason) return;
+    const result=await officeForm("Blokir pelanggan",[["reason","Alasan pemblokiran"]],"Blokir",phone);
+    if(!result)return;
+    const {reason}=result;
     try {
         await api("/admin/api/customers/block", {
             method: "POST",
@@ -4871,7 +4887,7 @@ window.blockCustomer = async function(phone) {
 
 window.unblockCustomer = async function(phone) {
     if (!ensurePermission("customers:manage")) return;
-    if (!confirm("Buka blacklist customer ini?")) return;
+    if (!await officeConfirm("Buka blacklist customer ini?")) return;
     try {
         await api(`/admin/api/customers/block/${encodeURIComponent(phone)}`, { method: "DELETE" });
         window.loadCustomers();
@@ -4882,16 +4898,13 @@ window.unblockCustomer = async function(phone) {
 
 window.adjustWallet = async function(phone) {
     if (!ensurePermission("customers:manage")) return;
-    const amountText = prompt("Nominal adjustment wallet:", "10000");
-    if (!amountText) return;
-    const amount = Number(amountText);
-    if (!amount || amount <= 0) {
-        alert("Nominal tidak valid.");
-        return;
-    }
-    const entryType = prompt("Tipe adjustment: CREDIT atau DEBIT", "CREDIT");
-    if (!entryType) return;
-    const note = prompt("Catatan adjustment:", "Topup saldo manual");
+    const result=await officeForm("Sesuaikan saldo",[
+        ["entryType","Jenis perubahan",{CREDIT:"Tambah saldo",DEBIT:"Kurangi saldo"}],
+        ["amount","Nominal (Rp)","number"],["note","Alasan perubahan"]
+    ],"Periksa perubahan","Pelanggan "+phone);
+    if(!result)return;
+    const {entryType,note}=result, amount=Number(result.amount);
+    if(!await officeConfirm((entryType==="CREDIT"?"Tambah":"Kurangi")+" saldo "+phone+" sebesar "+formatCurrency(amount)+"?"))return;
     try {
         await api("/admin/api/customers/wallet-adjust", {
             method: "POST",
@@ -4921,7 +4934,7 @@ async function loadSupportTickets() {
                     <small class="text-muted">${escapeHtml(ticket.phone || ticket.email || "-")}</small>
                 </td>
                 <td><code>${escapeHtml(ticket.order_id || "-")}</code></td>
-                <td><span class="badge ${ticket.status === "RESOLVED" || ticket.status === "CLOSED" ? "bg-success" : "bg-warning text-dark"}">${escapeHtml(ticket.status || "-")}</span></td>
+                <td><span class="badge ${ticket.status === "RESOLVED" || ticket.status === "CLOSED" ? "bg-success" : "bg-warning text-dark"}">${officeStatus(ticket.status || "-")}</span></td>
                 <td>${escapeHtml(ticket.priority || "-")}</td>
                 <td>${formatDate(ticket.created_at)}</td>
                 <td class="text-end">
@@ -4935,9 +4948,12 @@ async function loadSupportTickets() {
 
 window.updateSupportTicket = async function(ticketId, currentStatus) {
     if (!ensurePermission("customers:manage")) return;
-    const status = prompt("Status ticket: OPEN, IN_PROGRESS, RESOLVED, CLOSED", currentStatus || "OPEN");
-    if (!status) return;
-    const adminNote = prompt("Catatan admin:", "");
+    const result=await officeForm("Perbarui tiket",[
+        ["status","Status",{OPEN:"Baru",IN_PROGRESS:"Sedang ditangani",RESOLVED:"Terselesaikan",CLOSED:"Ditutup"},currentStatus||"OPEN"],
+        ["adminNote","Catatan admin","text","",true]
+    ]);
+    if(!result)return;
+    const {status,adminNote}=result;
     try {
         await api(`/admin/api/support-tickets/${ticketId}`, {
             method: "PUT",
@@ -5410,7 +5426,7 @@ document.addEventListener("click",event=>{
         button.classList.toggle("btn-outline-warning",button!==tab);
     });
 });
-window.submitProfile = function(event) {
+window.submitProfile = async function(event) {
     event.preventDefault();
     const f = event.target, action = event.submitter?.value;
     if (!action || f.dataset.busy) return false;
@@ -5429,14 +5445,14 @@ window.submitProfile = function(event) {
         }
     }
     if (["delete_profile","use_profile","detach_profile"].includes(action) &&
-        !confirm(event.submitter.textContent+" untuk "+f.querySelector("[data-name]").defaultValue+"?")) return false;
+        !await officeConfirm(event.submitter.textContent+" untuk "+f.querySelector("[data-name]").defaultValue+"?")) return false;
     f.dataset.busy = "1";
     pass.value = "";
     out.textContent = "Memeriksa…";
     api("/admin/api/connections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
       .then(data=>{
         if(action==="test_profile"){out.textContent=data.message;return;}
-        f.reset(); alert(data.message); window.loadApiMonitor();
+        f.reset(); officeInfo(data.message); window.loadApiMonitor();
       }).catch(err=>{out.textContent=err.status<500?err.message:"Muat ulang untuk memeriksa status sebelum mencoba lagi.";})
       .finally(()=>{delete f.dataset.busy;});
     return false;
@@ -5488,7 +5504,7 @@ function providerSetup(data) {
     </section>`;
 }
 
-window.submitConnection = function(event) {
+window.submitConnection = async function(event) {
     event.preventDefault();
     const form = event.target, action = event.submitter?.value;
     if (!action || form.dataset.busy) return false;
@@ -5498,7 +5514,7 @@ window.submitConnection = function(event) {
     if (["test","save"].includes(action) && Object.values(fields).some(v=>!v.trim())) {
         out.textContent = "Isi semua kolom akun baru."; return false;
     }
-    if (action !== "test" && !confirm(event.submitter.textContent + " · " + provider + "? Perubahan berlaku langsung.")) return false;
+    if (action !== "test" && !await officeConfirm(event.submitter.textContent + " · " + provider + "? Perubahan berlaku langsung.")) return false;
     form.dataset.busy = "1";
     form.elements.password.value = "";
     out.textContent = "Memeriksa…";
@@ -5509,7 +5525,7 @@ window.submitConnection = function(event) {
     }).then(data=>{
         if (action === "test") { out.textContent = data.message; return; }
         form.reset();
-        alert(data.message);
+        officeInfo(data.message);
         window.loadApiMonitor();
     }).catch(err=>{
         out.textContent = err.status && err.status < 500 ? err.message : "Belum bisa memastikan hasil. Muat ulang status sebelum mencoba lagi.";
@@ -5610,7 +5626,7 @@ function renderApiMonitor(data) {
                 <table class="table table-hover align-middle mb-0">
                     <thead class="table-light">
                         <tr>
-                            <th>Order</th>
+                            <th>Pesanan</th>
                             <th>No. HP</th>
                             <th>SKU</th>
                             <th>Tripay</th>
@@ -5665,7 +5681,7 @@ window.saveProviderSettings = async function(event) {
             body: JSON.stringify(collectProviderSettingsPayload())
         });
         await window.loadApiMonitor();
-        alert("Pengaturan API transaksi berhasil disimpan.");
+        officeInfo("Pengaturan API transaksi berhasil disimpan.");
     } catch (error) {
         showError(error, "Gagal menyimpan pengaturan API transaksi.");
     } finally {
@@ -5682,7 +5698,7 @@ window.refreshDigiflazzBalance = async function() {
         const data = await api("/admin/api/provider/digiflazz/balance");
         const deposit = data.response?.data?.deposit;
         if (!/^\d+(\.\d+)?$/.test(String(deposit))) throw Error("Saldo belum terbaca. Periksa izin dan akun buyer.");
-        alert(`Saldo Digiflazz: ${formatCurrency(deposit)}`);
+        officeInfo(`Saldo Digiflazz: ${formatCurrency(deposit)}`);
         await window.loadApiMonitor();
     } catch (error) {
         showError(error, "Gagal cek saldo Digiflazz.");
@@ -5695,12 +5711,11 @@ window.syncProviderProducts = async function() {
 
 window.createDigiflazzDeposit = async function() {
     if (!ensurePermission("api:monitor")) return;
-    const amount = Number(prompt("Nominal deposit Digiflazz:", "100000") || 0);
-    if (!amount) return;
-    const bank = prompt("Bank tujuan deposit:", "BCA");
-    if (!bank) return;
-    const ownerName = prompt("Nama pemilik rekening pengirim:", currentAdmin?.username || "LIXAFA");
-    if (!ownerName) return;
+    const result=await officeForm("Ajukan deposit Digiflazz",[
+        ["amount","Nominal (Rp)","number"],["bank","Bank tujuan"],["ownerName","Nama pemilik rekening pengirim"]
+    ],"Ajukan deposit");
+    if(!result)return;
+    const {bank,ownerName}=result, amount=Number(result.amount);
     try {
         const data = await api("/admin/api/provider/digiflazz/deposit", {
             method: "POST",
@@ -5711,7 +5726,7 @@ window.createDigiflazzDeposit = async function() {
         const rows = Array.isArray(result) ? result : [result];
         const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
             .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
-        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
+        officeInfo(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal membuat tiket deposit Digiflazz.");
     }
@@ -5722,7 +5737,7 @@ window.showTripayChannels = async function() {
     try {
         const data = await api("/admin/api/provider/tripay/channels");
         const rows = Array.isArray(data.response?.data) ? data.response.data : [];
-        alert(rows.length ? rows.slice(0,40).map(item=>adminNotice(String(item?.code || "-")+" · "+String(item?.name || "-"))).join("\n") : "Metode belum terbaca. Periksa akun merchant Tripay.");
+        officeInfo(rows.length ? rows.slice(0,40).map(item=>adminNotice(String(item?.code || "-")+" · "+String(item?.name || "-"))).join("\n") : "Metode belum terbaca. Periksa akun merchant Tripay.");
     } catch (error) {
         showError(error, "Gagal mengambil channel Tripay.");
     }
@@ -5730,7 +5745,9 @@ window.showTripayChannels = async function() {
 
 window.showTripayTransactions = async function() {
     if (!ensurePermission("api:monitor")) return;
-    const merchantRef = prompt("Filter merchant_ref (kosongkan untuk transaksi terbaru):", "");
+    const result=await officeForm("Cari transaksi Tripay",[["merchantRef","Nomor referensi toko","text","",true]],"Lihat transaksi","Kosongkan untuk melihat transaksi terbaru.");
+    if(!result)return;
+    const {merchantRef}=result;
     try {
         const params = new URLSearchParams();
         if (merchantRef) params.set("merchant_ref", merchantRef);
@@ -5739,7 +5756,7 @@ window.showTripayTransactions = async function() {
         const rows = Array.isArray(result) ? result : [result];
         const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
             .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
-        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
+        officeInfo(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal mengambil transaksi Tripay.");
     }

@@ -624,7 +624,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('id="edit_promo_simulation_identity_mode"', dashboard_html)
         self.assertIn('id="edit_promo_simulation_customer_id"', dashboard_html)
         self.assertIn('/web/css/admin.css?v=20', dashboard_html)
-        self.assertIn('/web/js/dashboard.js?v=offers2', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=office1', dashboard_html)
         self.assertIn('/web/js/topup.js?v=41', storefront_html)
 
     def test_promo_save_uses_json_and_dashboard_has_unique_ids(self):
@@ -659,7 +659,18 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertEqual(runtime_collisions, [], f"Runtime promo IDs collide with base HTML: {runtime_collisions}")
         self.assertIn('<option value="banner">Konten banner</option>', dashboard_js)
         self.assertIn('<option value="payment_method">Promo metode pembayaran</option>', dashboard_js)
-        self.assertIn('/web/js/dashboard.js?v=offers2', dashboard_html)
+        self.assertIn('/web/js/dashboard.js?v=office1', dashboard_html)
+
+    def test_admin_actions_use_forms_and_named_product_picker(self):
+        web = Path(__file__).resolve().parents[1] / "web"
+        html = (web / "admin-dashboard.html").read_text(encoding="utf-8")
+        self.assertLess(html.index("/web/js/admin-forms.js"), html.index("/web/js/dashboard.js"))
+        for module in ("dashboard", "catalog-auto", "finance", "api-builder"):
+            source = (web / "js" / (module + ".js")).read_text(encoding="utf-8")
+            self.assertNotRegex(source, r"\b(?:prompt|confirm|alert)\s*\(")
+        picker = (web / "js" / "admin-forms.js").read_text(encoding="utf-8")
+        self.assertIn("/logical-products?limit=50&q=", picker)
+        self.assertIn("input.selectedIndex=-1", picker)
 
     def test_catalog_dashboard_uses_the_reviewed_preview_apply_surface(self):
         root = Path(__file__).resolve().parents[1]
@@ -675,7 +686,7 @@ class DashboardValidationHelperTests(unittest.TestCase):
         self.assertIn('/admin/api/catalog/digiflazz/prepaid/preview', dashboard_js)
         self.assertIn('/admin/api/catalog/mapping-reviews/', dashboard_js)
         self.assertIn('/admin/api/catalog/sync-runs/${encodeURIComponent(runId)}/apply', dashboard_js)
-        self.assertIn('Diff: ${changedFields.join(", ")}', dashboard_js)
+        self.assertIn('Perubahan: ${changedFields.join(", ")}', dashboard_js)
 
         catalog_section = dashboard_js[
             dashboard_js.index("function catalogValue") : dashboard_js.index("function promoWizardExtraMarkup")
