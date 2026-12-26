@@ -186,8 +186,14 @@ async def _call_digiflazz(payload: Dict[str, Any], endpoint: str, base_url: str,
         async with httpx.AsyncClient(timeout=timeout) as client:
             response = await client.post(f"{base_url}/{endpoint}", json=payload)
             result = _redact_sensitive_provider_response(response.json())
-            if isinstance(result, dict):
-                result.setdefault("_provider_outcome", "RESPONDED")
+            if not isinstance(result, dict) or not 200 <= response.status_code < 300:
+                raise ValueError("Unexpected provider response")
+            data = result.get("data")
+            if isinstance(data, dict) and payload.get("ref_id"):
+                for field in ("ref_id", "buyer_sku_code", "customer_no"):
+                    if field in data and field in payload and str(data[field]) != str(payload[field]):
+                        raise ValueError("Provider returned a different transaction")
+            result["_provider_outcome"] = "RESPONDED"
             return result
     except Exception as exc:
         logger.warning(
@@ -239,7 +245,9 @@ async def kirim_digiflazz(
     return await _call_digiflazz(payload, "transaction", base_url)
 
 
-async def cek_status_digiflazz(sku: str, tujuan: str, ref_id: str) -> Dict[str, Any]:
+async def cek_status_digiflazz(
+    sku: str, tujuan: str, ref_id: str, *, max_price: Optional[int] = None,
+) -> Dict[str, Any]:
     config, blocked = await _prepare_digiflazz_operation(DIGIFLAZZ_CAPABILITY_TRANSACTION_STATUS)
     if blocked:
         return blocked
@@ -255,6 +263,8 @@ async def cek_status_digiflazz(sku: str, tujuan: str, ref_id: str) -> Dict[str, 
         "ref_id": ref_id,
         "sign": _sign(username, api_key, ref_id),
     }
+    if max_price is not None:
+        payload["max_price"] = int(max_price)
     return await _call_digiflazz(payload, "transaction", base_url)
 
 

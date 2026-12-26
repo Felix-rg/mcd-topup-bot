@@ -1,34 +1,26 @@
-# File: app/services/nickname_service.py
+"""An empty answer means the destination needs manual confirmation."""
+from typing import Optional
+
 import httpx
-import logging
 
-async def check_game_nickname(game_code: str, user_id: str, zone_id: str = "") -> str:
-    """
-    Fungsi inti untuk mengecek Nickname berdasarkan ID.
-    Saat ini menggunakan mode simulasi.
-    """
-    if not user_id:
+from app.core.settings import settings
+
+
+async def check_game_nickname(game_code: str, user_id: str, zone_id: str = "") -> Optional[str]:
+    if not settings.nickname_lookup_url or not user_id.strip():
         return None
-
     try:
-        # TODO: Di sinilah nanti kita letakkan integrasi ke API Pihak ke-3 (misal: API Games)
-        # Contoh jika pakai API asli:
-        # async with httpx.AsyncClient() as client:
-        #     response = await client.post("URL_API_CHECKER", json={"game": game_code, "id": user_id, "zone": zone_id})
-        #     data = response.json()
-        #     if data['status'] == 'success':
-        #         return data['nickname']
-
-        # --- MODE SIMULASI UNTUK TESTING ---
-        # Mengembalikan nama palsu agar alur checkout bisa dites
-        simulated_nickname = f"Player_{user_id[:4]}***"
-
-        # Simulasi jika ID kependekan (salah ketik)
-        if len(user_id) < 5:
-            return None
-
-        return simulated_nickname
-
-    except Exception as e:
-        logging.error(f"Error checking nickname: {str(e)}")
-        return None
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            response = await client.post(
+                settings.nickname_lookup_url,
+                json={"game_code": game_code, "user_id": user_id, "zone_id": zone_id},
+            )
+            response.raise_for_status()
+            data = response.json()
+        if isinstance(data, dict) and data.get("verified") is True:
+            nickname = data.get("nickname")
+            if isinstance(nickname, str) and 0 < len(nickname.strip()) <= 100:
+                return nickname.strip()
+    except (httpx.HTTPError, ValueError):
+        pass
+    return None

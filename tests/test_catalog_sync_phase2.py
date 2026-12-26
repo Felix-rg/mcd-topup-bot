@@ -143,14 +143,8 @@ class CatalogSyncPhase2Tests(unittest.TestCase):
                 sqlite_engine_stopped=True,
             )
         )
-        self.previous_env = {
-            "DATABASE_URL": os.environ.get("DATABASE_URL"),
-            "APP_ENV": os.environ.get("APP_ENV"),
-        }
-        os.environ["DATABASE_URL"] = self.url
-        # Staging mode prevents app.database from trying to bootstrap schema;
-        # the test has already prepared its disposable Phase 1 schema above.
-        os.environ["APP_ENV"] = "staging"
+        # Staging checks the prepared schema without automatically seeding data.
+        self.enterContext(patch.dict(os.environ, DATABASE_URL=self.url, APP_ENV="staging"))
         from app.core import database as core_database
         from app.core import settings as core_settings
         from app import database as legacy_database
@@ -165,11 +159,6 @@ class CatalogSyncPhase2Tests(unittest.TestCase):
     def tearDown(self) -> None:
         if self.core_database.engine is not None:
             asyncio.run(self.core_database.engine.dispose())
-        for key, value in self.previous_env.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
         self.temp_dir.cleanup()
 
     def _rows(self, statement: str, parameters: tuple[Any, ...] = ()) -> list[tuple[Any, ...]]:

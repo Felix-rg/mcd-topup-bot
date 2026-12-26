@@ -1,0 +1,261 @@
+"""Deterministic prepaid catalog decisions. No I/O and no transaction submission."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import re
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.services.catalog_normalizer import normalize_digiflazz_prepaid_row, RejectedCandidate, sha256_json
+
+WIB = timezone(timedelta(hours=7))
+PREFIX = "lx-auto-"
+CATEGORY = {"game": "Games", "games": "Games", "pulsa": "Pulsa"}
+# Only known top-up units may be grouped. A matching price is never a mapping key.
+BRANDS = {
+    "mobile legends": ("Games", "Mobile Legends", "Diamond"),
+    "mobile legends bang bang": ("Games", "Mobile Legends", "Diamond"),
+    "free fire": ("Games", "Free Fire", "Diamond"),
+    "pubg mobile": ("Games", "PUBG Mobile", "UC"),
+    "valorant": ("Games", "Valorant", "VP"),
+    **{b.casefold(): ("Pulsa", b, "Rp") for b in
+       ("Telkomsel", "Indosat", "XL", "AXIS", "Tri", "Smartfren", "by.U")},
+}
+
+
+def clean(value):
+    return " ".join(str(value or "").casefold().split())
+
+
+class Rule(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    category: Literal["Games", "Pulsa"]
+    brands: list[str] = Field(default_factory=list, max_length=50)
+    percent: float = Field(default=5, ge=0, le=500)
+    minimum: int = Field(default=1500, ge=1, le=10_000_000)
+    round_to: int = Field(default=100, ge=1, le=100_000)
+
+    def selling_price(self, cost: int) -> int:
+        extra = int((Decimal(cost) * Decimal(str(self.percent)) / 100).to_integral_value(rounding="ROUND_CEILING"))
+        return ((cost + max(extra, self.minimum) + self.round_to - 1) // self.round_to) * self.round_to
+
+    @field_validator("brands")
+    @classmethod
+    def known_brands(cls, values, info):
+        result = []
+        for name in values:
+            brand = BRANDS.get(clean(name))
+            if not brand or brand[0] != info.data.get("category"):
+                raise ValueError("Merek belum didukung untuk kategori ini")
+            if brand[1] not in result:
+                result.append(brand[1])
+        return result
+
+
+class Policy(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    rules: list[Rule] = Field(default_factory=lambda: [Rule(category="Games"), Rule(category="Pulsa")],
+                              min_length=1, max_length=2)
+    blocked: list[str] = Field(default_factory=list, max_length=250)
+    preferred: list[str] = Field(default_factory=list, max_length=250)
+    interval_minutes: int = Field(default=15, ge=5, le=720)
+    max_increase: int = Field(default=10, ge=0, le=500)
+    min_success: int = Field(default=90, ge=0, le=100)
+    min_samples: int = Field(default=10, ge=1, le=1000)
+
+    @field_validator("blocked", "preferred")
+    @classmethod
+    def sellers(cls, values):
+        if any(not clean(v) or len(v) > 200 for v in values):
+            raise ValueError("Nama pemasok tidak valid")
+        return list(dict.fromkeys(map(clean, values)))
+
+    @model_validator(mode="after")
+    def unique_rules(self):
+        if len({r.category for r in self.rules}) != len(self.rules) or set(self.blocked) & set(self.preferred):
+            raise ValueError("Aturan kategori atau pemasok bertentangan")
+        return self
+
+
+def cutoff(start: str, end: str, now: datetime):
+    """Return eligibility and seconds to the next boundary, including midnight windows."""
+    start, end = clean(start), clean(end)
+    if not start and not end:
+        return True, None
+    if not all(re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", x) for x in (start, end)):
+        return False, None
+    a, b = (int(x[:2]) * 60 + int(x[3:]) for x in (start, end))
+    if a == b:
+        return True, None
+    local = now.astimezone(WIB)
+    minute = local.hour * 60 + local.minute
+    closed = a <= minute < b if a < b else minute >= a or minute < b
+    return not closed, ((b if closed else a) - minute) % 1440 * 60 - local.second
+
+
+def exact_unit(name: str, brand: str, unit: str) -> int | None:
+    """Only one conventional denom, with no unparsed region, bonus, bundle, etc."""
+    value = clean(name)
+    for label in sorted((key for key, item in BRANDS.items() if item[1] == brand), key=len, reverse=True):
+        value = re.sub(r"(?<!\w)" + re.escape(label) + r"(?!\w)", " ", value)
+    value = clean(value).strip(" -")
+    if unit == "Rp":
+        result = re.fullmatch(r"(?:pulsa\s*)?(?:rp\.?\s*)?([1-9]\d{0,2}(?:[.]\d{3})+|[1-9]\d{0,8})\s*(rb|ribu|k)?", value)
+        if not result or ("." in result[1] and result[2]):
+            return None
+        number = int(result[1].replace(".", "")) * (1000 if result[2] else 1)
+        return number if 1000 <= number <= 10_000_000 else None
+    label = {"Diamond": r"(?:diamonds?|dm)", "UC": "uc", "VP": r"(?:vp|valorant points?)"}[unit]
+    match = re.fullmatch(rf"(?:([1-9]\d{{0,6}})\s*{label}|{label}\s*([1-9]\d{{0,6}}))", value)
+    return int(match[1] or match[2]) if match else None
+
+
+def manual_keys(sku, name, provider):
+    """Keep existing products with conventional alternate titles under manual control."""
+    keys = {clean(sku), (clean(provider), clean(name))}
+    known = BRANDS.get(clean(provider))
+    if known:
+        _, brand, unit = known
+        amount = exact_unit(name, brand, unit)
+        if amount:
+            keys.add((brand, unit, amount))
+    return keys
+
+
+def _price(raw):
+    try:
+        if isinstance(raw, bool) or not re.fullmatch(r"[0-9]{1,10}(?:[.]0+)?", str(raw).strip()):
+            return None
+        amount = int(Decimal(str(raw)))
+        return amount if 0 < amount <= 1_000_000_000 else None
+    except (ValueError, InvalidOperation):
+        return None
+
+
+def _prepare(row):
+    # Fail closed on malformed numeric strings, including ambiguous separators.
+    valid_price = _price(row.get("price"))
+    stock = row.get("stock")
+    valid_stock = stock is None or bool(re.fullmatch(r"[0-9]{1,9}", str(stock).strip()))
+    normal = normalize_digiflazz_prepaid_row({**row, "price": valid_price, "stock": stock if valid_stock else None})
+    safe = normal.safe_raw_attributes
+    sku = str(safe.get("buyer_sku_code") or "")
+    seller = str(safe.get("seller_name") or "")
+    name = str(safe.get("product_name") or "")
+    facts = [sku, seller, name, safe.get("category"), safe.get("brand"), safe.get("type"), safe.get("desc")]
+    fingerprint = sha256_json(facts)
+    item = dict(key=fingerprint, sku=sku, seller=seller, name=name, cost=valid_price,
+                category=safe.get("category"), brand=safe.get("brand"), raw=safe,
+                status="excluded", reason="", product="", price=None)
+    if (isinstance(normal, RejectedCandidate) or not valid_stock or not valid_price or not seller or any(c in name for c in "<>")
+            or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", sku) or clean(sku).startswith(PREFIX)
+            or any(len(str(row.get(k) or "")) > size for k, size in
+                   (("desc", 500), ("product_name", 255), ("type", 100), ("brand", 200), ("seller_name", 200)))):
+        safe["price"] = None  # Invalid rows must stay invalid after a cached re-evaluation.
+        item["reason"] = "Data pemasok tidak lengkap atau tidak valid"
+    return item
+
+
+def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, manual=None, metrics=None, pricing=None):
+    """Evaluate an entire feed together, independent of provider response order."""
+    previous, manual, metrics, decisions = previous or {}, manual or set(), metrics or {}, decisions or {}
+    rules = {r.category: r for r in policy.rules}
+    items = [_prepare(row) for row in rows]
+    duplicate = Counter(clean(i["sku"]) for i in items)
+    candidates = defaultdict(list)
+    choices, boundaries = {}, []
+    for item in items:
+        raw = item["raw"]
+        sku, seller = clean(item["sku"]), clean(item["seller"])
+        category = CATEGORY.get(clean(raw.get("category")))
+        brand = BRANDS.get(clean(raw.get("brand")))
+        rule = rules.get(category)
+        decision = decisions.get(item["key"], {})
+        if item["reason"]:
+            continue
+        if not rule or not brand or category != brand[0] or (rule.brands and brand[1] not in rule.brands):
+            item["reason"] = "Di luar kategori atau merek pilihan"
+            continue
+        item.update(category=category, brand=brand[1])
+        if sku in manual:
+            item["reason"] = "SKU dikelola manual"
+            continue
+        if duplicate[sku] > 1:
+            item.update(status="review", reason="SKU buyer ganda, perbaiki di Digiflazz")
+            continue
+        if seller in policy.blocked or decision.get("action") == "block":
+            item.update(status="blocked", reason="Dikecualikan oleh pemilik")
+            continue
+        if raw.get("buyer_product_status") != 1 or raw.get("seller_product_status") != 1:
+            item["reason"] = "Status pembeli atau pemasok tidak aktif"
+            continue
+        if raw.get("unlimited_stock") != 1 and (raw.get("stock") or 0) <= 0:
+            item["reason"] = "Stok kosong atau tidak diketahui"
+            continue
+        allowed, boundary = cutoff(raw.get("start_cut_off"), raw.get("end_cut_off"), now)
+        if boundary:
+            boundaries.append(boundary)
+        if not allowed:
+            item["reason"] = "Jam gangguan atau jadwal tidak valid"
+            continue
+        stats = metrics.get(seller, {})
+        item.update(samples=stats.get("samples", 0), success=stats.get("success"), seconds=stats.get("seconds"))
+        if item["samples"] >= policy.min_samples and item["success"] < policy.min_success:
+            item["reason"] = "Tingkat sukses di bawah batas"
+            continue
+        if stats.get("interrupted"):
+            item["reason"] = "Gangguan berulang dalam 30 menit terakhir"
+            continue
+        product_type = clean(raw.get("type"))
+        n = exact_unit(item["name"], brand[1], brand[2])
+        desc = clean(raw.get("desc"))
+        if desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
+            n = None
+        if not n or product_type not in {"umum", "reguler", "regular", "normal", "general", "prepaid"}:
+            if decision.get("action") != "separate":
+                item.update(status="review", reason="Periksa nominal, varian dan deskripsi", separate=True)
+                continue
+            # Manual confirmation is tied to the full variant and seller, never an equivalent-by-price guess.
+            group, title = ["single", item["key"]], item["name"]
+        else:
+            group = [category, brand[1], brand[2], n, product_type]
+            title = f"{brand[1]} {n} {brand[2]}" if category == "Games" else f"{brand[1]} Rp{n:,}".replace(",", ".")
+        public_sku = PREFIX + sha256_json(group)[:24]
+        price = rule.selling_price(item["cost"])
+        if pricing and (not pricing[0].auto_categories or category in pricing[0].auto_categories):
+            from app.services.finance import recommend
+            policy_finance, overhead = pricing
+            rec = recommend(policy_finance, overhead, public_sku, category, item["cost"])
+            price = rec["price"]
+            old = previous.get(public_sku)
+            if not rec["safe"] or (old and abs(price-old)*100 > old*policy_finance.max_change
+                                   and price != decision.get("approved_price")):
+                item.update(product=public_sku, price=price, title=title, status="review",
+                            reason="Di bawah laba minimum" if not rec["safe"] else "Perubahan harga melewati batas",
+                            previous=old if rec["safe"] else None)
+                continue
+        item.update(product=public_sku, price=price, title=title, status="reserve", reason="Alternatif tersedia")
+        if (public_sku in manual or (clean(brand[1]), clean(title)) in manual
+                or (brand[1], brand[2], n) in manual):
+            item.update(status="review", reason="Nama produk atau SKU bertabrakan dengan katalog manual")
+            continue
+        old = previous.get(public_sku)
+        if old and price * 100 > old * (100 + policy.max_increase) and price > decision.get("approved_price", 0):
+            item.update(status="review", reason="Kenaikan harga melewati batas", previous=old)
+            continue
+        candidates[public_sku].append(item)
+
+    def ranking(item):
+        seller = clean(item["seller"])
+        priority = policy.preferred.index(seller) if seller in policy.preferred else len(policy.preferred)
+        return (priority, item["cost"], -(item["success"] or 0),
+                item["seconds"] if item["seconds"] is not None else float("inf"), seller, clean(item["sku"]))
+
+    for product, offers in candidates.items():
+        best = min(offers, key=ranking)
+        best.update(status="selected", reason="Terpilih", alternatives=len(offers)-1)
+        choices[product] = best
+    return items, choices, min(boundaries, default=None)

@@ -8,7 +8,8 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
     <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="/web/css/admin.css?v=15">
+    <link rel="stylesheet" href="/web/css/admin.css?v=20">
+    <link rel="stylesheet" href="/web/css/catalog-auto.css?v=3">
 </head>
 <body class="admin-body">
     <nav class="navbar navbar-dark admin-topbar d-md-none sticky-top">
@@ -41,14 +42,14 @@
                     <a class="nav-link" data-permission="orders:view" onclick="loadOrders()" id="nav-orders"><i class="bi bi-cart-check me-2"></i> Transaksi</a>
                     <a class="nav-link" data-permission="finance:view" onclick="loadReports()" id="nav-reports"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                     <a class="nav-link" data-permission="products:manage" onclick="loadProducts()" id="nav-products"><i class="bi bi-box-seam me-2"></i> Produk</a>
-                    <a class="nav-link" data-permission="catalog:preview" onclick="loadCatalog()" id="nav-catalog"><i class="bi bi-diagram-2 me-2"></i> Catalog Provider</a>
+                    <a class="nav-link" data-permission="catalog:preview" onclick="loadCatalog()" id="nav-catalog"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
                     <a class="nav-link" data-permission="promos:manage" onclick="loadPromos()" id="nav-promos"><i class="bi bi-badge-ad me-2"></i> Promo</a>
                     <a class="nav-link" data-permission="customers:manage" onclick="loadCustomers()" id="nav-customers"><i class="bi bi-person-lines-fill me-2"></i> Customer</a>
                     <a class="nav-link" data-permission="admins:manage" onclick="loadAdmins()" id="nav-admins"><i class="bi bi-people me-2"></i> Akun Admin</a>
                     <a class="nav-link" data-permission="content:manage" onclick="loadPages()" id="nav-pages"><i class="bi bi-file-richtext me-2"></i> Konten</a>
                     <a class="nav-link" data-permission="settings:manage" onclick="loadSettings()" id="nav-settings"><i class="bi bi-sliders me-2"></i> Website</a>
                     <a class="nav-link" data-permission="audit:view" onclick="loadAuditLogs()" id="nav-audit"><i class="bi bi-shield-check me-2"></i> Audit</a>
-                    <a class="nav-link" data-permission="api:monitor" onclick="loadApiMonitor()" id="nav-api-monitor"><i class="bi bi-diagram-3 me-2"></i> API Transaksi</a>
+                    <a class="nav-link" data-permission="api:monitor" onclick="loadApiMonitor()" id="nav-api-monitor"><i class="bi bi-diagram-3 me-2"></i> API & Pemasok</a>
                 </div>
                 <hr class="border-secondary mt-5">
                 <button class="btn btn-outline-danger w-100" onclick="logout()"><i class="bi bi-box-arrow-right me-2"></i> Logout</button>
@@ -70,14 +71,14 @@
                         <a class="nav-link text-white mb-2" data-permission="orders:view" onclick="loadOrders()" data-bs-dismiss="offcanvas"><i class="bi bi-cart-check me-2"></i> Transaksi</a>
                         <a class="nav-link text-white mb-2" data-permission="finance:view" onclick="loadReports()" data-bs-dismiss="offcanvas"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                         <a class="nav-link text-white mb-2" data-permission="products:manage" onclick="loadProducts()" data-bs-dismiss="offcanvas"><i class="bi bi-box-seam me-2"></i> Produk</a>
-                        <a class="nav-link text-white mb-2" data-permission="catalog:preview" onclick="loadCatalog()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-2 me-2"></i> Catalog Provider</a>
+                        <a class="nav-link text-white mb-2" data-permission="catalog:preview" onclick="loadCatalog()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
                         <a class="nav-link text-white mb-2" data-permission="promos:manage" onclick="loadPromos()" data-bs-dismiss="offcanvas"><i class="bi bi-badge-ad me-2"></i> Promo</a>
                         <a class="nav-link text-white mb-2" data-permission="customers:manage" onclick="loadCustomers()" data-bs-dismiss="offcanvas"><i class="bi bi-person-lines-fill me-2"></i> Customer</a>
                         <a class="nav-link text-white mb-2" data-permission="admins:manage" onclick="loadAdmins()" data-bs-dismiss="offcanvas"><i class="bi bi-people me-2"></i> Akun Admin</a>
                         <a class="nav-link text-white mb-2" data-permission="content:manage" onclick="loadPages()" data-bs-dismiss="offcanvas"><i class="bi bi-file-richtext me-2"></i> Konten</a>
                         <a class="nav-link text-white mb-2" data-permission="settings:manage" onclick="loadSettings()" data-bs-dismiss="offcanvas"><i class="bi bi-sliders me-2"></i> Website</a>
                         <a class="nav-link text-white mb-2" data-permission="audit:view" onclick="loadAuditLogs()" data-bs-dismiss="offcanvas"><i class="bi bi-shield-check me-2"></i> Audit</a>
-                        <a class="nav-link text-white mb-2" data-permission="api:monitor" onclick="loadApiMonitor()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-3 me-2"></i> API Transaksi</a>
+                        <a class="nav-link text-white mb-2" data-permission="api:monitor" onclick="loadApiMonitor()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-3 me-2"></i> API & Pemasok</a>
                         <hr class="border-secondary">
                         <a class="nav-link text-danger" onclick="logout()"><i class="bi bi-box-arrow-right me-2"></i> Logout</a>
                     </div>
@@ -145,17 +146,13 @@
                     </div>
                 </div>
 
-                <!-- Tombol Tambah Produk (Akan disembunyikan pakai JS kalau di menu Transaksi) -->
-                <div id="product_actions" class="mb-3 text-end" style="display: none;">
-                    <button id="btnSync" class="btn btn-secondary shadow-sm me-2" disabled title="Legacy sync dikunci sampai Preview/Apply katalog tersedia">
-                        <i class="bi bi-shield-lock"></i> Catalog Sync Dikunci
-                    </button>
-                    <button class="btn btn-warning shadow-sm me-2" onclick="showBulkMarkupModal()">
-                        <i class="bi bi-tags"></i> Set Profit Massal
-                    </button>
-                    <button class="btn btn-primary shadow-sm" onclick="showAddProductModal()">
-                        <i class="bi bi-plus-lg"></i> Tambah Produk
-                    </button>
+                <div id="product_actions" style="display:none">
+                    <div class="px-toolbar">
+                        <button id="px-source" onclick="loadCatalog()">Kelola Digiflazz</button>
+                        <button onclick="showAddProductModal()">+ Produk manual</button>
+                        <button onclick="showBulkMarkupModal()">Atur laba manual</button>
+                    </div>
+                    <div id="px-status" role="status"></div>
                 </div>
 
                 <div id="promo_actions" class="mb-3 text-end" style="display: none;">
@@ -186,11 +183,15 @@
                 </div>
 
                 <!-- Tabel -->
-                <div id="category_nav" class="mb-3" style="display: none;">
-                    <ul class="nav nav-pills bg-white p-2 rounded-pill shadow-sm d-inline-flex">
-                    </ul>
+                <div id="category_nav" style="display:none">
+                    <div class="px-toolbar">
+                        <input id="px-query" type="search" aria-label="Cari produk" placeholder="Cari produk, merek atau SKU">
+                        <select id="px-category" aria-label="Kategori"></select>
+                        <select id="px-origin" aria-label="Sumber"><option value="">Semua sumber</option><option value="auto">Digiflazz</option><option value="manual">Manual</option></select>
+                        <select id="px-live" aria-label="Status etalase"><option value="">Semua status</option><option value="yes">Tayang</option><option value="no">Tidak tayang</option></select>
+                        <button id="px-reset">Reset</button>
+                    </div>
                 </div>
-
                 <div id="product_container" style="display: none;">
                     </div>
 
@@ -324,30 +325,68 @@
                 </div>
 
                 <div id="settings_container" style="display: none;">
-                    <div class="dashboard-panel p-4">
-                        <div class="row">
-                            <div class="col-md-6 mb-3">
-                                <label class="form-label fw-bold">Nama Website</label>
-                                <input type="text" id="site_name_input" class="form-control">
-                            </div>
-                            <div class="col-md-6 mb-3">
-                                <label class="form-label fw-bold">Logo URL</label>
-                                <input type="text" id="site_logo_url_input" class="form-control">
-                            </div>
-                            <div class="col-md-6 mb-3">
-                                <label class="form-label fw-bold">Upload Logo</label>
-                                <input type="file" id="site_logo_file_input" class="form-control" accept="image/*,.svg">
-                            </div>
-                            <div class="col-md-6 mb-3">
-                                <label class="form-label fw-bold">Footer Text</label>
-                                <input type="text" id="site_footer_text_input" class="form-control">
-                            </div>
-                        </div>
-                        <button class="btn btn-gold px-4" onclick="saveSiteSettings()">Simpan Website</button>
+                    <div class="site-tabs" aria-label="Pengaturan website">
+                        <button type="button" aria-pressed="true" id="site_identity_tab">Identitas toko</button>
+                        <button type="button" aria-pressed="false" id="site_info_tab">Halaman informasi</button>
                     </div>
+                    <section id="info_editor" hidden>
+                        <div class="info-controls">
+                            <label for="info_page">Pilih halaman</label>
+                            <select id="info_page" class="form-select" disabled></select>
+                            <a id="info_public" target="_blank" rel="noopener">Buka halaman ↗</a>
+                        </div>
+                        <p id="info_warning"></p>
+                        <div class="info-columns">
+                            <div>
+                                <label for="info_body">Isi halaman</label>
+                                <small>Awali subjudul dengan ## dan spasi. Setiap baris baru menjadi paragraf.</small>
+                                <textarea id="info_body" rows="17" maxlength="30000" disabled></textarea>
+                            </div>
+                            <div><small>PRATINJAU</small><article id="info_preview"></article></div>
+                        </div>
+                        <div class="site-actions">
+                            <span role="status" id="info_status"></span>
+                            <button type="button" class="btn btn-outline-light" id="info_cancel" disabled>Batalkan</button>
+                            <button type="button" class="btn btn-warning" id="info_save" disabled>Simpan &amp; terbitkan</button>
+                        </div>
+                    </section>
+                    <form id="site_editor" class="site-editor">
+                        <fieldset id="site_fields" disabled>
+                            <h5>Identitas toko</h5>
+                            <label for="site_name_input">Nama website</label>
+                            <input required id="site_name_input" class="form-control" placeholder="LIXAFA">
+                            <label for="site_operator_input">Nama pengelola dan alamat usaha</label>
+                            <textarea id="site_operator_input" class="form-control" rows="2" maxlength="600"></textarea>
+                            <small>Ditampilkan kepada publik pada semua halaman informasi. Gunakan alamat usaha resmi.</small>
+                            <label for="site_email_input">Email bantuan dan privasi</label>
+                            <input type="email" id="site_email_input" class="form-control" maxlength="254">
+                            <label for="site_logo_file_input">Logo toko</label>
+                            <input type="file" id="site_logo_file_input" class="form-control" accept=".png,.jpg,.jpeg,.webp,.gif">
+                            <small>PNG, JPG, WebP atau GIF hingga 5 MB. Gunakan gambar persegi.</small>
+                            <details><summary>Gunakan tautan gambar</summary>
+                                <label for="site_logo_url_input">Alamat logo</label>
+                                <input id="site_logo_url_input" class="form-control" placeholder="https://…">
+                            </details>
+                            <button type="button" id="site_default" class="btn btn-sm btn-outline-secondary">Pakai logo bawaan</button>
+                            <label for="site_footer_text_input">Teks di bagian bawah website</label>
+                            <textarea rows="3" id="site_footer_text_input" class="form-control" placeholder="Kosongkan untuk memakai teks bawaan"></textarea>
+                        </fieldset>
+                        <aside>
+                            <h5>Pratinjau</h5>
+                            <div class="site-sample"><img id="site_image" alt="Logo"><strong id="site_title"></strong>
+                                <p id="site_footer"></p>
+                            </div>
+                            <a href="/" target="_blank" rel="noopener">Buka website ↗</a>
+                        </aside>
+                        <div class="site-actions">
+                            <span id="site_notice" role="status"></span>
+                            <button type="button" class="btn btn-outline-secondary" id="site_cancel" disabled>Batalkan perubahan</button>
+                            <button class="btn btn-warning" id="site_save" disabled>Simpan</button>
+                        </div>
+                    </form>
                 </div>
-
                 <div id="report_container" style="display: none;">
+                    <section id="finance_lab" class="mb-4" aria-label="Keuangan dan harga"></section>
                     <div id="report_content"></div>
                 </div>
 
@@ -458,7 +497,7 @@
                         <div class="col-md-6 mb-2"><label>Banner/Image URL</label><input type="text" id="add_image_url" class="form-control"></div>
                     </div>
                     <div class="row">
-                        <div class="col-md-4 mb-2"><label>Badge</label><input type="text" id="add_promo_badge" class="form-control" placeholder="Hot, Promo"></div>
+                        <div class="col-md-4 mb-2"><label>Label singkat</label><input type="text" id="add_promo_badge" class="form-control" placeholder="Hot, Promo"></div>
                         <div class="col-md-4 mb-2"><label>Judul Promo</label><input type="text" id="add_promo_title" class="form-control"></div>
                         <div class="col-md-4 mb-2"><label>URL Promo</label><input type="text" id="add_promo_url" class="form-control"></div>
                     </div>
@@ -498,7 +537,7 @@
                         <div class="col-md-6 mb-2"><label>Banner/Image URL</label><input type="text" id="edit_image_url" class="form-control"></div>
                     </div>
                     <div class="row">
-                        <div class="col-md-4 mb-2"><label for="edit_product_promo_badge">Badge</label><input type="text" id="edit_product_promo_badge" class="form-control"></div>
+                        <div class="col-md-4 mb-2"><label for="edit_product_promo_badge">Label singkat</label><input type="text" id="edit_product_promo_badge" class="form-control"></div>
                         <div class="col-md-4 mb-2"><label for="edit_product_promo_title">Judul Promo</label><input type="text" id="edit_product_promo_title" class="form-control"></div>
                         <div class="col-md-4 mb-2"><label>URL Promo</label><input type="text" id="edit_promo_url" class="form-control"></div>
                     </div>
@@ -568,13 +607,13 @@
                         </div>
                         <div class="col-md-4 mb-3">
                             <label class="form-label fw-bold">Kode Promo</label>
-                            <input type="text" id="promo_code" class="form-control" placeholder="Opsional, contoh: FFGRATIS">
-                            <small class="text-muted">Isi kode kalau promo harus diketik user saat checkout.</small>
+                            <input type="text" id="promo_code" class="form-control" placeholder="Contoh: HEMAT10">
+                            <small class="text-muted">Pelanggan memasukkan kode ini saat checkout.</small>
                         </div>
                     </div>
                     <div class="row">
                         <div class="col-md-4 mb-3">
-                            <label class="form-label fw-bold">Badge</label>
+                            <label class="form-label fw-bold">Label singkat</label>
                             <input type="text" id="promo_badge" class="form-control" placeholder="Hot, Gratis, DANA Only">
                             <small class="text-muted">Label pendek yang tampil di kartu promo.</small>
                         </div>
@@ -594,7 +633,7 @@
                                 <option value="provider">Provider/Game</option>
                                 <option value="sku">Produk/SKU tertentu</option>
                             </select>
-                            <small class="text-muted">Pilih siapa yang boleh memakai promo ini.</small>
+                            <small class="text-muted">Pilih produk yang mendapat promo.</small>
                         </div>
                     </div>
                     <div class="row">
@@ -640,7 +679,7 @@
                         <div class="col-md-4 mb-3">
                             <label class="form-label fw-bold">Maks Diskon</label>
                             <input type="number" id="promo_max_discount" class="form-control" min="0" placeholder="0 = tanpa batas">
-                            <small class="text-muted">Pengaman boncos untuk diskon persen. Contoh: diskon 50% maksimal Rp10.000.</small>
+                            <small class="text-muted">Batas potongan per transaksi. Contoh: diskon 50% maksimal Rp10.000.</small>
                         </div>
                     </div>
                     <div class="row">
@@ -668,12 +707,12 @@
                     </div>
                     <div class="row">
                         <div class="col-md-4 mb-3">
-                            <label class="form-label fw-bold">Budget Subsidi</label>
-                            <input type="number" id="promo_budget_limit" class="form-control" min="0" placeholder="0 = tanpa budget">
+                            <label class="form-label fw-bold">Anggaran diskon (Rp)</label>
+                            <input type="number" id="promo_budget_limit" class="form-control" min="0" placeholder="0 = tanpa batas">
                             <small class="text-muted">Total maksimal diskon yang boleh keluar dari promo ini.</small>
                         </div>
                         <div class="col-md-4 mb-3">
-                            <label class="form-label fw-bold">Limit per Akun</label>
+                            <label class="form-label fw-bold">Batas per akun</label>
                             <input type="number" id="promo_max_per_customer" class="form-control" min="0" placeholder="0 = tanpa batas">
                             <small class="text-muted">Untuk customer yang login.</small>
                         </div>
@@ -699,8 +738,8 @@
                         </div>
                     </div>
                     <div class="row">
-                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">CTA Text</label><input type="text" id="promo_cta_text" class="form-control" placeholder="Lihat Promo"></div>
-                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">CTA URL</label><input type="text" id="promo_cta_url" class="form-control" placeholder="#produk-section, game:Free Fire, /promo/latest"></div>
+                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">Teks tombol</label><input type="text" id="promo_cta_text" class="form-control" placeholder="Lihat Promo"></div>
+                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">Tujuan tombol</label><input type="text" id="promo_cta_url" class="form-control" placeholder="#produk-section, game:Free Fire, /promo/latest"></div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-bold">Gambar Promo</label>
@@ -777,7 +816,7 @@
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Kode Promo</label><input type="text" id="edit_promo_code" class="form-control"><small class="text-muted">Isi kode jika user wajib mengetik voucher.</small></div>
                     </div>
                     <div class="row">
-                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Badge</label><input type="text" id="edit_promo_badge" class="form-control"><small class="text-muted">Label pendek di kartu promo.</small></div>
+                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Label singkat</label><input type="text" id="edit_promo_badge" class="form-control"><small class="text-muted">Label pendek di kartu promo.</small></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Tipe Promo</label><select id="edit_promo_rule_type" class="form-select"><option value="content">Konten Banner</option><option value="price">Diskon Harga</option></select><small class="text-muted">Diskon Harga memotong checkout.</small></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Cakupan Produk</label><select id="edit_promo_target_scope" class="form-select promo-target-scope"><option value="all">Semua produk</option><option value="category">Kategori</option><option value="provider">Provider/Game</option><option value="sku">Produk/SKU tertentu</option></select></div>
                     </div>
@@ -813,16 +852,16 @@
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Arahkan Tombol ke</label><select id="edit_promo_cta_preset" class="form-select"><option value="products">Section produk</option><option value="target">Target promo terpilih</option><option value="latest">Halaman daftar promo</option><option value="custom">URL manual</option></select></div>
                     </div>
                     <div class="row">
-                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Budget Subsidi</label><input type="number" id="edit_promo_budget_limit" class="form-control" min="0" placeholder="0 = tanpa budget"><small class="text-muted" id="edit_promo_budget_hint"></small></div>
-                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Limit per Akun</label><input type="number" id="edit_promo_max_per_customer" class="form-control" min="0" placeholder="0 = tanpa batas"></div>
+                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Anggaran diskon (Rp)</label><input type="number" id="edit_promo_budget_limit" class="form-control" min="0" placeholder="0 = tanpa batas"><small class="text-muted" id="edit_promo_budget_hint"></small></div>
+                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Batas per akun</label><input type="number" id="edit_promo_max_per_customer" class="form-control" min="0" placeholder="0 = tanpa batas"></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Limit per Nomor WA</label><input type="number" id="edit_promo_max_per_phone" class="form-control" min="0" placeholder="0 = tanpa batas"></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Limit per Target ID</label><input type="number" id="edit_promo_max_per_target" class="form-control" min="0" placeholder="0 = tanpa batas"></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Gabung Promo</label><select id="edit_promo_stackable" class="form-select"><option value="1">Boleh digabung</option><option value="0">Tidak boleh digabung</option></select></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Prioritas</label><input type="number" id="edit_promo_priority" class="form-control" min="0" placeholder="0"></div>
                     </div>
                     <div class="row">
-                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">CTA Text</label><input type="text" id="edit_promo_cta_text" class="form-control"></div>
-                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">CTA URL</label><input type="text" id="edit_promo_cta_url" class="form-control"></div>
+                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">Teks tombol</label><input type="text" id="edit_promo_cta_text" class="form-control"></div>
+                        <div class="col-md-6 mb-3"><label class="form-label fw-bold">Tujuan tombol</label><input type="text" id="edit_promo_cta_url" class="form-control"></div>
                     </div>
                     <div class="mb-3">
                         <label class="form-label fw-bold">Gambar Promo</label>
@@ -985,7 +1024,7 @@
                     <div class="mb-2"><label>Ringkasan</label><input type="text" id="page_excerpt" class="form-control"></div>
                     <div class="row">
                         <div class="col-md-4 mb-2"><label>Tipe Halaman</label><select id="page_type" class="form-select"><option value="general">Umum</option><option value="promo">Promo Landing</option></select></div>
-                        <div class="col-md-4 mb-2"><label>Badge</label><input type="text" id="page_badge" class="form-control" placeholder="Promo Terbaru, Flash Sale"></div>
+                        <div class="col-md-4 mb-2"><label>Label singkat</label><input type="text" id="page_badge" class="form-control" placeholder="Promo Terbaru, Flash Sale"></div>
                         <div class="col-md-4 mb-2"><label>Warna Aksen</label><select id="page_accent_color" class="form-select"><option value="gold">Gold</option><option value="green">Green</option><option value="blue">Blue</option><option value="red">Red</option></select></div>
                     </div>
                     <div class="mb-2"><label>Image URL Hero</label><input type="text" id="page_image_url" class="form-control"></div>
@@ -1032,7 +1071,7 @@
                     <div class="mb-2"><label>Ringkasan</label><input type="text" id="edit_page_excerpt" class="form-control"></div>
                     <div class="row">
                         <div class="col-md-4 mb-2"><label>Tipe Halaman</label><select id="edit_page_type" class="form-select"><option value="general">Umum</option><option value="promo">Promo Landing</option></select></div>
-                        <div class="col-md-4 mb-2"><label>Badge</label><input type="text" id="edit_page_badge" class="form-control"></div>
+                        <div class="col-md-4 mb-2"><label>Label singkat</label><input type="text" id="edit_page_badge" class="form-control"></div>
                         <div class="col-md-4 mb-2"><label>Warna Aksen</label><select id="edit_page_accent_color" class="form-select"><option value="gold">Gold</option><option value="green">Green</option><option value="blue">Blue</option><option value="red">Red</option></select></div>
                     </div>
                     <div class="mb-2"><label>Image URL Hero</label><input type="text" id="edit_page_image_url" class="form-control"></div>
@@ -1063,6 +1102,9 @@
 
     <!-- Wajib untuk fungsionalitas Modal Bootstrap -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-    <script src="/web/js/dashboard.js?v=catalog-lixafa-theme-20261014-1"></script>
+    <script src="/web/js/catalog-auto.js?v=5"></script>
+    <script src="/web/js/finance.js?v=4"></script>
+    <script src="/web/js/api-builder.js?v=1"></script>
+    <script src="/web/js/dashboard.js?v=health1"></script>
 </body>
 </html>

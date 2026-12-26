@@ -1,0 +1,286 @@
+"""Exercise buyer refresh -> pricing -> wallet -> fulfillment on isolated databases."""
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from sqlalchemy.engine import make_url
+
+
+def run_isolated(database_url):
+    root = Path(__file__).resolve().parents[1]
+    env = os.environ.copy()
+    env.update(
+        APP_ENV="test", DATABASE_URL=database_url, DEFAULT_ADMIN_USERNAME="owner",
+        DEFAULT_ADMIN_PASSWORD="local-test-owner", DIGIFLAZZ_USERNAME="fixture", DIGIFLAZZ_API_KEY="fixture",
+        DIGIFLAZZ_WEBHOOK_SECRET="test-only", DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED="true",
+        DIGIFLAZZ_TRANSACTION_SEND_ENABLED="true", DIGIFLAZZ_TRANSACTION_STATUS_ENABLED="true",
+        TRIPAY_BASE_URL="http://127.0.0.1:9", DIGIFLAZZ_BASE_URL="http://127.0.0.1:9",
+        PYTHONPATH=str(root),
+    )
+    subprocess.run([sys.executable, str(root / "tests" / "auto_catalog_scenario.py")],
+                   cwd=root, env=env, check=True, timeout=60)
+
+
+def row(sku, cost, **updates):
+    return {
+        "buyer_sku_code": sku, "seller_name": "Seller " + sku, "product_name": "Mobile Legends 86 Diamonds",
+        "brand": "Mobile Legends", "category": "Games", "type": "Umum", "buyer_product_status": True,
+        "seller_product_status": True, "stock": 10, "unlimited_stock": False, "price": cost, **updates,
+    }
+
+
+async def run():
+    url = make_url(os.environ["DATABASE_URL"])
+    assert os.environ["APP_ENV"] == "test"
+    assert url.database.startswith("catalog_test_phase1_auto_") or (
+        url.drivername == "sqlite+aiosqlite" and url.database.endswith("auto_test.sqlite"))
+    from app import app, database as db, engine
+    from app.core.database import get_engine
+    from app.services import catalog_automation as auto, wallet_service as wallet
+    from app.services.digiflazz_catalog_client import DigiflazzCatalogResponse
+
+    await db.init_db()
+    from app.core.auto_schema import install_auto_schema
+    # Simulate a pre-upgrade active installation, then an idempotent second migration.
+    await db.db_execute("DELETE FROM catalog_auto_controls")
+    await db.db_execute("UPDATE catalog_auto_state SET enabled=1")
+    await install_auto_schema(get_engine())
+    assert await db.db_query("SELECT sync_enabled,publish_new FROM catalog_auto_controls") == [(1,1)]
+    await db.db_execute("UPDATE catalog_auto_controls SET sync_enabled=0,publish_new=0")
+    await install_auto_schema(get_engine())
+    assert await db.db_query("SELECT sync_enabled,publish_new FROM catalog_auto_controls") == [(0,0)]
+    await db.db_execute("UPDATE catalog_auto_state SET enabled=0")
+    buyer = AsyncMock()
+    base = "/admin/api/catalog/auto"
+    with patch.object(auto.DigiflazzCatalogClient, "fetch_prepaid_price_list", buyer):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            assert (await client.get(base)).status_code == 401
+            login = await client.post("/admin/login", json={"username": "owner", "password": os.environ["DEFAULT_ADMIN_PASSWORD"]})
+            assert login.status_code == 200, login.text
+            owner = {"token": login.json()["token"]}
+            await db.db_execute("UPDATE admin SET role='catalog' WHERE username='owner'")
+            assert (await client.post(base+"/refresh", headers=owner)).status_code == 403
+            for action in ("sync_on", "publish_on", "sales_on", "approve_new"):
+                res = await client.post(base+"/change", headers=owner, json={"action":action,"revision":0})
+                assert res.status_code == 403
+            await db.db_execute("UPDATE admin SET role='owner' WHERE username='owner'")
+            buyer.assert_not_called()
+
+            async def overview(**params):
+                res = await client.get(base, params=params, headers=owner)
+                assert res.status_code == 200, res.text
+                return res.json()
+
+            async def change(action, expected=200, **fields):
+                fields.setdefault("revision", (await overview())["revision"])
+                res = await client.post(base+"/change", headers=owner, json={"action": action, **fields})
+                assert res.status_code == expected, res.text
+                return res.json()
+
+            async def schedule(*rows):
+                buyer.return_value = DigiflazzCatalogResponse(rows=rows)
+                await db.db_execute("UPDATE catalog_auto_state SET next_fetch=NULL")
+                await auto.tick()
+
+            async def public():
+                response = await client.get("/api/products")
+                assert response.status_code == 200, response.text
+                return [r for r in response.json()["products"] if r["sku"].startswith("lx-auto-")]
+
+            feeds = [row("A", 20100), row("B", 19500), row("C", 19200, stock=0),
+                     row("D", 12345, product_name="Mobile Legends 86 Diamonds + bonus"),
+                     row("E", 99, category="Data", account_secret="do-not-retain")]
+            buyer.return_value = DigiflazzCatalogResponse(rows=feeds)
+            calls = await asyncio.gather(*(client.post(base+"/refresh", headers=owner) for _ in range(2)))
+            assert sorted(r.status_code for r in calls) in ([200, 409], [200, 429]), [r.text for r in calls]
+            buyer.assert_awaited_once()
+            assert (await client.post(base+"/refresh", headers=owner)).status_code == 429
+            async def visible_admin_skus():
+                response = await client.get("/admin/api/products", headers=owner)
+                assert response.status_code == 200
+                return {p["sku"] for group in response.json().values() for items in group.values()
+                        for p in items if p["catalog_managed"] and p["storefront_visible"]}
+
+            preview = await overview()
+            assert preview["summary"]["total"] == 5 and preview["summary"]["pending"] == 1
+            assert "do-not-retain" not in str(preview)
+            assert (await overview(status="pending", q="seller b"))["items"][0]["sku"] == "B"
+            assert (await overview(q="%"))["total"] == 0
+            assert not await public()
+            assert not await visible_admin_skus()
+            await change("activate", 409, revision=0)
+            await change("policy", 422, policy={"rules": []})
+            await change("activate")
+            products = await public()
+            assert len(products) == 1 and products[0]["price"] == 21000, products
+            assert not {"seller", "cost", "source_sku", "cost_price"} & products[0].keys()
+            sku = products[0]["sku"]
+            assert await visible_admin_skus() == {sku}
+            assert (await client.put("/admin/api/products/"+sku+"/toggle", headers=owner)).status_code == 409
+            review_key = (await overview(status="review"))["items"][0]["key"]
+            await change("separate", key=review_key)
+            assert len(await public()) == 2
+            await change("reset", key=review_key)
+            assert len(await public()) == 1
+            await change("block", key=feeds_key(preview, "B"))
+            assert (await public())[0]["price"] == 21600
+            await change("reset", key=feeds_key(preview, "B"))
+            assert (await public())[0]["price"] == 21000
+
+            phone = "081230000001"
+            registration = await client.post("/api/customer/register", json={
+                "name": "Uji", "phone": phone, "password": "dummy-customer-only",
+            })
+            headers = {"customer-token": registration.json()["token"], "Idempotency-Key": "auto-order"}
+            customer_id = (await db.db_query("SELECT id FROM customer_accounts"))[0][0]
+            await wallet.wallet_add_entry(customer_id=customer_id, entry_type="CREDIT", amount=25000,
+                                          reference_type="fixture", reference_id="init", note="local")
+            data = dict(nominal=sku, phone=phone, target_id="123456789", method="WALLET", confirmed_total=21000)
+            await db.db_execute("UPDATE catalog_auto_listings SET active=0 WHERE sku=:sku", {"sku": sku})
+            assert not await public()
+            assert (await client.post("/topup", json=data, headers=headers)).status_code in (400,409)
+            assert await wallet.wallet_balance(customer_id) == 25000
+            await schedule(*feeds)
+            # Simulate a different source cost between the storefront quote and the wallet write.
+            await db.db_execute("UPDATE catalog_auto_listings SET cost=cost+1 WHERE sku=:sku", {"sku": sku})
+            assert (await client.post("/topup", json=data, headers=headers)).status_code == 409
+            assert await wallet.wallet_balance(customer_id) == 25000
+            assert not await db.db_query("SELECT id FROM topup")
+            await schedule(*feeds)
+            result = await client.post("/topup", json=data, headers=headers)
+            assert result.status_code == 200, result.text
+            order = result.json()["id"]
+            assert await wallet.wallet_balance(customer_id) == 4000
+            assert await db.db_query("SELECT source_sku,locked_at FROM catalog_order_routes") == [("B", None)]
+            send = AsyncMock(return_value={"_provider_outcome": "SENT_UNKNOWN"})
+            lookup = AsyncMock(return_value={"data": {"status": "Sukses", "rc": "00", "sn": "AUTO-SN"}})
+            with patch.object(engine, "kirim_digiflazz", send), patch.object(engine, "cek_status_digiflazz", lookup):
+                await schedule(row("A", 20100))  # More expensive than the confirmed cost, hold the order.
+                await engine.polling_status_engine()
+                send.assert_not_called()
+                assert await db.db_query("SELECT locked_at FROM catalog_order_routes") == [(None,)]
+                await schedule(row("F", 19000), row("B", 19500, stock=0))
+                assert (await public())[0]["sku"] == sku
+                if url.drivername == "sqlite+aiosqlite":
+                    await engine.polling_status_engine()
+                else:
+                    await asyncio.gather(engine.polling_status_engine(), engine.polling_status_engine())
+                send.assert_awaited_once()
+                assert send.await_args.args == ("F", data["target_id"], order)
+                assert send.await_args.kwargs["max_price"] == 19000
+                assert await db.db_query("SELECT nominal, product_cost, price, provider_outcome FROM topup") == [
+                    (sku, 19000, 21000, "SENT_UNKNOWN")]
+                await schedule(row("G", 18000))
+                assert (await overview())["summary"]["switched"] == 1
+                await db.db_execute("UPDATE topup SET provider_last_check_at=NULL")
+                await engine.polling_status_engine()
+                lookup.assert_awaited_once_with("F", data["target_id"], order, max_price=19000)
+                send.assert_awaited_once()
+                assert await db.db_query("SELECT sn, topup_status FROM topup") == [("AUTO-SN","SUCCESS")]
+
+            async def webhook(source):
+                body = json.dumps({"data":{"ref_id":order,"buyer_sku_code":source,"customer_no":data["target_id"],
+                                           "status":"Sukses","rc":"00","sn":"AUTO-SN"}}).encode()
+                secret = os.environ["DIGIFLAZZ_WEBHOOK_SECRET"].encode()
+                signature = hmac.new(secret, body, hashlib.sha1).hexdigest()
+                return await client.post("/api/webhook/digiflazz", content=body,
+                                         headers={"X-Hub-Signature":"sha1="+signature})
+            assert (await webhook("G")).status_code == 409
+            assert (await webhook("F")).status_code == 200
+            await schedule(row("G", 30000))
+            assert not await public()
+            hike = (await overview(status="review"))["items"][0]
+            assert hike["previous"] == 19500
+            await change("approve_price", key=hike["key"])
+            assert (await public())[0]["price"] == 31500
+            await schedule(row("G", 18000))
+            await schedule(row("G", 30000))
+            assert not await public()  # Approvals are single-use.
+            await schedule(row("G", 18000))
+            await db.db_execute("UPDATE catalog_auto_state SET next_fetch=NULL")
+            buyer.return_value = DigiflazzCatalogResponse(rows=[])
+            assert (await client.post(base+"/refresh", headers=owner)).status_code == 502
+            assert (await public())[0]["price"] == 19500
+            # Freeze admission of new logical SKUs, not supplier updates.
+            await change("publish_off")
+            new = row("H", 24000, product_name="Mobile Legends 100 Diamonds")
+            await schedule(row("I", 17500), new)
+            pending = await overview(status="pending")
+            assert pending["sync_enabled"] and pending["enabled"] and not pending["publish_new"]
+            assert pending["total"] == 1 and pending["summary"]["selected"] == 1
+            assert [(p["sku"], p["price"]) for p in await public()] == [(sku, 19000)]
+            await change("approve_new", key=pending["items"][0]["key"])
+            assert len(await public()) == 2
+            await change("sales_off")
+            assert not await public()
+            await schedule(row("I", 17000), new)
+            assert not await public() and (await overview())["summary"]["selected"] == 2
+            await change("sales_on")
+            assert sorted(p["price"] for p in await public()) == [18500, 25500]
+            await change("sync_off")
+            calls_before = buyer.await_count
+            await schedule(row("I", 18000))
+            assert buyer.await_count == calls_before and len(await public()) == 2
+            await change("publish_on")
+            assert not (await overview())["sync_enabled"]
+            await db.db_execute("UPDATE catalog_auto_listings SET valid_until='2000-01-01 00:00:00'")
+            assert not await public()
+            assert not await visible_admin_skus()
+            await db.db_execute("UPDATE catalog_auto_state SET source_at='2000-01-01 00:00:00', next_plan='2000-01-01 00:00:00'")
+            await auto.tick()
+            assert (await overview())["stale"] and not await public()
+            assert buyer.await_count == calls_before
+            await change("sales_off")
+            await change("sales_on", 409)
+            await change("sync_on")
+            await schedule(row("I", 17500))
+            assert not await public()
+            await change("sales_on")
+            assert len(await public()) == 1
+            # Draft and even saved finance rules must not reprice the cached catalog.
+            finance_base = "/admin/api/finance/"
+            draft = dict(revision=0, policy={
+                "publish": True, "guard": True, "auto_categories": ["Games"],
+                "rates": [{"name":"Tripay","flat":750}, {"name":"Tripay:QRIS","bps":70}],
+                "pricing_rate":"Tripay:QRIS", "rule":{"target":1600},
+            })
+            result = await client.post(finance_base+"preview", headers=owner, json=draft)
+            assert result.status_code == 200, result.text
+            assert result.json()["samples"][0]["price"] == 19300, result.text
+            assert (await public())[0]["price"] == 19000
+            saved = await client.post(finance_base+"policy", headers=owner, json=draft)
+            assert saved.status_code == 200, saved.text
+            for operation in ("publish_off", "sync_off", "sync_on"):
+                await change(operation)
+                assert (await public())[0]["price"] == 19000
+            await schedule(row("I", 17500))
+            assert (await public())[0]["price"] == 19300
+            draft["revision"] = 1
+            draft["policy"]["rule"]["target"] = 3000
+            assert (await client.post(finance_base+"policy", headers=owner, json=draft)).status_code == 200
+            await change("sync_off")
+            assert (await public())[0]["price"] == 19300
+            await change("sync_on")
+            await schedule(row("I", 17500))
+            assert not await public()
+            assert (await overview())["summary"]["review"] == 1
+            await change("pause")
+            assert not await visible_admin_skus()
+            assert not await public()
+            assert await db.db_query("SELECT price,active FROM products WHERE sku='ml_10k'") == [(10000,1)]
+    await get_engine().dispose()
+
+
+def feeds_key(snapshot, sku):
+    return next(item["key"] for item in snapshot["items"] if item["sku"] == sku)
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

@@ -28,7 +28,7 @@ class AdminRoutesTests(unittest.TestCase):
         from app.routes import admin_routes as admin_routes
 
         importlib.reload(core_settings)
-        importlib.reload(core_database)
+        self.core_database = importlib.reload(core_database)
         importlib.reload(legacy_database)
         importlib.reload(admin_routes)
 
@@ -37,6 +37,9 @@ class AdminRoutesTests(unittest.TestCase):
         self.client = TestClient(self.app)
 
     def tearDown(self):
+        self.client.close()
+        if self.core_database.engine is not None:
+            asyncio.run(self.core_database.engine.dispose())
         for key, value in self.previous_env.items():
             if value is None:
                 os.environ.pop(key, None)
@@ -375,6 +378,30 @@ class AdminRoutesTests(unittest.TestCase):
         admins_response = self.client.get("/admin/api/admins", headers={"token": support_token})
         self.assertEqual(admins_response.status_code, 403)
 
+    def test_information_is_independent_of_promos(self):
+        from app.routes import topup_routes
+
+        self.app.include_router(topup_routes.router)
+        token, _ = self.login()
+        headers = {"token": token}
+        base = "/admin/api/information"
+        self.assertIn(self.client.get(base).status_code, (401, 403))
+        pages = self.client.get(base, headers=headers).json()
+        self.assertEqual(len(pages), 5)
+        for slug in pages:
+            self.assertEqual(self.client.get("/informasi/" + slug).status_code, 200)
+        data = {"body": "## Pengaturan privasi\n<script>x</script>"}
+        url = base + "/kebijakan-privasi"
+        self.assertEqual(self.client.put(url, headers=headers, json=data).status_code, 200)
+        self.assertEqual(self.client.put(url, headers=headers, json={"body": " "}).status_code, 422)
+        self.assertEqual(self.client.put(base + "/promo", headers=headers, json=data).status_code, 404)
+        public = self.client.get("/informasi/kebijakan-privasi").text
+        self.assertIn("<h2>Pengaturan privasi</h2>", public)
+        self.assertIn("&lt;script&gt;", public)
+        self.assertNotIn("<script>", public)
+        self.assertNotIn("Pengaturan privasi", self.client.get("/api/pages").text)
+        self.assertNotIn("Pengaturan privasi", self.client.get("/informasi/tentang").text)
+
     def test_owner_can_manage_site_settings_and_pages(self):
         token, _ = self.login()
 
@@ -540,8 +567,8 @@ class AdminRoutesTests(unittest.TestCase):
 
         summary = self.client.get("/admin/api/dashboard-summary", headers={"token": owner_token})
         self.assertEqual(summary.status_code, 200)
-        self.assertEqual(summary.json()["total"]["revenue"], 12000)
-        self.assertEqual(summary.json()["total"]["realized_profit"], 4000)
+        self.assertEqual(summary.json()["total"]["revenue"], 10000)
+        self.assertEqual(summary.json()["total"]["realized_profit"], 2000)
 
         detail = self.client.get("/admin/api/orders/order-admin-test", headers={"token": owner_token})
         self.assertEqual(detail.status_code, 200)

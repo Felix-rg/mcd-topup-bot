@@ -7,6 +7,8 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from app.core.settings import Settings, settings
+from app.core.auto_schema import install_auto_schema
+from app.services.google_identity import install_google_schema
 
 logger = logging.getLogger(__name__)
 
@@ -1624,7 +1626,12 @@ async def _ensure_operational_indexes(db_engine: AsyncEngine) -> None:
 def get_engine() -> AsyncEngine:
     global engine
     if engine is None:
-        engine = create_async_engine(get_database_url(), echo=False, pool_pre_ping=True)
+        url = get_database_url()
+        options = {}
+        if url.startswith("postgresql+asyncpg:"):
+            # The existing schema stores all application timestamps as UTC without zone.
+            options["connect_args"] = {"server_settings": {"timezone": "UTC"}}
+        engine = create_async_engine(url, echo=False, hide_parameters=True, pool_pre_ping=True, **options)
     return engine
 
 
@@ -1820,6 +1827,8 @@ async def init_db() -> None:
         await _ensure_operational_columns(db_engine)
         await _ensure_promotion_management_schema(db_engine)
         await _ensure_operational_indexes(db_engine)
+        await install_auto_schema(db_engine)
+        await install_google_schema(db_engine)
         return
 
     async with db_engine.begin() as conn:
@@ -1997,3 +2006,5 @@ async def init_db() -> None:
     await _ensure_operational_columns(db_engine)
     await _ensure_promotion_management_schema(db_engine)
     await _ensure_operational_indexes(db_engine)
+    await install_auto_schema(db_engine)
+    await install_google_schema(db_engine)

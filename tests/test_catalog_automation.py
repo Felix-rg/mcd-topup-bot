@@ -1,0 +1,115 @@
+"""Commercial and safety invariants for selection, pricing and fulfillment."""
+from datetime import datetime, timezone
+from itertools import permutations
+
+import pytest
+from pydantic import ValidationError
+
+from auto_catalog_scenario import row, run_isolated
+from app.services.catalog_rules import Policy, Rule, cutoff, manual_keys, plan
+
+
+NOW = datetime(2026, 12, 20, 16, 50, tzinfo=timezone.utc)  # 23.50 WIB
+
+
+def test_auto_catalog_on_sqlite(tmp_path):
+    run_isolated(f"sqlite+aiosqlite:///{tmp_path / 'auto_test.sqlite'}")
+
+
+def test_group_price_and_deterministic_supplier():
+    rows = [row("A", 20100), row("B", "19500", product_name="86 DM"), row("C", 19200, stock=0)]
+    identities = set()
+    for order in permutations(rows):
+        items, choices, _ = plan(order, Policy(), NOW)
+        assert len(choices) == 1
+        chosen = next(iter(choices.values()))
+        identities.add(chosen["product"])
+        assert chosen["sku"] == "B" and chosen["price"] == 21000 and chosen["alternatives"] == 1
+        assert sorted(item["status"] for item in items) == ["excluded", "reserve", "selected"]
+    assert len(identities) == 1
+    assert Rule(category="Games").selling_price(50001) == 52600
+
+
+def test_filter_exact_brands_and_pulsa_units():
+    pulsa = dict(brand="Telkomsel", category="Pulsa", desc="Pulsa Telkomsel Rp 5.000")
+    rules = [Rule(category="Pulsa", brands=["telkomsel"], minimum=300, round_to=50)]
+    rows = [row("S1", 5012, product_name="Telkomsel 5.000", **pulsa),
+            row("S2", 5044, product_name="Pulsa 5rb", **pulsa),
+            row("X", 4900, category="Pulsa", brand="XL", product_name="XL 5k"),
+            row("M", 1), row("Z", 100, brand="Other", category="Pulsa")]
+    items, choices, _ = plan(rows, Policy(rules=rules), NOW)
+    assert len(choices) == 1 and items[0]["price"] == 5350
+    assert items[1]["status"] == "reserve"
+    assert all(i["status"] == "excluded" for i in items[2:])
+
+
+@pytest.mark.parametrize("attrs", [
+    {"product_name":"Mobile Legends 10K"}, {"product_name":"Mobile Legends 86 DM MY"},
+    {"product_name":"86 + 15 Diamonds"}, {"product_name":"86 Diamonds Weekly Pass"},
+    {"desc":"Hanya untuk pengguna baru"}, {"type":"Promo"}, {"desc":"Mobile Legends 99 Diamond"},
+])
+def test_reviews_do_not_mix_variants_or_follow_changed_identity(attrs):
+    candidate = row("A", 10000, **attrs)
+    items, choices, _ = plan([candidate], Policy(), NOW)
+    assert not choices and items[0]["separate"]
+    decisions = {items[0]["key"]: {"action":"separate"}}
+    items, choices, _ = plan([candidate, row("B", 10100)], Policy(), NOW, decisions=decisions)
+    assert len(choices) == 2
+    _, choices, _ = plan([{**candidate, "seller_name":"Different"}], Policy(), NOW, decisions=decisions)
+    assert not choices
+
+
+@pytest.mark.parametrize("attrs", [
+    {"buyer_product_status":False}, {"seller_product_status":False}, {"stock":0},
+    {"stock":"100a", "unlimited_stock":True}, {"stock":None}, {"start_cut_off":"24:00"},
+    {"product_name":"<b>86 Diamonds</b>"}, {"seller_name":""}, {"buyer_sku_code":"lx-auto-internal"},
+    {"price":"19,500"}, {"price": True}, {"price":0}, {"price":"1e100"}, {"price":1.2},
+    {"desc":"x"*501},
+])
+def test_invalid_rows_never_escape_on_cached_recalculation(attrs):
+    items, choices, _ = plan([{**row("A", 10000), **attrs}], Policy(), NOW)
+    assert not choices and items[0]["status"] == "excluded"
+    assert not plan([items[0]["raw"]], Policy(), NOW)[1]
+
+
+def test_same_buyer_sku_manual_exclusion_and_cutoff():
+    items, choices, seconds = plan([row("A", 900), row("a", 800, seller_name="Other"), row("B", 500),
+                                    row("C", 456, start_cut_off="23:45", end_cut_off="00:15")],
+                                   Policy(), NOW, manual={"b"})
+    assert not choices and not any(i.get("separate") for i in items)
+    assert [i["status"] for i in items] == ["review", "review", "excluded", "excluded"]
+    assert seconds == 25 * 60
+    assert cutoff("23:45", "00:15", NOW.replace(hour=17, minute=15))[0]
+    assert cutoff("00:00", "00:00", NOW) == (True, None)
+
+
+def test_supplier_priority_quality_and_price_cap():
+    rows = [row("A", 19500), row("B", 19500), row("C", 19300), row("D", 19900)]
+    metrics = {"seller a": dict(samples=12, success=99, seconds=10),
+               "seller b": dict(samples=12, success=99, seconds=4),
+               "seller c": dict(samples=10, success=80)}
+    items, choices, _ = plan(rows, Policy(), NOW, metrics=metrics)
+    assert items[1]["status"] == "selected" and items[2]["status"] == "excluded"
+    policy = Policy(preferred=["SELLER D"], blocked=["Seller C"])
+    assert plan(rows, policy, NOW)[0][3]["status"] == "selected"
+    metrics["seller d"] = dict(samples=3, success=0, interrupted=True)
+    assert plan(rows, policy, NOW, metrics=metrics)[0][1]["status"] == "selected"
+    product = next(iter(choices))
+    items, choices, _ = plan(rows, policy, NOW, previous={product: 15000})
+    assert not choices and items[0]["previous"] == 15000
+
+
+@pytest.mark.parametrize("options", [
+    {"blocked":["ABC"],"preferred":["abc "]}, {"min_samples":0}, {"interval_minutes":1},
+    {"rules":[{"category":"Games","brands":["Telkomsel"]}]}, {"rules":[{"category":"Pulsa","percent":-1}]},
+    {"rules":[{"category":"Games"},{"category":"Games"}]}, {"max_increase":-1},
+])
+def test_reject_conflicting_rules(options):
+    with pytest.raises(ValidationError):
+        Policy(**options)
+
+
+def test_manual_alternative_title_is_not_duplicated():
+    manual = manual_keys("old", "86 DM", "Mobile Legends")
+    items, choices, _ = plan([row("new", 19500)], Policy(), NOW, manual=manual)
+    assert not choices and items[0]["status"] == "review"

@@ -46,6 +46,14 @@ PROVIDER_DEFAULTS = {
 }
 
 
+def _environment_only(key: str) -> bool:
+    if key in SECRET_PROVIDER_KEYS | LOCKED_PROVIDER_RUNTIME_KEYS:
+        return True
+    return settings_module.settings.app_env in {"staging", "production"} and key in {
+        "tripay_base_url", "digiflazz_base_url", "digiflazz_testing_enabled",
+    }
+
+
 def _storage_key(key: str) -> str:
     return f"{PROVIDER_SETTING_PREFIX}{key}"
 
@@ -85,12 +93,12 @@ async def get_provider_runtime_settings() -> Dict[str, str]:
     overrides = await get_provider_overrides()
     runtime: Dict[str, str] = {}
     for key, default in PROVIDER_DEFAULTS.items():
-        if key in SECRET_PROVIDER_KEYS | LOCKED_PROVIDER_RUNTIME_KEYS:
-            # Sensitive provider credentials are intentionally environment-only.
+        if _environment_only(key):
+            # Credentials come from server settings, including the encrypted VPS overlay.
             # The legacy catalog switch is locked off for Phase 0.  Existing
             # database values are ignored rather than becoming a runtime source
             # of truth.
-            runtime[key] = _clean(default)
+            runtime[key] = _clean(getattr(settings_module.settings, key) if key in SECRET_PROVIDER_KEYS else default)
             continue
         override = overrides.get(key)
         if override is None or override == "":
@@ -105,7 +113,7 @@ async def update_provider_runtime_settings(updates: Dict[str, Any], updated_by: 
         if key not in updates:
             continue
 
-        if key in SECRET_PROVIDER_KEYS | LOCKED_PROVIDER_RUNTIME_KEYS:
+        if _environment_only(key):
             # Keep direct service callers from persisting credentials even if an
             # API validation layer is bypassed.  The legacy catalog switch is
             # intentionally immutable until its replacement is available.
@@ -150,7 +158,7 @@ async def get_digiflazz_config() -> Dict[str, str]:
 
 
 async def get_digiflazz_catalog_config() -> Dict[str, str]:
-    """Return the catalog-only outbound configuration from environment.
+    """Return server settings including any owner-managed account.
 
     A price-list request contains a credential-derived signature.  Unlike the
     legacy transaction configuration, this new Phase 2 surface deliberately

@@ -1,14 +1,21 @@
 <!DOCTYPE html>
 <html lang="id">
 <head>
+  <link rel="preload" href="/web/lixafa.webp" as="image" type="image/webp" fetchpriority="high">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="icon" type="image/webp" href="/web/lixafa.webp">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>LIXAFA - Topup Digital Modern</title>
-  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.0/css/all.min.css">
+  <title>LIXAFA | Top Up Game, Pulsa dan Produk Digital</title>
+  <meta name="description" content="Pilih nominal top up game dan pulsa di LIXAFA. Cek total pembayaran sebelum membeli dan pantau status pesananmu.">
+  <meta name="theme-color" content="#090909">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="LIXAFA | Top Up Game dan Pulsa">
+  <meta property="og:description" content="Cek harga, pilih metode pembayaran, dan pantau pesanan produk digital.">
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <!-- Bootstrap untuk SweetAlert2 & Bootstrap JS (dipakai di backend topup.js) -->
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
   <style>
   /* ===== RESET & BASE ===== */
   *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -21,14 +28,14 @@
     --charcoal: #121212;
     --section-alt: #1A1A1A;
     --body-text: #D9D9D9;
-    --muted: #A0A0A0;
+    --muted: #b3b3b3;
     --success: #3CB371;
     --warning: #F4B942;
     --error: #D9534F;
     --info: #4A90E2;
     --border: rgba(193,155,50,0.2);
     --border-hover: rgba(193,155,50,0.5);
-    --gradient: linear-gradient(135deg, #9E6710 0%, #C19B32 40%, #EBC166 70%, #C19B32 100%);
+    --gradient: linear-gradient(135deg, #c18b25 0%, #C19B32 40%, #EBC166 70%, #C19B32 100%);
     --card-bg: #181818;
   }
 
@@ -175,8 +182,8 @@
 
   /* ===== HERO SECTION ===== */
   .hero {
-    min-height: 100vh;
-    background: var(--black);
+    min-height: 0;
+    background: radial-gradient(ellipse 39% 78% at 73% 55%, #382609 0%, transparent 98%), var(--black);
     position: relative; display: flex; align-items: center;
     overflow: hidden; padding-top: 64px;
   }
@@ -246,10 +253,25 @@
   .btn-hero-secondary:hover { border-color: var(--gold); color: var(--gold-light); }
 
   /* Hero decoration art */
-  .hero-game-art {
-    position: absolute; right: 3%; top: 50%; transform: translateY(-52%);
-    width: 480px; z-index: 2;
-    filter: drop-shadow(0 0 40px rgba(193,155,50,0.2));
+  .brand-orbit {
+    position:absolute; width:min(35vw, 425px); aspect-ratio:1;
+    top:calc(50% + 32px); right:10%; transform:translateY(-50%);
+    display:grid; place-items:center; pointer-events:none;
+  }
+  .brand-orbit::before, .brand-orbit::after {
+    content:""; position:absolute; inset:15% -14%;
+    border:1px solid #ebc16650; border-radius:50%; transform:rotate(-32deg);
+    background:radial-gradient(circle at 50% 0%,#ffdc85 2px,transparent 5px);
+  }
+  .brand-orbit::after { inset:7% -4%; transform:rotate(38deg); opacity:.55 }
+  .brand-mark {
+    width:58%; aspect-ratio:1; position:relative; z-index:1;
+    filter:drop-shadow(0 12px 32px #d996203d);
+  }
+  .brand-mark img { width:100%; height:100%; object-fit:contain }
+  @media (prefers-reduced-motion:no-preference) {
+    .brand-mark { animation:brand-drift 6s ease-in-out infinite }
+    @keyframes brand-drift { 50% { transform:translateY(-7px) } }
   }
 
   /* ===== FEATURES STRIP ===== */
@@ -343,6 +365,13 @@
   }
   .game-card:hover { border-color: var(--gold); transform: translateY(-4px); box-shadow: 0 8px 25px rgba(193,155,50,0.2); }
   .game-card:hover::before { opacity: 0.05; }
+  .provider-initials {
+    display:grid; place-items:center; height:120px; color:#ffe9a0; font-size:36px; font-weight:800;
+    background:linear-gradient(128deg,#17150e 14%,#423418 14% 18%,#211c11 18% 74%,#372a10 74% 88%,#17150e 88%);
+  }
+  #storeNotice { margin:16px 0; font-size:14px; line-height:1.55; color:#f8d778; }
+  #storeSupport { color:var(--gold); overflow-wrap:anywhere; }
+  [data-needs-checkout]:disabled { opacity:0.65; cursor:not-allowed; }
   .game-card img { width: 100%; height: 120px; object-fit: cover; display: block; }
   .game-title {
     padding: 12px 8px; font-weight: 700; font-size: 0.85rem;
@@ -366,32 +395,28 @@
   }
 
   /* ===== HOW TO TOP UP ===== */
+  #cara-topup, #footer { scroll-margin-top: 68px; }
+  #cara-topup, .payment-section { padding: 32px 5%; }
+  #cara-topup .section-header, .payment-section .section-header { margin-bottom: 18px; }
   .steps-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; position: relative;
+    list-style: none; display: grid; grid-template-columns: repeat(3,minmax(0,1fr));
+    gap: 24px; padding: 0; margin: 0;
   }
-  .step-card-info {
-    background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 12px; padding: 28px 24px;
-    text-align: center; position: relative; z-index: 1;
-    transition: border-color 0.2s; margin: 8px; cursor: pointer;
-  }
-  .step-card-info:hover { border-color: var(--gold); }
+  .step-card-info { display: flex; align-items: flex-start; gap: 14px; }
   .step-num {
-    width: 36px; height: 36px; border-radius: 50%;
-    background: var(--gradient); color: var(--black); font-size: 14px; font-weight: 800;
-    display: flex; align-items: center; justify-content: center; margin: 0 auto 16px;
+    display: grid; place-items: center; flex: 0 0 40px; height: 40px;
+    border-radius: 14px; color: var(--gold-light); font-size: 15px; font-weight: 700;
+    background: linear-gradient(140deg,#ebc16626,#ebc16606); border: 1px solid var(--border);
   }
-  .step-icon { font-size: 32px; color: var(--gold-light); margin-bottom: 14px; display: block; }
-  .step-title-info { font-size: 15px; font-weight: 700; color: #FFF; margin-bottom: 8px; }
-  .step-desc-info { font-size: 12px; color: var(--muted); line-height: 1.6; }
+  .step-card-info h3 { font-size: 15px; color: white; font-weight: 600; margin: 2px 0 5px; }
+  .step-card-info p { font-size: 13px; color: #bbb; line-height: 1.6; margin: 0; }
 
   /* ===== PAYMENT METHODS (HOME) ===== */
-  .payment-grid-home {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px;
-  }
+  .payment-grid-home { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 12px; }
   .payment-group {
+    overflow-wrap: anywhere;
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 12px; padding: 20px;
+    border-radius: 12px; padding: 15px;
   }
   .payment-group-title {
     font-size: 11px; font-weight: 600; color: var(--gold-light);
@@ -400,38 +425,33 @@
   .payment-logos { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
   .payment-logo {
     background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.08);
-    border-radius: 8px; padding: 8px 14px;
-    font-size: 12px; font-weight: 700; color: #FFF;
+    border-radius: 8px; padding: 6px 10px; max-width: 100%; overflow-wrap: anywhere;
+    font-size: 12px; font-weight: 700; color: #eee;
     display: flex; align-items: center; gap: 6px;
   }
-  .payment-logo.dana { color: #108EE9; }
-  .payment-logo.ovo { color: #4C3494; }
-  .payment-logo.gopay { color: #00AED6; }
-  .payment-logo.shopeepay { color: #EE4D2D; }
-  .payment-logo.bca { color: #0066AE; }
-  .payment-logo.bri { color: #0B5491; }
-  .payment-logo.bni { color: #F58220; }
-  .payment-logo.mandiri { color: #003087; }
-  .payment-source-note {
-    color: var(--muted); font-size: 12px; margin-top: 14px;
+  .payment-grid-home .empty-storefront, .promo-banner-grid .empty-storefront {
+    grid-column: 1/-1; padding: 15px; font-size: 13px; border-style: solid; color: #bbb;
+    display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 12px;
   }
+  .payment-grid-home .empty-storefront .btn { margin: 0 !important; }
 
-  /* ===== PROMO BANNER ===== */
+  /* ===== PROMOS ===== */
   .promo-banner {
-    margin: 0 5% 60px;
-    background: linear-gradient(135deg, #1a1200 0%, #0d0d0d 40%, #1a0d00 100%);
-    border: 1px solid var(--border); border-radius: 16px;
-    padding: 44px 48px;
-    display: flex; align-items: center; justify-content: space-between;
-    position: relative; overflow: hidden;
+    margin: 0 5% 14px; padding: 20px 24px; gap: 16px; display: flex; align-items: center;
+    background: linear-gradient(110deg,#271d0c,#100e0a 70%); border: 1px solid var(--border); border-radius: 18px;
   }
-
+  .promo-banner > i { font-size: 28px; color: var(--gold-light); transform: rotate(-12deg); }
+  .promo-content { flex: 1; }
+  .promo-title { color: var(--gold-light); font-weight: 700; font-size: 19px; margin: 0 0 4px; }
+  .promo-desc { color: #ccc; font-size: 13px; margin: 0; }
+  .promo-banner .btn-hero-primary { font-size: 13px; padding: 12px 18px; border-radius: 12px; text-decoration: none; }
   .promo-banner-grid {
-    margin: 0 5% 60px;
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 14px;
+    margin: 0 5% 32px; display: grid;
+    grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr));
+    gap: 14px; overflow-wrap: anywhere;
   }
+  .promo-banner-grid:empty { display: none; }
+  .promo-banner:has(+ .promo-banner-grid:empty) { margin-bottom: 32px; }
 
   .promo-campaign-card {
     border: 1px solid var(--border);
@@ -498,31 +518,14 @@
     font-weight: 700;
     letter-spacing: 0.4px;
   }
-  .promo-banner::before {
-    content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 50%;
-    background: linear-gradient(90deg, transparent, rgba(193,155,50,0.03));
-  }
-  .promo-content { position: relative; z-index: 2; }
-  .promo-title {
-    font-size: clamp(24px, 3vw, 36px); font-weight: 800;
-    background: var(--gradient); -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent; background-clip: text;
-    margin-bottom: 8px; line-height: 1.2;
-  }
-  .promo-desc { color: var(--muted); font-size: 14px; margin-bottom: 24px; }
-  .promo-art {
-    position: relative; z-index: 2; font-size: 100px;
-    filter: drop-shadow(0 0 30px rgba(193,155,50,0.4)); line-height: 1;
-  }
-
   /* ===== FOOTER ===== */
   footer {
     background: #090909; border-top: 1px solid var(--border);
-    padding: 50px 5% 30px;
+    padding: 30px 5% 18px; overflow-wrap: anywhere;
   }
   .footer-grid {
-    display: grid; grid-template-columns: 2fr 1fr 1fr 1fr;
-    gap: 40px; margin-bottom: 40px;
+    display: grid; grid-template-columns: 1.6fr 1fr 1fr 1.2fr;
+    gap: 24px; margin-bottom: 20px;
   }
   .footer-logo {
     display: flex; align-items: center; gap: 10px; margin-bottom: 14px;
@@ -559,12 +562,10 @@
     font-size: 13px; font-weight: 700; color: var(--gold-light);
     margin-bottom: 16px; letter-spacing: 0.5px; text-transform: uppercase;
   }
-  .footer-links { list-style: none; display: flex; flex-direction: column; gap: 10px; }
+  .footer-links { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; }
   .footer-links a { color: var(--muted); text-decoration: none; font-size: 13px; transition: color 0.2s; cursor: pointer; }
   .footer-links a:hover { color: var(--gold-light); }
-  .footer-links a.is-disabled {
-    cursor: not-allowed; opacity: .58;
-  }
+  .footer-links a.is-disabled { cursor: not-allowed; opacity: .85; }
   .footer-links a.is-disabled:hover { color: var(--muted); }
 
   .footer-payment-logos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
@@ -595,7 +596,7 @@
   .game-hero-banner {
     background: linear-gradient(135deg, #0d0d0d 0%, #1a1200 50%, #0d0d0d 100%);
     border-bottom: 1px solid var(--border);
-    padding: 30px 5% 28px;
+    padding: 16px 5%;
     display: flex; align-items: center; justify-content: space-between;
     position: relative; overflow: hidden;
   }
@@ -603,19 +604,17 @@
     content: ''; position: absolute; right: 0; top: 0; bottom: 0; width: 40%;
     background: linear-gradient(90deg, transparent, rgba(193,155,50,0.05));
   }
-  .game-hero-banner::after {
-    content: '>>>'; position: absolute; right: 5%; top: 50%; transform: translateY(-50%);
-    font-size: 80px; color: rgba(193,155,50,0.08); font-weight: 900; letter-spacing: -10px;
-  }
   .game-hero-left { display: flex; align-items: center; gap: 20px; position: relative; z-index: 2; }
   .game-hero-icon {
-    width: 72px; height: 72px; border-radius: 18px;
+    width: 54px; height: 54px; flex: none; border-radius: 14px;
     display: flex; align-items: center; justify-content: center;
     border: 2px solid rgba(193,155,50,0.3); box-shadow: 0 0 20px rgba(193,155,50,0.1);
     overflow: hidden; background: #1e1e2f;
   }
   .game-hero-icon img { width: 100%; height: 100%; object-fit: cover; }
-  .game-hero-info h2 { font-size: 26px; font-weight: 800; color: #FFF; margin-bottom: 6px; }
+  .game-hero-icon:has(img[hidden]) { display:none; }
+  .game-hero-info { overflow-wrap:anywhere; min-width:0; }
+  .game-hero-info h2 { font-size: clamp(18px,2vw,23px); font-weight: 800; color: #FFF; margin-bottom: 6px; }
   .game-hero-badges { display: flex; gap: 8px; flex-wrap: wrap; }
   .hero-badge-item { display: flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); }
   .hero-badge-item i { color: var(--gold); font-size: 11px; }
@@ -623,10 +622,9 @@
   /* ===== ORDER VIEW LAYOUT ===== */
   .order-container {
     padding: 24px 5% 60px;
-    display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px;
+    display: grid; grid-template-columns: minmax(0,1.45fr) minmax(350px,1fr); gap: 18px; max-width: 1440px; margin: auto;
   }
-  .order-left { display: flex; flex-direction: column; gap: 20px; }
-  .order-right { display: flex; flex-direction: column; gap: 20px; }
+  .order-left, .order-right { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
   /* ===== TXN PANEL ===== */
   .txn-panel {
@@ -634,7 +632,7 @@
     border-radius: 14px; overflow: hidden;
   }
   .txn-panel-header {
-    padding: 16px 20px; border-bottom: 1px solid var(--border);
+    padding: 14px 16px; border-bottom: 1px solid var(--border);
     display: flex; align-items: center; gap: 12px;
   }
   .step-badge {
@@ -643,7 +641,21 @@
     display: flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
   .txn-panel-header h3 { font-size: 15px; font-weight: 700; color: #FFF; margin: 0; }
-  .txn-panel-body { padding: 20px; }
+  .txn-panel-body { padding: 16px; }
+  .txn-panel-body > .form-group-custom:last-of-type { margin-bottom: 0; }
+  #order-view .form-label-custom { color: #ddd; letter-spacing: normal; }
+  #order-view input.form-control, #order-view .form-input-custom {
+    font-size: 16px !important; min-height: 46px; padding: 10px 12px !important; min-width: 0;
+  }
+  #order-view input::placeholder { font-size: 13px; }
+  #nickname-box { overflow-wrap: anywhere; margin-top: 12px; }
+  #order-view .order-left .form-group-custom { margin-bottom: 0; }
+  .order-hint { font-size: 12px; color: #bbb; margin: 6px 0 0; }
+  .promo-input-group .btn { font-size: 13px; }
+  #promo_code_feedback:empty { display: none; }
+  #promo_code_feedback { overflow-wrap: anywhere; font-size: 12px; }
+  #order-view :is(button,a):focus-visible { outline: 2px solid var(--gold-light); outline-offset: 2px; }
+
 
   /* ===== FORM ELEMENTS ===== */
   .form-group-custom { margin-bottom: 18px; }
@@ -691,13 +703,13 @@
 
   /* Nickname box */
   #nickname-box {
-    background: rgba(60,179,113,0.1) !important;
-    border: 1px solid rgba(60,179,113,0.3) !important;
+    background: rgba(229,185,73,0.1) !important;
+    border: 1px solid rgba(229,185,73,0.3) !important;
     border-radius: 8px; padding: 10px 14px;
     color: var(--body-text); font-size: 13px;
     display: flex; align-items: center; gap: 8px;
   }
-  #nickname-box i { color: var(--success); }
+  #nickname-box i { color: var(--gold); }
   #player-nickname { font-weight: 700; }
 
   /* WhatsApp input */
@@ -718,9 +730,9 @@
   .nominal-card {
     background: rgba(255,255,255,0.03);
     border: 1.5px solid var(--border);
-    border-radius: 8px; padding: 12px 14px;
-    cursor: pointer; transition: all 0.2s;
-    position: relative; text-align: center; height: 100%; width: 100%;
+    border-radius: 12px; padding: 12px; min-height: 76px;
+    cursor: pointer; transition: border-color .2s, background .2s;
+    position: relative; text-align: left; height: 100%; width: 100%;
     color: inherit; font: inherit; appearance: none; overflow-wrap: anywhere;
   }
   .nominal-card:hover { border-color: var(--gold); background: rgba(193,155,50,0.05); }
@@ -737,14 +749,27 @@
   .nominal-card .name { font-size: 0.85rem; font-weight: 700; color: #FFF; }
   .nominal-card .price { font-size: 0.82rem; color: var(--gold-light); font-weight: 700; margin-top: 5px; }
 
-  /* nominal-grid wrapper override */
-  #nominal-grid { display: flex; flex-wrap: wrap; gap: 10px; }
-  #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
+  #nominal-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,145px),1fr)); gap: 10px; margin: 0; }
+  #nominal-grid > div { width: auto; min-width: 0; margin: 0; padding: 0; }
+  #nominal-grid > .col-12 { grid-column: 1 / -1; }
+  .nominal-card .name { padding-right: 18px; font-size: 13px; line-height: 1.45; }
+  .nominal-card .small { font-size: 11px; }
+  .nominal-card .text-muted { color: #bbb !important; }
+  .nominal-card:disabled { cursor: not-allowed; opacity: .75 !important; }
+  .nominal-card:disabled .text-danger { color:#ffa3a3 !important; }
+  @media (max-width: 540px) {
+    #nominal-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
+    .txn-panel-header { padding: 12px 14px; gap: 9px; }
+    .txn-panel-body { padding: 13px; }
+    .nominal-card { padding: 10px; }
+    .nominal-card .name { font-size: 12px; padding-right: 13px; }
+    .nominal-card.active::after { right: 4px; top: 5px; width: 15px; height: 15px; }
+  }
 
   /* ===== PAYMENT CARDS (ORDER VIEW) ===== */
   .payment-option-txn {
     display: flex; align-items: center; justify-content: space-between;
-    padding: 13px 16px;
+    padding: 11px 12px; gap: 10px; min-height: 50px;
     border: 1.5px solid var(--border);
     border-radius: 8px; margin-bottom: 8px;
     cursor: pointer; transition: all 0.2s; width: 100%;
@@ -760,10 +785,10 @@
     display: flex; flex-direction: column; gap: 2px; min-width: 0; overflow-wrap: anywhere;
   }
   .payment-option-right-txn {
-    display: flex; align-items: center; gap: 12px; flex-shrink: 0;
+    max-width: 46%; display: flex; align-items: center; gap: 12px; flex-shrink: 0;
   }
   .payment-option-fee {
-    font-size: 12px; font-weight: 700; color: var(--gold-light); white-space: nowrap;
+    font-size: 12px; font-weight: 700; color: var(--gold-light); overflow-wrap:anywhere; text-align:right;
   }
   .payment-option-fee.muted {
     color: #7f8898;
@@ -846,14 +871,18 @@
     margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
   }
   .summary-total strong { color: var(--gold-light); font-size: 18px; }
-  .order-trust-grid {
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px;
-  }
-  .order-trust-item {
-    border: 1px solid var(--border); border-radius: 8px; padding: 10px 8px;
-    text-align: center; color: var(--muted); font-size: 11px; background: rgba(255,255,255,0.025);
-  }
-  .order-trust-item i { display: block; color: var(--gold-light); margin-bottom: 6px; }
+  .live-summary-title, .summary-total { flex-wrap: wrap; gap: 6px; }
+  .live-summary-title span { text-transform: none; font-weight: 500; }
+  .summary-total strong { overflow-wrap: anywhere; }
+  .summary-row .label { max-width: 45%; }
+  #summary_discount { color: #92dbb0; }
+  .summary-panel .live-summary-card { background: none; border: 0; padding: 0; }
+  .summary-panel { background: linear-gradient(155deg,#211e16,#101010 64%); }
+  .summary-panel .btn-pay-custom { font-size: 14px; padding: 14px; border-radius: 12px; }
+  .btn-pay-custom:disabled { opacity: .6; cursor: not-allowed; }
+  .btn-pay-custom:disabled:hover { transform: none; box-shadow: none; }
+  .checkout-back { border: 0; background: none; color: #ccc; padding: 10px; width: 100%; font-size: 13px; }
+  .checkout-back:hover { color: var(--gold-light); }
 
   /* ===== CONFIRM MODAL (Bootstrap override) ===== */
   #confirmModal .modal-content {
@@ -861,11 +890,11 @@
     color: var(--body-text);
   }
   #confirmModal .modal-header {
-    background: linear-gradient(135deg, #9E6710, #C19B32, #EBC166, #C19B32);
+    background: #211d14;
     border-radius: 19px 19px 0 0; border: none;
   }
-  #confirmModal .modal-title { color: var(--black); font-weight: 800; }
-  #confirmModal .btn-close-white { filter: brightness(0); opacity: 0.7; }
+  #confirmModal .modal-title { color: var(--gold-light); font-size: 18px; font-weight: 700; }
+  #confirmModal .btn-close-white { opacity: .85; }
   #confirmModal .card {
     background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 10px;
   }
@@ -879,7 +908,13 @@
     gap: 14px; min-width: 0;
   }
   #confirmModal .confirm-summary .d-flex > * { min-width: 0; overflow-wrap: anywhere; }
+  #confirmModal .confirm-summary .d-flex > span { flex-shrink: 0; max-width: 54%; overflow-wrap: normal; }
+  #confirmModal .confirm-summary .fw-bold { color: #fff; }
   #confirmModal .confirm-summary strong { text-align: right; }
+  @media (max-width: 420px) {
+    #confirmModal .modal-body { padding: 16px !important; }
+    #confirmModal .confirm-summary { font-size: 14px; }
+  }
   #confirmModal .text-muted { color: #b7beca !important; }
   #confirmModal .confirm-summary .text-muted { color: #c7ccd6 !important; }
   #confirmModal strong { color: #FFF; font-weight: 700; }
@@ -894,6 +929,13 @@
   #confirmModal #conf-promo { color: var(--gold-light) !important; }
   #confirmModal #conf-fee { color: #ffb37e !important; }
   #confirmModal #conf-price { color: var(--gold-light) !important; }
+  #confirmModal .confirm-summary { font-size: 13px; }
+  #confirmModal .confirm-summary .fs-5 { font-size: 16px !important; }
+  #confirmModal .modal-body { padding: 16px !important; }
+  #confirmModal .modal-body > p { margin-bottom: 12px !important; }
+  #statusModal .modal-content { background: var(--card-bg); color: #eee; overflow-wrap: anywhere; }
+  #statusModal #status-desc { color: #ccc !important; }
+  #statusModal #qris-image { max-width: min(100%,250px) !important; }
   #confirmModal hr { border-color: var(--border); }
   #confirmModal #btnEksekusi {
     background: var(--gradient); border: none;
@@ -909,7 +951,29 @@
     border-radius: 16px;
   }
   #modalCekPesanan .modal-header { border-color: var(--border); background: var(--charcoal); border-radius: 15px 15px 0 0; }
-  #modalCekPesanan .modal-title { color: var(--gold-light); }
+  #modalCekPesanan .modal-title { color: var(--gold-light); font-size: 18px; }
+  #modalCekPesanan .modal-dialog { --bs-modal-width: 460px; }
+  #modalCekPesanan .modal-body { padding: 20px; }
+  #trackingForm label { font-weight: 600; font-size: 14px; }
+  .tracking-fields { display: flex; gap: 8px; margin: 8px 0 10px; }
+  .tracking-fields input { min-width: 0; flex: 1; height: 46px; font-size: 16px; }
+  .tracking-fields input:not(:focus) { text-overflow: ellipsis; }
+  .tracking-fields button { padding-inline: 18px; font-size: 14px; border-radius: 10px; }
+  .tracking-fields button[aria-disabled="true"] { opacity: .65; cursor: wait; }
+  #trackingHint { color: #bbb; font-size: 13px; line-height: 1.6; margin: 0; }
+  #modalCekPesanan .form-control::placeholder, .storefront-search input::placeholder { color: #aaa; opacity: 1; font-size: 14px; }
+  #hasil_cek_pesanan { overflow-wrap: anywhere; font-size: 14px; }
+  #hasil_cek_pesanan .text-muted, #customerAccountModal .text-muted { color: #bbb !important; }
+  #hasil_cek_pesanan .text-danger { color: #ff9797 !important; }
+  #hasil_cek_pesanan code { color: var(--gold-light); white-space: normal; }
+  #hasil_cek_pesanan .small > .d-flex { gap: 12px; }
+  #hasil_cek_pesanan .small > .d-flex > :first-child { flex-shrink: 0; }
+  #hasil_cek_pesanan .small > .d-flex > :last-child { text-align: right; min-width: 0; }
+  @media(max-width: 380px) {
+    .tracking-fields { flex-direction: column; }
+    .tracking-fields input { flex: auto; }
+    .tracking-fields button { min-height: 42px; }
+  }
   #modalCekPesanan .form-control {
     background: rgba(255,255,255,0.04) !important; border: 1px solid var(--border) !important;
     color: var(--body-text) !important; border-radius: 8px !important;
@@ -920,6 +984,25 @@
     color: var(--black) !important; font-weight: 700 !important;
   }
   #hasil_cek_pesanan { background: rgba(255,255,255,0.04); border: 1px solid var(--border); border-radius: 10px; }
+
+  #customerAccountModal:has(#customer_auth_panel:not([hidden])) .modal-dialog {
+    max-width: min(440px,calc(100% - 24px)); margin-inline: auto;
+  }
+  #customerAccountModal .modal-title { font-size: 18px; }
+  #customer_auth_panel { padding: 0 4px 4px; font-size: 14px; overflow-wrap: anywhere; }
+  .auth-caption { color: #bbb; margin-bottom: 16px; font-size: 13px; }
+  .auth-tabs { display: grid; grid-template-columns: 1fr 1fr; background: #111; padding: 4px; border-radius: 14px; }
+  #customer_auth_panel .nav-link { border-radius: 11px; font-weight: 600; }
+  #customer_auth_panel label { display: block; margin: 13px 0 5px; font-size: 13px; font-weight: 500; }
+  #customer_auth_panel label span { color: #bbb; }
+  #customer_auth_panel .form-control { height: 45px; font-size: 16px; }
+  #customer_auth_panel .form-control::placeholder { font-size: 14px; }
+  .auth-submit { margin-top: 20px; border: 0; border-radius: 12px; background: var(--gradient); color: black; min-height: 46px; width: 100%; font-weight: 700; }
+  .auth-submit:disabled { opacity: .6; }
+  .auth-divider { display: flex; gap: 12px; align-items: center; color: #bbb; font-size: 12px; margin: 14px 0; }
+  .auth-divider::before,.auth-divider::after { content: ""; background: var(--border); height: 1px; flex: 1; }
+  #googleButton { display: flex; justify-content: center; min-height: 40px; }
+  #authFeedback:not(:empty) { color: #ffaba5; margin-top: 12px; font-size: 13px; }
 
   #customerAccountModal .modal-content {
     background: var(--card-bg); border: 1px solid var(--gold); color: var(--body-text);
@@ -976,10 +1059,18 @@
     color: #f2f3f8 !important;
     border: 1px solid rgba(193,155,50,0.35) !important;
   }
+  .swal2-popup.promo-welcome-popup { width: min(100%,420px); border-radius: 20px; overflow-wrap: anywhere; }
+  .promo-welcome-popup .swal2-title { font-size: 19px; line-height: 1.35; padding: 20px 18px 0; }
+  .promo-welcome-popup .swal2-html-container { padding: 14px 16px 0; margin: 0; }
+  .promo-welcome-popup .swal2-actions { margin: 8px 12px 0; gap: 8px; }
+  .promo-welcome-popup .swal2-actions button { border-radius: 12px; min-height: 44px; margin: 0; font-size: 14px; }
+  .promo-welcome-popup .swal2-actions .swal2-cancel { background: #303030; }
+  .promo-welcome-popup .promo-navigation { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  #promoSlideDots { display: flex; flex: 1 0 100%; flex-wrap: wrap; justify-content: center; gap: 10px; order: -1; padding: 5px; }
   .swal2-title { color: #f6f7fb !important; }
   .swal2-html-container { color: #c0c7d3 !important; }
   .swal2-confirm {
-    background: linear-gradient(135deg, #9E6710, #C19B32, #EBC166, #C19B32) !important;
+    background: linear-gradient(135deg, #c18b25, #C19B32, #EBC166, #C19B32) !important;
     color: #0b0b0b !important;
     font-weight: 700 !important;
   }
@@ -1002,7 +1093,7 @@
 
   /* ===== SCROLL TO TOP ===== */
   .scroll-top {
-    position: fixed; bottom: 24px; left: 24px; z-index: 999;
+    position: fixed; bottom: 16px; right: 14px; z-index: 999;
     width: 44px; height: 44px; border-radius: 50%;
     background: var(--gradient); color: var(--black);
     border: none; font-size: 16px; cursor: pointer;
@@ -1040,97 +1131,154 @@
   @keyframes shimmer { to { background-position: 200% center; } }
 
   /* ===== RESPONSIVE ===== */
+  @media (max-width: 920px) {
+    .order-container { grid-template-columns: minmax(0,1fr); max-width: 720px; gap: 14px; }
+  }
   @media (max-width: 1100px) {
     .games-grid { grid-template-columns: repeat(3, 1fr); }
-    .order-container { grid-template-columns: 1fr; }
+
     .order-left { order: 1; }
     .order-right { order: 2; }
   }
   @media (max-width: 768px) {
     .nav-links, .nav-actions { display: none; }
     .nav-hamburger { display: flex; }
-    .hero { min-height: 100svh; }
-    .hero-game-art { display: none; }
+
+
     .hero-content { max-width: 100%; }
     .features-grid { grid-template-columns: repeat(2, 1fr); }
     .payment-grid-home { grid-template-columns: 1fr; }
-    .footer-grid { grid-template-columns: 1fr 1fr; }
+    .footer-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 12px; }
+    .footer-grid > :first-child, .footer-grid > :last-child { grid-column: 1/-1; }
+    .footer-col h5 { margin-bottom: 8px; font-size: 12px; }
+    .footer-tagline { margin-bottom: 6px; }
+    .footer-links a { display: inline-block; padding: 4px 0; }
+    .footer-links { gap: 4px; }
+    .promo-banner { flex-wrap: wrap; padding: 18px; gap: 12px; }
+    .promo-banner .btn-hero-primary { flex: 0 0 100%; justify-content: center; }
+    .promo-banner .promo-content { min-width: 70%; }
+    #cara-topup, .payment-section { padding-block: 24px; }
+    .steps-grid { gap: 18px; }
+    .step-card-info { position: relative; }
+    .step-card-info:not(:last-child)::after {
+      content: ""; position: absolute; left: 20px; top: 45px; bottom: -13px;
+      border-left: 1px dashed #ebc16655;
+    }
     .storefront-toolbar { grid-template-columns: 1fr; }
     .category-filter-bar { justify-content: flex-start; }
-    .promo-banner { flex-direction: column; gap: 20px; padding: 30px 24px; }
     .promo-banner-grid { grid-template-columns: 1fr; }
-    .promo-art { font-size: 60px; align-self: flex-end; }
     .steps-grid { grid-template-columns: 1fr; }
-    #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
     .order-container { padding: 16px 4% 50px; }
     .game-hero-banner { flex-direction: column; align-items: flex-start; gap: 16px; }
   }
   @media (max-width: 480px) {
     .features-grid { grid-template-columns: 1fr; }
-    .footer-grid { grid-template-columns: 1fr; }
-    #nominal-grid > div { flex: 0 0 calc(50% - 5px); }
-    .promo-banner { margin: 0 4% 42px; padding: 24px 18px; }
-    .promo-banner-grid { margin: 0 4% 42px; }
-    .payment-option-txn { align-items: flex-start; gap: 10px; padding: 12px; }
+
+    .payment-option-txn { gap: 8px; padding: 10px; }
+    .payment-option-left-txn { gap: 7px; }
+    .payment-option-left-txn img { max-width: 38px !important; }
     .payment-option-right-txn { gap: 7px; }
     .payment-option-fee { white-space: normal; text-align: right; }
     .summary-row .value { max-width: 62%; }
   }
   @media (max-width: 360px) {
-    #nominal-grid > div { flex-basis: 100%; }
     .promo-input-group .btn { padding-left: 10px; padding-right: 10px; }
   }
-  </style>
+
+  /* Customer storefront */
+  [data-brand-logo]:not(.has-image) {
+    background: url("/web/lixafa.webp") center / contain no-repeat;
+    clip-path:none;
+  }
+  [data-brand-logo]:not(.has-image)::before { content:none }
+  #home { min-height:0; padding:clamp(115px,10vw,156px) 0 clamp(48px,6vw,96px) }
+  .hero-content { max-width:none; width:60% }
+  .hero-title, .hero-title-accent { font-size:clamp(36px,5.1vw,76px); letter-spacing:-.045em }
+  .hero-badge { border-radius:30px; letter-spacing:1.5px }
+  .hero-cta button { border-radius:16px; min-height:48px }
+  #storeNotice { font-size:13px; color:#ebc166; max-width:44ch; margin-bottom:18px }
+  #produk-section { scroll-margin-top:70px; padding-top:36px }
+  .features-strip { padding-bottom:0 }
+  .feature-card,.game-card,.step-card-info,.order-card { border-radius:18px }
+  .feature-text p { margin:0 }
+  .storefront-search input { border-radius:16px }
+  @media(max-width:960px){
+    .features-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+    .feature-card {padding:14px;gap:10px}
+  }
+  @media(max-width:768px){
+    #home {padding:112px 0 38px}
+    .hero-content {width:100%}
+    .hero-title,.hero-title-accent {font-size:clamp(31px,8.3vw,46px)}
+    .brand-orbit {width:30vw;right:4%;top:179px}
+    .hero-desc {margin-top:20px;font-size:14px;max-width:38ch}
+    .hero-cta {gap:10px}
+    .hero-cta button {padding:12px 14px;font-size:13px}
+    .feature-card {flex-direction:column;align-items:flex-start;gap:6px}
+    .feature-icon {height:32px;width:32px;font-size:14px}
+    .feature-text h4 {font-size:12px}
+    .hero-badge {font-size:9px}
+  }
+  @media(max-width:370px){
+    .brand-orbit {top:183px;width:25vw}
+    .hero-cta button {padding:10px;font-size:12px}
+  }
+  @media(prefers-reduced-motion:reduce){
+    .hero *, .game-card, .feature-card {animation:none!important;transition:none!important}
+    .hero-content {opacity:1; transform:none}
+  }
+.info-notice {font-size:13px;color:#c5bfb3;line-height:1.5}.info-notice a {color:#efc771}
+</style>
 </head>
 <body>
 
 <!-- ===== NAVBAR ===== -->
 <nav class="navbar" id="navbar">
-  <a class="nav-logo" onclick="showHome()">
+  <a class="nav-logo" href="#home" onclick="showHome()">
     <div class="logo-icon" data-brand-logo></div>
     <span data-site-name>LIXAFA</span>
   </a>
 
   <ul class="nav-links" id="navLinksHome">
-    <li><a id="nav-home" class="active" onclick="scrollToSection('home')">Beranda</a></li>
-    <li><a id="nav-cara-topup" onclick="scrollToSection('cara-topup')">Cara Top Up</a></li>
+    <li><a id="nav-home" class="active" href="#home" onclick="event.preventDefault(); scrollToSection('home')">Beranda</a></li>
+    <li><a id="nav-cara-topup" href="#cara-topup" onclick="event.preventDefault(); scrollToSection('cara-topup')">Cara Top Up</a></li>
     <li><a id="nav-promo" href="/promo/latest">Promo</a></li>
-    <li><a id="nav-footer" onclick="scrollToSection('footer')">Bantuan</a></li>
+    <li><a id="nav-footer" href="#footer" onclick="event.preventDefault(); scrollToSection('footer')">Bantuan</a></li>
     <span class="nav-indicator" id="navIndicator"></span>
   </ul>
 
   <div class="nav-actions" id="navActionsHome">
     <a class="nav-cek-pesanan" href="#" data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">
-      <i class="fas fa-user-circle"></i> <span id="customer_nav_label">Akun</span>
+      <i class="fas fa-user-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 19q6-9 12 0"/></svg></i> <span id="customer_nav_label">Akun</span>
     </a>
     <a class="nav-cek-pesanan" href="#" data-bs-toggle="modal" data-bs-target="#modalCekPesanan">
-      <i class="fas fa-search"></i> Cek Pesanan
+      <i class="fas fa-search"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg></i> Cek Pesanan
     </a>
   </div>
 
-  <button class="nav-hamburger" id="hamburger" onclick="toggleMobileNav()">
+  <button class="nav-hamburger" id="hamburger" aria-label="Menu navigasi" aria-controls="mobileNav" aria-expanded="false" onclick="toggleMobileNav()">
     <span></span><span></span><span></span>
   </button>
 </nav>
 
 <!-- Mobile Nav Drawer -->
 <div class="mobile-nav" id="mobileNav">
-  <a class="mobile-nav-link" onclick="closeMobileNav(); scrollToSection('home')">Beranda</a>
-  <a class="mobile-nav-link" onclick="closeMobileNav(); scrollToSection('cara-topup')">Cara Top Up</a>
+  <a class="mobile-nav-link" href="#home" onclick="event.preventDefault(); closeMobileNav(); scrollToSection('home')">Beranda</a>
+  <a class="mobile-nav-link" href="#cara-topup" onclick="event.preventDefault(); closeMobileNav(); scrollToSection('cara-topup')">Cara Top Up</a>
   <a class="mobile-nav-link" href="/promo/latest" onclick="closeMobileNav()">Promo</a>
-  <a class="mobile-nav-link" onclick="closeMobileNav(); scrollToSection('footer')">Bantuan</a>
+  <a class="mobile-nav-link" href="#footer" onclick="event.preventDefault(); closeMobileNav(); scrollToSection('footer')">Bantuan</a>
   <hr class="mobile-nav-divider">
   <a class="mobile-nav-link" href="#" data-bs-toggle="modal" data-bs-target="#modalCekPesanan" onclick="closeMobileNav()">
-    <i class="fas fa-search"></i> Cek Pesanan
+    <i class="fas fa-search"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg></i> Cek Pesanan
   </a>
   <a class="mobile-nav-link" href="#" data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="closeMobileNav(); loadCustomerAccount()">
-    <i class="fas fa-user-circle"></i> Akun Customer
+    <i class="fas fa-user-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 19q6-9 12 0"/></svg></i> Akun saya
   </a>
 </div>
 
 <!-- ===== SCROLL TO TOP ===== -->
-<button class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})">
-  <i class="fas fa-chevron-up"></i>
+<button aria-label="Kembali ke atas" class="scroll-top" id="scrollTop" onclick="window.scrollTo({top:0,behavior:'smooth'})">
+  <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><path d="m4 13 6-6 6 6" fill="none" stroke="currentColor" stroke-width="2.5"/></svg>
 </button>
 
 <!-- ===== TOAST ===== -->
@@ -1149,42 +1297,22 @@
   <section class="hero" id="home">
     <div class="hero-stars" id="heroStars"></div>
 
-    <!-- BG chevron decorations -->
-    <div style="position:absolute;inset:0;pointer-events:none;overflow:hidden;">
-      <svg style="position:absolute;right:-60px;top:50%;transform:translateY(-50%);width:420px;opacity:0.15;" viewBox="0 0 300 600" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="0,0 120,0 300,300 120,600 0,600 180,300" fill="url(#chevGrad1)"/>
-        <defs><linearGradient id="chevGrad1" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9E6710"/><stop offset="50%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient></defs>
-      </svg>
-      <svg style="position:absolute;right:80px;top:50%;transform:translateY(-50%);width:350px;opacity:0.08;" viewBox="0 0 300 600" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="0,0 120,0 300,300 120,600 0,600 180,300" fill="url(#chevGrad2)"/>
-        <defs><linearGradient id="chevGrad2" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient></defs>
-      </svg>
-    </div>
-
-    <!-- Game art right side -->
-    <div class="hero-game-art" aria-hidden="true">
-      <svg viewBox="0 0 420 480" width="420" xmlns="http://www.w3.org/2000/svg">
-        <polygon points="210,20 400,160 400,320 210,460 20,320 20,160" fill="none" stroke="url(#dGrad)" stroke-width="1.5" opacity="0.5"/>
-        <polygon points="210,60 370,180 370,300 210,420 50,300 50,180" fill="url(#dFill)" opacity="0.08"/>
-        <text x="210" y="260" text-anchor="middle" font-size="120" opacity="0.5">L</text>
-        <defs>
-          <linearGradient id="dGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#9E6710"/><stop offset="50%" stop-color="#EBC166"/><stop offset="100%" stop-color="#9E6710"/></linearGradient>
-          <linearGradient id="dFill" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="#C19B32"/><stop offset="100%" stop-color="#EBC166"/></linearGradient>
-        </defs>
-      </svg>
+    <div class="brand-orbit" aria-hidden="true">
+      <div class="brand-mark" data-brand-logo></div>
     </div>
 
     <!-- Hero Content -->
     <div class="hero-content fade-in">
-      <div class="hero-badge">Top Up Game &amp; Digital Product</div>
-      <h1 class="hero-title">Top Up Cepat,</h1>
-      <span class="hero-title-accent gold-shimmer">Jelas &amp; Praktis</span>
-      <p class="hero-desc">Nikmati pengalaman top up terbaik dengan proses instan 24 jam dan berbagai metode pembayaran pilihan.</p>
+      <div class="hero-badge">Game &amp; produk digital</div>
+      <h1 class="hero-title">Mau top up</h1>
+      <span class="hero-title-accent gold-shimmer">apa hari ini?</span>
+      <p class="hero-desc">Pilih produk, cek total harga, lalu pantau pesananmu di sini.</p>
+      <p id="storeNotice" role="status" hidden></p>
       <div class="hero-cta">
-        <button class="btn-hero-primary" onclick="document.getElementById('produk-section').scrollIntoView({behavior:'smooth'})">
-          Top Up Sekarang <i class="fas fa-arrow-right"></i>
+        <button id="heroAction" class="btn-hero-primary" onclick="document.getElementById('produk-section').scrollIntoView({behavior:'smooth'})">
+          Top Up Sekarang <i class="fas fa-arrow-right"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></i>
         </button>
-        <button class="btn-hero-secondary" onclick="scrollToSection('cara-topup')">
+        <button class="btn-hero-secondary" href="#cara-topup" onclick="event.preventDefault(); scrollToSection('cara-topup')">
           Cara Top Up
         </button>
       </div>
@@ -1192,23 +1320,23 @@
   </section>
 
   <!-- FEATURES STRIP -->
-  <section class="features-strip" style="padding-top:60px;">
+  <section class="features-strip">
     <div class="features-grid">
       <div class="feature-card">
-        <div class="feature-icon"><i class="fas fa-bolt"></i></div>
-        <div class="feature-text"><h4>Proses Otomatis</h4><p id="storefront_success_rate">Diproses oleh sistem 24 jam</p></div>
+        <div class="feature-icon"><i class="fas fa-bolt"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2 4 14h7l-1 8 10-12h-7z"/></svg></i></div>
+        <div class="feature-text"><h4>Proses Otomatis</h4><p id="storefront_success_rate">Cek status pesanan kapan saja</p></div>
       </div>
       <div class="feature-card">
-        <div class="feature-icon"><i class="fas fa-shield-alt"></i></div>
+        <div class="feature-icon"><i class="fas fa-shield-alt"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6q0 12 9 16 9-4 9-16zM8 12l3 3 5-6"/></svg></i></div>
         <div class="feature-text"><h4>Status Transparan</h4><p id="storefront_success_orders">Pesanan bisa dicek realtime</p></div>
       </div>
       <div class="feature-card">
-        <div class="feature-icon"><i class="fas fa-credit-card"></i></div>
-        <div class="feature-text"><h4>Produk Lengkap</h4><p id="storefront_product_count">Katalog aktif</p></div>
+        <div class="feature-icon"><i class="fas fa-credit-card"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h20v14H2zM2 10h20M6 15h4"/></svg></i></div>
+        <div class="feature-text"><h4>Katalog Produk</h4><p id="storefront_product_count">Katalog aktif</p></div>
       </div>
       <div class="feature-card">
-        <div class="feature-icon"><i class="fas fa-headset"></i></div>
-        <div class="feature-text"><h4>Promo Aktif</h4><p id="storefront_promo_count">Voucher dan campaign</p></div>
+        <div class="feature-icon"><i class="fas fa-headset"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 16v-5a9 9 0 0 1 18 0v6q0 5-8 5M3 11h4v6H3zM21 11h-4v6h4"/></svg></i></div>
+        <div class="feature-text"><h4>Promo</h4><p id="storefront_promo_count">Voucher dan campaign</p></div>
       </div>
     </div>
   </section>
@@ -1216,12 +1344,12 @@
   <!-- POPULAR GAMES — rendered by topup.js via renderGameList() -->
   <section class="section" id="produk-section">
     <div class="section-header">
-      <h2 class="section-title"><i class="fas fa-fire" style="color:#EBC166;margin-right:8px;"></i>Sedang Populer</h2>
+      <h2 class="section-title"><i class="fas fa-fire" style="color:#EBC166;margin-right:8px;"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 2q1 5-4 10a7 7 0 1 0 13 0l-2-4-2 3Q15 6 10 2Z"/></svg></i>Pilih produk</h2>
     </div>
     <div class="storefront-toolbar">
       <div class="storefront-search">
-        <i class="fas fa-search"></i>
-        <input type="search" id="productSearchInput" placeholder="Cari game, provider, voucher, atau produk..." aria-label="Cari produk">
+        <i class="fas fa-search"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6"/></svg></i>
+        <input type="search" id="productSearchInput" placeholder="Cari game, pulsa, voucher" aria-label="Cari produk">
       </div>
       <div class="category-filter-bar" id="categoryFilterBar" role="group" aria-label="Filter kategori produk"></div>
     </div>
@@ -1231,62 +1359,41 @@
 
   <!-- CARA TOP UP -->
   <section class="section section-alt" id="cara-topup">
-    <div class="section-header">
-      <div>
-        <h2 class="section-title">Cara Top Up</h2>
-        <p style="color:var(--muted);font-size:13px;margin-top:4px;">3 langkah mudah untuk top up</p>
-      </div>
-    </div>
-    <div class="steps-grid" style="position:relative;">
-      <div class="step-card-info">
-        <div class="step-num">1</div>
-        <span class="step-icon"><i class="fas fa-gamepad"></i></span>
-        <div class="step-title-info">Pilih Game</div>
-        <div class="step-desc-info">Pilih game dan nominal top up yang kamu inginkan.</div>
-      </div>
-      <div style="position:absolute;top:50%;left:calc(33.33% - 2px);z-index:10;transform:translateY(-50%);color:var(--gold);font-size:22px;pointer-events:none;">
-        <i class="fas fa-chevron-right"></i>
-      </div>
-      <div class="step-card-info">
-        <div class="step-num">2</div>
-        <span class="step-icon"><i class="fas fa-keyboard"></i></span>
-        <div class="step-title-info">Masukkan ID</div>
-        <div class="step-desc-info">Masukkan ID game kamu dengan benar.</div>
-      </div>
-      <div style="position:absolute;top:50%;left:calc(66.66% - 2px);z-index:10;transform:translateY(-50%);color:var(--gold);font-size:22px;pointer-events:none;">
-        <i class="fas fa-chevron-right"></i>
-      </div>
-      <div class="step-card-info">
-        <div class="step-num">3</div>
-        <span class="step-icon"><i class="fas fa-wallet"></i></span>
-        <div class="step-title-info">Pembayaran</div>
-        <div class="step-desc-info">Pilih metode pembayaran dan top up selesai.</div>
-      </div>
-    </div>
+    <div class="section-header"><h2 class="section-title">Cara top up</h2></div>
+    <ol class="steps-grid">
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">01</span>
+        <div><h3>Pilih produk</h3><p>Cari game, pulsa, atau voucher yang kamu butuhkan.</p></div>
+      </li>
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">02</span>
+        <div><h3>Cek tujuan dan nominal</h3><p>Masukkan ID akun atau nomor HP, lalu pilih nominal.</p></div>
+      </li>
+      <li class="step-card-info">
+        <span class="step-num" aria-hidden="true">03</span>
+        <div><h3>Bayar dan lacak</h3><p>Cek total sebelum bayar. Simpan ID pesanan untuk melacak statusnya.</p></div>
+      </li>
+    </ol>
   </section>
 
   <!-- PAYMENT METHODS -->
-  <section class="section">
+  <section class="section payment-section">
     <div class="section-header">
-      <h2 class="section-title">Metode Pembayaran</h2>
+      <h2 class="section-title">Metode pembayaran</h2>
     </div>
     <div class="payment-grid-home" id="homepagePaymentChannels" aria-live="polite">
       <div class="empty-storefront">Memuat metode pembayaran aktif...</div>
     </div>
-    <p class="payment-source-note">Metode pembayaran mengikuti channel aktif dari sistem pembayaran.</p>
   </section>
 
-  <!-- PROMO BANNER -->
-  <div class="promo-banner" id="promo">
+  <section class="promo-banner" id="promo" aria-labelledby="promoHeading">
+    <i class="bi bi-ticket-perforated" aria-hidden="true"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 5h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6zM15 5v3m0 3v2m0 3v3"/></svg></i>
     <div class="promo-content">
-      <div class="promo-title">Promo Spesial<br>Setiap Hari</div>
-      <p class="promo-desc">Cek voucher dan campaign aktif yang sedang tersedia di LIXAFA.</p>
-      <button class="btn-hero-primary" onclick="window.location.href='/promo/latest'">
-        Lihat Promo <i class="fas fa-arrow-right"></i>
-      </button>
+      <h2 class="promo-title" id="promoHeading">Promo LIXAFA</h2>
+      <p class="promo-desc" id="promoSummary">Cek syarat dan masa berlaku voucher sebelum bayar.</p>
     </div>
-    <div class="promo-art">%</div>
-  </div>
+    <a class="btn-hero-primary" href="/promo/latest">Lihat promo <i class="fas fa-arrow-right" aria-hidden="true"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h18m-7-7 7 7-7 7"/></svg></i></a>
+  </section>
 
   <div class="promo-banner-grid" id="promoCampaignGrid" aria-live="polite"></div>
 
@@ -1299,33 +1406,29 @@
           <span data-site-name>LIXAFA</span>
         </div>
         <p class="footer-tagline" data-footer-text>Top up game &amp; produk digital dengan pembayaran praktis dan status pesanan yang jelas.</p>
-        <div class="footer-socials">
-          <span class="social-btn" aria-disabled="true" title="Instagram belum dikonfigurasi"><i class="fab fa-instagram"></i></span>
-          <span class="social-btn" aria-disabled="true" title="TikTok belum dikonfigurasi"><i class="fab fa-tiktok"></i></span>
-          <span class="social-btn" aria-disabled="true" title="Facebook belum dikonfigurasi"><i class="fab fa-facebook"></i></span>
-          <span class="social-btn" aria-disabled="true" title="Discord belum dikonfigurasi"><i class="fab fa-discord"></i></span>
-        </div>
+        <a id="storeSupport" hidden></a>
       </div>
       <div class="footer-col">
         <h5>Menu</h5>
         <ul class="footer-links">
-          <li><a onclick="scrollToSection('home')">Beranda</a></li>
-          <li><a onclick="scrollToSection('cara-topup')">Cara Top Up</a></li>
+          <li><a href="#home">Beranda</a></li>
+          <li><a href="#cara-topup">Cara Top Up</a></li>
           <li><a href="/promo/latest">Promo</a></li>
-          <li><a data-bs-toggle="modal" data-bs-target="#modalCekPesanan">Bantuan / Cek Pesanan</a></li>
+          <li><a href="#" data-bs-toggle="modal" data-bs-target="#modalCekPesanan">Cek pesanan</a></li>
         </ul>
       </div>
       <div class="footer-col">
         <h5>Informasi</h5>
         <ul class="footer-links">
-          <li><a class="is-disabled" data-footer-page="about">Tentang Kami belum tersedia</a></li>
-          <li><a class="is-disabled" data-footer-page="terms">Syarat &amp; Ketentuan belum tersedia</a></li>
-          <li><a class="is-disabled" data-footer-page="privacy">Kebijakan Privasi belum tersedia</a></li>
-          <li><a data-bs-toggle="modal" data-bs-target="#customerAccountModal" onclick="loadCustomerAccount()">Hubungi Kami via Support</a></li>
+          <li><a href="/informasi/tentang">Tentang LIXAFA</a></li>
+          <li><a href="/informasi/syarat-ketentuan">Syarat &amp; Ketentuan</a></li>
+          <li><a href="/informasi/kebijakan-privasi">Kebijakan Privasi</a></li>
+          <li><a href="/informasi/pengembalian-dana">Pengaduan &amp; Pengembalian Dana</a></li>
+          <li><a href="/informasi/kontak">Hubungi Kami</a></li>
         </ul>
       </div>
       <div class="footer-col">
-        <h5>Metode Pembayaran</h5>
+        <h5>Metode pembayaran</h5>
         <div class="footer-payment-logos" id="footerPaymentChannels" aria-live="polite">
           <span class="fp-logo">Memuat channel aktif...</span>
         </div>
@@ -1345,7 +1448,7 @@
   <!-- Breadcrumb -->
   <div class="breadcrumb-bar">
     <ol class="breadcrumb-custom">
-      <li><a onclick="showHome()">Beranda</a></li>
+      <li><a href="#home" onclick="showHome()">Beranda</a></li>
       <li><span class="sep">/</span></li>
       <li><span class="current" id="breadcrumb-game">Top Up Game</span></li>
     </ol>
@@ -1359,13 +1462,7 @@
       </div>
       <div class="game-hero-info">
         <h2 id="game-title">Nama Game</h2>
-        <div class="game-hero-badges">
-          <span class="hero-badge-item"><i class="fas fa-bolt"></i> Proses otomatis</span>
-          <span class="hero-badge-item" style="color:rgba(255,255,255,0.2)">&middot;</span>
-          <span class="hero-badge-item"><i class="fas fa-shield-alt"></i> Aman</span>
-          <span class="hero-badge-item" style="color:rgba(255,255,255,0.2)">&middot;</span>
-          <span class="hero-badge-item"><i class="fas fa-check-circle"></i> Status transparan</span>
-        </div>
+        <span class="hero-badge-item">Isi tujuan, pilih nominal, lalu cek totalnya.</span>
       </div>
     </div>
   </div>
@@ -1380,21 +1477,21 @@
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">1</div>
-          <h3>Masukkan Data Akun</h3>
+          <h3>Tujuan pembelian</h3>
         </div>
         <div class="txn-panel-body">
           <!-- dynamic-input-container: diisi topup.js berdasarkan game (ML: user_id + zone_id, else: user_id) -->
           <div id="dynamic-input-container" class="row g-2 mb-3"></div>
 
           <div class="form-group-custom">
-            <label class="form-label-custom" for="wa_pembeli">Nomor WhatsApp (Untuk Notifikasi)</label>
-            <input type="tel" inputmode="numeric" autocomplete="tel" id="wa_pembeli" class="form-input-custom" placeholder="Contoh: 08123456789">
+            <label class="form-label-custom" for="wa_pembeli">WhatsApp pembeli</label>
+            <input type="tel" inputmode="numeric" autocomplete="tel" id="wa_pembeli" aria-describedby="waHint" class="form-input-custom" placeholder="Contoh: 08123456789">
+            <p class="order-hint" id="waHint">Untuk bantuan pesanan dan validasi promo.</p>
           </div>
 
           <!-- Nickname box: diisi topup.js via cekNicknameOtomatis() -->
           <div id="nickname-box" style="display:none;" role="status" aria-live="polite">
-            <i class="bi bi-person-check-fill"></i>
-            Nickname: <strong id="player-nickname">Mencari...</strong>
+            <i class="fas fa-circle-info" aria-hidden="true"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 11v6m0-10v.5"/></svg></i> <strong id="player-nickname">Mencari...</strong>
           </div>
         </div>
       </div>
@@ -1403,7 +1500,7 @@
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">2</div>
-          <h3>Pilih Nominal Top Up</h3>
+          <h3>Pilih nominal</h3>
         </div>
         <div class="txn-panel-body">
           <!-- nominal-grid: diisi topup.js via renderNominals() dengan class nominal-card -->
@@ -1416,11 +1513,11 @@
     <!-- RIGHT COLUMN -->
     <div class="order-right">
 
-      <!-- STEP 3: Pilih Pembayaran -->
+      <!-- STEP 3: Metode pembayaran -->
       <div class="txn-panel">
         <div class="txn-panel-header">
           <div class="step-badge">3</div>
-          <h3>Pilih Pembayaran</h3>
+          <h3>Metode pembayaran</h3>
         </div>
         <div class="txn-panel-body">
           <!-- Hidden input method — dibaca topup.js via document.getElementById("method").value -->
@@ -1431,58 +1528,40 @@
           </div>
 
           <div class="form-group-custom mt-3 mb-0">
-            <label class="form-label-custom" for="promo_code">Kode Promo (Opsional)</label>
+            <label class="form-label-custom" for="promo_code">Kode promo (opsional)</label>
             <div class="input-group promo-input-group">
-              <input type="text" id="promo_code" class="form-input-custom" placeholder="Contoh: IDULFITRI2026" autocomplete="off" aria-describedby="promo_code_feedback">
-              <button class="btn btn-outline-warning" id="applyPromoButton" type="button" disabled aria-disabled="true">Apply</button>
+              <input type="text" id="promo_code" class="form-input-custom" placeholder="Masukkan kode" autocomplete="off" aria-describedby="promo_code_feedback">
+              <button class="btn btn-outline-warning" id="applyPromoButton" type="button" disabled aria-disabled="true">Pakai</button>
             </div>
             <div id="promo_code_feedback" class="small mt-2" style="color: var(--muted);" role="status" aria-live="polite"></div>
-            <button class="btn btn-sm btn-outline-warning mt-2" id="retryQuoteButton" type="button" hidden disabled>Coba Lagi Hitung Harga</button>
+            <button class="btn btn-sm btn-outline-warning mt-2" id="retryQuoteButton" type="button" hidden disabled>Hitung ulang</button>
           </div>
         </div>
       </div>
 
       <!-- KEMBALI + LANJUT BAYAR -->
-      <div class="txn-panel">
+      <div class="txn-panel summary-panel">
         <div class="txn-panel-body">
           <div class="live-summary-card" aria-live="polite" aria-atomic="true">
             <div class="live-summary-title">
-              <div><i class="fas fa-receipt"></i> Ringkasan Pesanan</div>
+              <div><i class="fas fa-receipt"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 2l4 2 3-2 3 2 4-2v20l-4-2-3 2-3-2-4 2zM9 9h6m-6 5h6"/></svg></i> Ringkasan pesanan</div>
               <span id="summary_status_label" role="status">Belum lengkap</span>
             </div>
-            <div class="summary-row"><span class="label">Provider</span><span class="value" id="summary_provider">-</span></div>
+            <div class="summary-row"><span class="label">Layanan</span><span class="value" id="summary_provider">-</span></div>
             <div class="summary-row"><span class="label">Nominal</span><span class="value" id="summary_item">Pilih nominal</span></div>
             <div class="summary-row"><span class="label">Metode</span><span class="value" id="summary_method">-</span></div>
             <div class="summary-row"><span class="label">Subtotal</span><span class="value" id="summary_base_price">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Diskon Promo</span><span class="value" id="summary_discount">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Biaya Pembayaran</span><span class="value" id="summary_fee">Rp 0</span></div>
-            <div class="summary-row"><span class="label">Promo Terpakai</span><span class="value" id="summary_promo">-</span></div>
-            <div class="summary-total"><span>Total Bayar</span><strong id="summary_total">Rp 0</strong></div>
-            <div class="order-trust-grid">
-              <div class="order-trust-item"><i class="fas fa-lock"></i> Aman</div>
-              <div class="order-trust-item"><i class="fas fa-sync-alt"></i> Realtime</div>
-              <div class="order-trust-item"><i class="fas fa-headset"></i> Support</div>
-            </div>
+            <div class="summary-row"><span class="label">Diskon promo</span><span class="value" id="summary_discount">Rp 0</span></div>
+            <div class="summary-row"><span class="label">Biaya pembayaran</span><span class="value" id="summary_fee">Rp 0</span></div>
+            <div class="summary-row"><span class="label">Promo terpakai</span><span class="value" id="summary_promo">-</span></div>
+            <div class="summary-total"><span>Total bayar</span><strong id="summary_total">Rp 0</strong></div>
           </div>
-          <button onclick="showHome()" style="
-            width:100%;padding:11px;background:transparent;
-            border:1.5px solid var(--border);border-radius:8px;
-            color:var(--muted);font-size:13px;font-weight:600;
-            cursor:pointer;font-family:'Poppins',sans-serif;
-            transition:all 0.2s;margin-bottom:10px;
-          " onmouseover="this.style.borderColor='var(--gold)';this.style.color='var(--gold-light)'"
-             onmouseout="this.style.borderColor='var(--border)';this.style.color='var(--muted)'">
-            <i class="fas fa-arrow-left"></i> Kembali ke Beranda
-          </button>
-
           <!-- Tombol ini memanggil validasiSebelumBeli() dari topup.js -->
-          <button id="continuePaymentButton" onclick="validasiSebelumBeli()" class="btn-pay-custom">
-            LANJUTKAN PEMBAYARAN <i class="fas fa-chevron-right"></i>
+          <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
+          <button id="continuePaymentButton" data-needs-checkout disabled onclick="validasiSebelumBeli()" class="btn-pay-custom">
+            Tinjau pesanan <i class="fas fa-chevron-right"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></i>
           </button>
-          <div class="secure-note">
-            <i class="fas fa-lock"></i>
-            <span>Transaksi kamu aman dan dilindungi</span>
-          </div>
+          <button type="button" class="checkout-back" onclick="showHome()">Kembali ke beranda</button>
         </div>
       </div>
 
@@ -1497,50 +1576,50 @@
      MODAL: Konfirmasi Pesanan
      (ID & struktur dipertahankan persis untuk topup.js)
      ======================================== -->
-<div class="modal fade" id="confirmModal" tabindex="-1">
+<div class="modal fade" id="confirmModal" tabindex="-1" aria-labelledby="confirmTitle">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content border-0 rounded-4 shadow-lg">
-      <div class="modal-header bg-primary text-white border-0 rounded-top-4">
-        <h5 class="modal-title fw-bold"><i class="bi bi-cart-check"></i> Konfirmasi Pesanan</h5>
+      <div class="modal-header border-0 rounded-top-4">
+        <h2 class="modal-title" id="confirmTitle">Konfirmasi pesanan</h2>
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup konfirmasi"></button>
       </div>
       <div class="modal-body p-4">
-        <p class="text-muted mb-4 text-center">Pastikan data akun dan pesanan Anda sudah benar.</p>
+        <p class="text-muted mb-4 text-center">Cek lagi tujuan dan total sebelum lanjut.</p>
         <div class="card confirm-summary border-0 p-3 mb-3">
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Nama Game:</span><strong id="conf-game"></strong>
+            <span class="text-muted">Layanan</span><strong id="conf-game"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Target ID:</span><strong id="conf-id"></strong>
+            <span class="text-muted">Tujuan</span><strong id="conf-id"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Nickname:</span><strong id="conf-nick" class="text-success"></strong>
+            <span class="text-muted">Nama akun</span><strong id="conf-nick" class="text-success"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Item Topup:</span><strong id="conf-item"></strong>
+            <span class="text-muted">Produk</span><strong id="conf-item"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Pembayaran:</span><strong id="conf-method"></strong>
+            <span class="text-muted">Pembayaran</span><strong id="conf-method"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Subtotal:</span><strong id="conf-base-price"></strong>
+            <span class="text-muted">Subtotal</span><strong id="conf-base-price"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Diskon Promo:</span><strong id="conf-discount"></strong>
+            <span class="text-muted">Diskon promo</span><strong id="conf-discount"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Promo Terpakai:</span><strong id="conf-promo"></strong>
+            <span class="text-muted">Kode promo</span><strong id="conf-promo"></strong>
           </div>
           <div class="d-flex justify-content-between mb-2">
-            <span class="text-muted">Biaya Pembayaran:</span><strong id="conf-fee" class="text-danger"></strong>
+            <span class="text-muted">Biaya pembayaran</span><strong id="conf-fee" class="text-danger"></strong>
           </div>
           <hr>
           <div class="d-flex justify-content-between">
-            <span class="fw-bold fs-5">Total Bayar:</span><strong id="conf-price" class="text-primary fs-5"></strong>
+            <span class="fw-bold fs-5">Total bayar</span><strong id="conf-price" class="text-primary fs-5"></strong>
           </div>
         </div>
-        <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn btn-success w-100 py-3 rounded-pill fw-bold fs-5">
-          BAYAR SEKARANG
+        <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn w-100 py-3 rounded-3 fw-bold">
+          Bayar sekarang
         </button>
       </div>
     </div>
@@ -1559,7 +1638,7 @@
         <h4 id="status-text" class="fw-bold">Menunggu Pembayaran</h4>
         <div id="qris-container" class="my-3 p-3 bg-white rounded-3 shadow-sm" style="display:none;">
           <p class="small text-muted mb-2">Scan kode QR di bawah ini:</p>
-          <img id="qris-image" src="" class="img-fluid rounded" style="max-width:250px;">
+          <img id="qris-image" alt="Kode QR pembayaran" src="" class="img-fluid rounded" style="max-width:250px;">
           <div class="mt-2 fw-bold text-primary" id="qris-timer"></div>
         </div>
         <p id="status-desc" class="text-muted small"></p>
@@ -1574,58 +1653,84 @@
      MODAL: Cek Pesanan
      (ID dipertahankan untuk topup.js)
      ======================================== -->
-<div class="modal fade" id="modalCekPesanan" tabindex="-1">
+<div class="modal fade" id="modalCekPesanan" tabindex="-1" aria-labelledby="trackingTitle" data-bs-theme="dark">
   <div class="modal-dialog modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header border-secondary">
-        <h5 class="modal-title fw-bold"><i class="bi bi-search text-warning"></i> Lacak Pesanan</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <h2 id="trackingTitle" class="modal-title fw-bold">Cek pesanan</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Tutup"></button>
       </div>
       <div class="modal-body">
-        <p class="small text-muted mb-3">Masukkan Order ID untuk mengecek status pesanan kamu. Order dari akun customer dapat dicek setelah login.</p>
-        <div class="input-group mb-3">
-          <input type="text" id="input_cek_pesanan" class="form-control" placeholder="Contoh: ID-XXX">
-          <button class="btn btn-warning fw-bold" onclick="cekStatusPesanan()">Cari</button>
-        </div>
-        <div id="hasil_cek_pesanan" class="d-none mt-3 p-3 rounded"></div>
+        <form id="trackingForm">
+          <label for="input_cek_pesanan">ID pesanan</label>
+          <div class="tracking-fields">
+            <input type="text" id="input_cek_pesanan" class="form-control" placeholder="Tempel ID pesanan" aria-describedby="trackingHint" spellcheck="false" autocapitalize="none" autocomplete="off" required>
+            <button type="submit" class="btn btn-warning">Cari</button>
+          </div>
+          <p id="trackingHint">Salin ID dari detail pesanan. Kalau kamu membeli lewat akun, masuk dulu ke akun yang sama.</p>
+        </form>
+        <div id="hasil_cek_pesanan" class="d-none mt-3 p-3" role="status" aria-live="polite"></div>
       </div>
     </div>
   </div>
 </div>
 
 
-<!-- MODAL: Akun Customer -->
-<div class="modal fade" id="customerAccountModal" tabindex="-1">
-  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+<!-- MODAL: Akun saya -->
+<div class="modal fade" id="customerAccountModal" tabindex="-1" aria-labelledby="accountHeading">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
     <div class="modal-content">
       <div class="modal-header border-secondary">
-        <h5 class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"></i> Akun Customer</h5>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        <h5 id="accountHeading" class="modal-title fw-bold"><i class="bi bi-person-circle text-warning"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M6 19q6-9 12 0"/></svg></i> Akun saya</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
       </div>
       <div class="modal-body">
         <div id="customer_auth_panel">
-          <ul class="nav nav-pills mb-3" role="tablist">
-            <li class="nav-item"><button class="nav-link active" data-bs-toggle="pill" data-bs-target="#customerLoginTab" type="button">Login</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="pill" data-bs-target="#customerRegisterTab" type="button">Daftar</button></li>
-          </ul>
-          <div class="tab-content">
-            <div class="tab-pane fade show active" id="customerLoginTab">
-              <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">No. HP</label><input id="customer_login_phone" class="form-control" placeholder="08123456789"></div>
-                <div class="col-md-6"><label class="form-label">Password</label><input id="customer_login_password" type="password" class="form-control" placeholder="Minimal 8 karakter"></div>
-              </div>
-              <button class="btn btn-warning fw-bold mt-3" onclick="customerLogin()">Login Customer</button>
+          <p class="auth-caption">Lacak pesanan dan kelola profilmu di satu tempat.</p>
+          <div id="passwordAccess">
+            <div class="nav nav-pills auth-tabs" role="tablist" aria-label="Akses akun">
+              <button id="loginTab" class="nav-link active" data-bs-toggle="pill" data-bs-target="#customerLoginPanel" type="button" role="tab" aria-controls="customerLoginPanel" aria-selected="true">Masuk</button>
+              <button id="registerTab" class="nav-link" data-bs-toggle="pill" data-bs-target="#customerRegisterPanel" type="button" role="tab" aria-controls="customerRegisterPanel" aria-selected="false">Daftar</button>
             </div>
-            <div class="tab-pane fade" id="customerRegisterTab">
-              <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">Nama</label><input id="customer_register_name" class="form-control" placeholder="Nama kamu"></div>
-                <div class="col-md-6"><label class="form-label">No. HP</label><input id="customer_register_phone" class="form-control" placeholder="08123456789"></div>
-                <div class="col-md-6"><label class="form-label">Email</label><input id="customer_register_email" type="email" class="form-control" placeholder="opsional"></div>
-                <div class="col-md-6"><label class="form-label">Password</label><input id="customer_register_password" type="password" class="form-control" placeholder="Minimal 8 karakter"></div>
+            <div class="tab-content">
+              <div class="tab-pane fade show active" id="customerLoginPanel" role="tabpanel" aria-labelledby="loginTab">
+                <form id="customerLoginTab">
+                <label for="customer_login_phone">Nomor HP</label>
+                <input id="customer_login_phone" class="form-control" type="tel" autocomplete="username" placeholder="081234567890" minlength="8" maxlength="30" required>
+                <label for="customer_login_password">Kata sandi</label>
+                <input id="customer_login_password" type="password" class="form-control" autocomplete="current-password" placeholder="Masukkan kata sandi" minlength="8" required>
+                <button class="auth-submit" type="submit">Masuk</button>
+              </form>
               </div>
-              <button class="btn btn-warning fw-bold mt-3" onclick="customerRegister()">Daftar Customer</button>
+              <div class="tab-pane fade" id="customerRegisterPanel" role="tabpanel" aria-labelledby="registerTab">
+                <form id="customerRegisterTab">
+                <label for="customer_register_name">Nama</label>
+                <input id="customer_register_name" class="form-control" autocomplete="name" placeholder="Nama kamu" minlength="2" maxlength="120" required>
+                <label for="customer_register_phone">Nomor HP</label>
+                <input id="customer_register_phone" class="form-control" type="tel" autocomplete="tel" placeholder="081234567890" minlength="8" maxlength="30" required>
+                <label for="customer_register_email">Email <span>(opsional)</span></label>
+                <input id="customer_register_email" type="email" class="form-control" autocomplete="email" placeholder="nama@email.com" maxlength="255">
+                <label for="customer_register_password">Kata sandi</label>
+                <input id="customer_register_password" type="password" class="form-control" autocomplete="new-password" placeholder="Minimal 8 karakter" minlength="8" required>
+                <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
+                <button class="auth-submit" type="submit">Buat akun</button>
+              </form>
+              </div>
+            </div>
+            <div id="googleAccess" hidden>
+              <div class="auth-divider">atau</div>
+              <div id="googleButton"></div>
             </div>
           </div>
+          <form id="googleComplete" hidden>
+            <p>Lengkapi akun Google <strong id="googleEmail"></strong> dengan nomor HP untuk pesananmu.</p>
+            <label for="googlePhone">Nomor HP</label>
+            <input type="tel" class="form-control" id="googlePhone" autocomplete="tel" placeholder="081234567890" maxlength="30" required>
+            <p class="info-notice">Baca <a href="/informasi/syarat-ketentuan" target="_blank" rel="noopener">Syarat &amp; Ketentuan</a> dan <a href="/informasi/kebijakan-privasi" target="_blank" rel="noopener">Kebijakan Privasi</a> sebelum melanjutkan.</p>
+            <button class="auth-submit" type="submit">Buat akun dengan Google</button>
+            <button type="button" class="checkout-back" id="googleCancel">Kembali</button>
+          </form>
+          <div id="authFeedback" role="alert"></div>
         </div>
 
         <div id="customer_dashboard_panel" style="display:none;">
@@ -1655,7 +1760,7 @@
               <div class="alert alert-warning small d-flex flex-wrap justify-content-between align-items-center gap-2">
                 <span>Isi saldo wallet dengan invoice Tripay, lalu tekan sync jika saldo belum otomatis masuk.</span>
                 <span class="d-flex gap-2">
-                  <button class="btn btn-sm btn-warning fw-bold" onclick="createWalletOpenPayment()">Buat Deposit</button>
+                  <button class="btn btn-sm btn-warning fw-bold" data-needs-checkout disabled onclick="createWalletOpenPayment()">Buat Deposit</button>
                   <button class="btn btn-sm btn-outline-light" onclick="syncWalletOpenPayment()">Sync Saldo</button>
                 </span>
               </div>
@@ -1687,9 +1792,9 @@
 
 
 <!-- ===== SCRIPTS ===== -->
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="/web/js/topup.js?v=33"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script defer src="/web/js/topup.js?v=41"></script>
 
 <script>
 /* ===================================================
@@ -1697,43 +1802,6 @@
    (Mengganti / menyambungkan fungsi UI dari index.html
     agar tetap sinkron dengan topup.js)
    =================================================== */
-
-// --- showHome: dipanggil topup.js saat kembali ke beranda ---
-function showHome() {
-  document.getElementById("order-view").style.display = "none";
-  document.getElementById("order-view").classList.remove("active");
-  document.getElementById("home-view").style.display = "block";
-  document.getElementById("home-view").classList.add("active");
-  if (typeof window.resetCheckoutState === 'function') window.resetCheckoutState();
-  setActiveNavSection('home');
-  window.scrollTo(0, 0);
-}
-
-// --- openGameOrder mengganti tampilan home->order; dipanggil dari renderGameList() di topup.js ---
-// topup.js sudah handle semuanya (game-title, game-image, dynamic-input-container, dll)
-// Kita hanya perlu update breadcrumb dan pastikan page switch berjalan
-
-// Override showHome agar breadcrumb juga diupdate
-const _origShowHome = window.showHome;
-// (tidak diperlukan override tambahan karena topup.js sudah memanipulasi
-//  home-view dan order-view lewat style.display)
-
-// Patch openGameOrder agar breadcrumb ikut update setelah dipanggil topup.js
-document.addEventListener('DOMContentLoaded', () => {
-  // Patch: setelah topup.js selesai define openGameOrder, kita wrap
-  if (typeof window.openGameOrder === 'function') {
-    const _origOpenGameOrder = window.openGameOrder;
-    window.openGameOrder = function(provider) {
-      _origOpenGameOrder(provider);
-      // Update breadcrumb
-      const bc = document.getElementById('breadcrumb-game');
-      if (bc) bc.textContent = provider;
-      // Pastikan class page ikut terupdate
-      document.getElementById("home-view").classList.remove("active");
-      document.getElementById("order-view").classList.add("active");
-    };
-  }
-});
 
 // --- Page switcher helpers ---
 function setActiveNavSection(id) {
@@ -1808,10 +1876,12 @@ function scrollToSection(id) {
 }
 
 function toggleMobileNav() {
-  document.getElementById('mobileNav').classList.toggle('open');
+  const open = document.getElementById('mobileNav').classList.toggle('open');
+  document.getElementById('hamburger').setAttribute('aria-expanded', String(open));
 }
 function closeMobileNav() {
   document.getElementById('mobileNav').classList.remove('open');
+  document.getElementById('hamburger').setAttribute('aria-expanded', 'false');
 }
 
 // --- Scroll behaviors ---
@@ -1821,7 +1891,9 @@ window.addEventListener('scroll', () => {
   if (y > 20) navbar.classList.add('scrolled');
   else navbar.classList.remove('scrolled');
   const btn = document.getElementById('scrollTop');
-  if (y > 400) btn.classList.add('show');
+  const footer = document.getElementById('footer');
+  const footerVisible = footer.offsetHeight && footer.getBoundingClientRect().top < window.innerHeight;
+  if (y > 400 && !footerVisible) btn.classList.add('show');
   else btn.classList.remove('show');
 
   if (document.getElementById('home-view')?.style.display !== 'none') {
@@ -1875,11 +1947,9 @@ async function showPromoWelcomePopup() {
     const homeView = document.getElementById('home-view');
     if (homeView && homeView.style.display === 'none') return;
 
-    const res = await fetch('/api/promos/active');
-    if (!res.ok) return;
-
-    const data = await res.json();
-    const promos = Array.isArray(data?.promos) ? data.promos : [];
+    await initialPromos;
+    if (homeView?.style.display === 'none' || document.querySelector('.modal.show') || Swal.isVisible()) return;
+    const promos = activePromos;
     if (!promos.length) return;
 
     const escapeHtml = (value) => String(value || '')
@@ -1910,12 +1980,12 @@ async function showPromoWelcomePopup() {
       const safeTitle = escapeHtml(promo.title || `Promo ${idx + 1}`);
       const safeDesc = escapeHtml(promo.description || 'Promo terbatas untuk kamu, cek sekarang.');
       const safeBadge = escapeHtml(promo.badge || 'Promo');
-      const safeImage = safeMediaUrl(promo.image_url);
+      const safeImage = escapeHtml(safeMediaUrl(promo.card_image_url || promo.image_url));
       const imageSection = safeImage
-        ? `<img src="${safeImage}" alt="${safeTitle}" style="width:100%;max-height:110px;object-fit:cover;border-radius:10px;border:1px solid rgba(193,155,50,0.25);margin-bottom:8px;" />`
+        ? `<img width="360" height="110" decoding="async" loading="${idx ? 'lazy' : 'eager'}" src="${safeImage}" alt="${safeTitle}" style="width:100%;max-height:110px;object-fit:cover;border-radius:10px;border:1px solid rgba(193,155,50,0.25);margin-bottom:8px;" />`
         : '';
 
-      return `<div class="promo-slide" data-index="${idx}" style="display:${idx === 0 ? 'block' : 'none'};text-align:left;padding:12px;border:1px solid rgba(193,155,50,0.22);border-radius:12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">${imageSection}<div style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(235,193,102,0.18);color:#EBC166;font-size:11px;font-weight:700;margin-bottom:6px;">${safeBadge}</div><div style="font-size:15px;font-weight:700;color:#f6f7fb;line-height:1.35;">${safeTitle}</div><div style="font-size:12px;color:#c6ceda;line-height:1.55;margin-top:4px;">${safeDesc}</div></div>`;
+      return `<div class="promo-slide" data-index="${idx}" style="display:${idx === 0 ? 'block' : 'none'};text-align:left;padding:12px;border:1px solid rgba(193,155,50,0.22);border-radius:12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">${imageSection}<div style="display:inline-block;padding:3px 10px;border-radius:999px;background:rgba(235,193,102,0.18);color:#EBC166;font-size:11px;font-weight:700;margin-bottom:6px;">${safeBadge}</div>${singleMode ? '' : `<div style="font-size:15px;font-weight:700;color:#f6f7fb;line-height:1.35;">${safeTitle}</div>`}<div style="font-size:12px;color:#c6ceda;line-height:1.55;margin-top:4px;">${safeDesc}</div></div>`;
     }).join('');
 
     const dotsHtml = popupPromos.map((_, idx) =>
@@ -1923,7 +1993,7 @@ async function showPromoWelcomePopup() {
     ).join('');
 
     const sliderNavHtml = popupPromos.length > 1
-      ? `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px;"><button type="button" id="promoSlidePrev" class="btn btn-sm btn-outline-warning">Sebelumnya</button><div id="promoSlideDots" style="display:flex;align-items:center;gap:7px;">${dotsHtml}</div><button type="button" id="promoSlideNext" class="btn btn-sm btn-outline-warning">Berikutnya</button></div>`
+      ? `<div class="promo-navigation"><button type="button" id="promoSlidePrev" class="btn btn-sm btn-outline-warning">Sebelumnya</button><div id="promoSlideDots">${dotsHtml}</div><button type="button" id="promoSlideNext" class="btn btn-sm btn-outline-warning">Berikutnya</button></div>`
       : '';
 
     const result = await Swal.fire({
@@ -2001,19 +2071,6 @@ document.addEventListener('DOMContentLoaded', () => {
     showPromoWelcomePopup();
   }, 600);
 
-  // Setelah topup.js didefinisikan, re-patch openGameOrder
-  setTimeout(() => {
-    if (typeof window.openGameOrder === 'function') {
-      const _orig = window.openGameOrder;
-      window.openGameOrder = function(provider) {
-        _orig(provider);
-        const bc = document.getElementById('breadcrumb-game');
-        if (bc) bc.textContent = provider;
-        document.getElementById("home-view").classList.remove("active");
-        document.getElementById("order-view").classList.add("active");
-      };
-    }
-  }, 100);
 });
 </script>
 </body>

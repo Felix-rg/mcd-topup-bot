@@ -1,3 +1,4 @@
+import asyncio
 import csv
 import io
 import json
@@ -6,15 +7,16 @@ from enum import Enum
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Annotated, Any, Dict, Optional, Union
+from typing import Annotated, Any, Dict, Literal, Optional, Union
 from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Request, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.engine import (
     MAX_DIGIFLAZZ_PREPAID_STATUS_LOOKUP_AGE_DAYS,
@@ -22,6 +24,8 @@ from app.engine import (
     claim_provider_status_reconciliation,
     release_provider_status_reconciliation,
 )
+from app.services import finance, catalog_automation, catalog_routing
+from app.services.catalog_rules import Policy
 from app.security import create_access_token, decode_access_token, verify_password
 from app.services.digiflazz_service import (
     DIGIFLAZZ_OUTCOME_DEFINITIVE_FAILURE,
@@ -59,8 +63,10 @@ from app.services.catalog_sync_service import (
     provider_candidates_for_logical_product,
 )
 from app.services.product_utils import normalized_category_name, normalized_provider_name
+from app.services.media import MAX_BYTES, save_image
 from app.services.order_service import calculate_admin_fee
 from app.services.tripay_service import (
+    paid_total,
     calculate_fee,
     check_transaction_status,
     get_ewallet_detail,
@@ -170,6 +176,8 @@ class AdminUpdateRequest(BaseModel):
 
 
 class SiteSettingsUpdateRequest(BaseModel):
+    operator_info: Optional[str] = Field(None, max_length=600)
+    support_email: Optional[str] = Field(None, max_length=254)
     site_name: Optional[str] = None
     logo_url: Optional[str] = None
     footer_text: Optional[str] = None
@@ -1256,12 +1264,12 @@ def _promo_runtime_meta(
     }
 
 
-def _timestamp_from_unix(value: Any) -> Optional[str]:
+def _timestamp_from_unix(value: Any) -> Optional[datetime]:
     try:
         numeric = int(value or 0)
         if numeric <= 0:
             return None
-        return datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
+        return datetime.fromtimestamp(numeric, tz=timezone.utc).replace(tzinfo=None)
     except (TypeError, ValueError, OSError):
         return None
 
@@ -1817,14 +1825,20 @@ async def _wallet_add_entry(
     )
 
 
-def _date_bound(value: Optional[str], *, end_of_day: bool = False) -> Optional[str]:
+def _date_bound(value: Optional[str], *, end_of_day: bool = False) -> Optional[datetime]:
+    """Report filters use Jakarta calendar days. Stored order timestamps are UTC."""
     cleaned = _clean_text(value)
     if not cleaned:
         return None
-    normalized = cleaned.replace("T", " ")
-    if len(normalized) == 10 and normalized.count("-") == 2:
-        return f"{normalized} {'23:59:59' if end_of_day else '00:00:00'}"
-    return normalized
+    try:
+        parsed = datetime.fromisoformat(cleaned)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=APP_TIMEZONE)
+        if len(cleaned) == 10 and end_of_day:
+            parsed += timedelta(days=1, microseconds=-1)
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None)
+    except (ValueError, OverflowError):
+        raise HTTPException(400, detail="Tanggal laporan tidak valid") from None
 
 
 def _order_select_sql() -> str:
@@ -1841,8 +1855,8 @@ def _order_select_sql() -> str:
             t.sn,
             t.note,
             t.created_at,
-            COALESCE(t.price, p.price, 0),
-            COALESCE(t.product_cost, p.cost_price, 0),
+            COALESCE(t.price, t.amount - COALESCE(t.payment_fee, 0), 0),
+            COALESCE(t.product_cost, 0),
             COALESCE(t.payment_fee, 0),
             t.promo_code,
             t.payment_method,
@@ -1867,8 +1881,10 @@ def _order_select_sql() -> str:
             t.provider_price,
             t.provider_selling_price,
             t.provider_last_balance,
-            t.provider_payload
+            t.provider_payload, t.tripay_payload, fq.merchant_fee, fs.fee
         FROM topup t
+        LEFT JOIN finance_quotes fq ON fq.order_id=t.id
+        LEFT JOIN finance_settlements fs ON fs.order_id=t.id
         LEFT JOIN products p ON p.sku = t.nominal
     """
 
@@ -1929,8 +1945,19 @@ def _order_dict(row: tuple[Any, ...]) -> Dict[str, Any]:
     product_cost = _float_value(row[12])
     payment_status = row[6] or ""
     topup_status = row[7] or ""
-    estimated_profit = amount - product_cost if payment_status == "PAID" else 0.0
-    realized_profit = amount - product_cost if payment_status == "PAID" and topup_status == "SUCCESS" else 0.0
+    merchant_fee = 0
+    if len(row) > 40 and row[15] not in ("WALLET", "FREE_PROMO"):
+        merchant_fee = row[40] if row[40] is not None else finance.invoice_fee(row[38],row[39] or 0)
+    if topup_status=="SUCCESS" and _float_value(row[34])>0:
+        product_cost = _float_value(row[34])
+    contribution = _float_value(row[11]) - product_cost - float(merchant_fee)
+    estimated_profit = contribution if payment_status == "PAID" and row[19]!="REFUNDED" else 0.0
+    refunded = payment_status == "REFUNDED" or row[19] == "REFUNDED"
+    realized_profit = 0.0
+    if payment_status == "PAID" or refunded:
+        realized_profit = -float(merchant_fee)
+        if topup_status == "SUCCESS":
+            realized_profit += (0 if refunded else _float_value(row[11])) - product_cost
 
     return {
         "id": row[0],
@@ -2016,7 +2043,14 @@ async def _fetch_order_detail(order_id: str) -> Optional[Dict[str, Any]]:
     )
     if not rows:
         return None
-    return _order_dict(rows[0])
+    order = _order_dict(rows[0])
+    if catalog_routing.managed(order["nominal"]):
+        routes = await db_query("""
+            SELECT source_sku, seller, max_cost, locked_at FROM catalog_order_routes WHERE order_id=:id
+        """, {"id": order_id})
+        if routes:
+            order["catalog_route"] = dict(zip(("source_sku", "seller", "max_cost", "locked_at"), routes[0]))
+    return order
 
 
 def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
@@ -2043,21 +2077,25 @@ def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
         topup_status = order["topup_status"]
         status_counts[payment_status or "UNKNOWN"] = status_counts.get(payment_status or "UNKNOWN", 0) + 1
 
-        if payment_status == "PAID":
+        refunded = payment_status == "REFUNDED" or order.get("refund_status") == "REFUNDED"
+        paid = payment_status == "PAID" and not refunded
+        sale = order["price"] if paid and topup_status == "SUCCESS" else 0
+        summary["revenue"] += sale
+        summary["realized_profit"] += order["realized_profit"]
+        if paid:
             summary["paid_orders"] += 1
-            summary["revenue"] += order["amount"]
             summary["payment_fee"] += order["payment_fee"]
             summary["estimated_profit"] += order["estimated_profit"]
-        if payment_status == "REFUNDED":
+        if refunded:
             summary["refunded_orders"] += 1
-            summary["refund_amount"] += order["amount"]
+            summary["refund_amount"] += order["price"]
 
         if topup_status == "SUCCESS":
-            summary["success_orders"] += 1
-            if payment_status == "PAID":
-                summary["success_revenue"] += order["amount"]
+            if paid:
+                summary["success_orders"] += 1
+                summary["success_revenue"] += sale
+            if paid or refunded:
                 summary["product_cost"] += order["product_cost"]
-                summary["realized_profit"] += order["realized_profit"]
         elif topup_status == "FAILED":
             summary["failed_orders"] += 1
         else:
@@ -2076,9 +2114,8 @@ def _finance_summary(orders: list[Dict[str, Any]]) -> Dict[str, Any]:
             },
         )
         product["orders"] += 1
-        if payment_status == "PAID":
-            product["revenue"] += order["amount"]
-            product["profit"] += order["realized_profit"]
+        product["revenue"] += sale
+        product["profit"] += order["realized_profit"]
 
     for key, value in list(summary.items()):
         if isinstance(value, float):
@@ -2203,7 +2240,26 @@ async def get_admin_roles(_: Dict[str, Any] = Depends(_require_permission("admin
 @router.get("/api/provider-status")
 async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("api:monitor"))) -> Dict[str, Any]:
     runtime_settings = await get_provider_runtime_settings()
+    from app.services import dana_qris
     provider_payload = build_provider_admin_payload(runtime_settings)
+    from app.core import connections
+    provider_payload["connection_state"] = connections.status(settings)
+    if _.get("role") == "owner":
+        from app.services.provider_profiles import public_profiles
+        provider_payload["connection_state"]["profiles"] = public_profiles(connections.state)
+    provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
+    try:
+        backup_at = connections.receipt().read_text().strip()
+        datetime.fromisoformat(backup_at)
+    except (OSError, ValueError):
+        backup_at = None
+    provider_payload["checks"] = {
+        "backup_at":backup_at,
+        "catalog_enabled":settings.digiflazz_catalog_price_list_enabled,
+        "send":settings.digiflazz_transaction_send_enabled,
+        "poll":settings.digiflazz_transaction_status_enabled,
+        "limited":bool(settings.checkout_allowed_ips),
+    }
     payment_rows = await db_query(
         "SELECT COALESCE(payment_status, 'UNKNOWN'), COUNT(*) FROM topup GROUP BY COALESCE(payment_status, 'UNKNOWN')"
     )
@@ -2240,17 +2296,26 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
 
     app_base_url = settings.app_base_url.rstrip("/")
     balance_allowed = await digiflazz_operation_allowed(DIGIFLAZZ_CAPABILITY_BALANCE_WATCH)
-    balance_response = (
-        await get_digiflazz_balance()
-        if balance_allowed
-        else {"data": {"message": "Pemeriksaan saldo Digiflazz belum diizinkan"}}
-    )
+    try:
+        balance_response = await get_digiflazz_balance() if balance_allowed else {}
+    except Exception:
+        balance_response = {}
     balance_data = balance_response.get("data") if isinstance(balance_response, dict) else {}
     if not isinstance(balance_data, dict):
         balance_data = {}
-    channel_response = await get_payment_channels()
+    try:
+        channel_response = await get_payment_channels()
+    except Exception:
+        channel_response = {}
     channel_data = channel_response.get("data") if isinstance(channel_response, dict) else []
-    channel_count = len(channel_data) if isinstance(channel_data, list) else 0
+    if isinstance(channel_data, dict):
+        channel_data = channel_data.get("data") or channel_data.get("channels")
+    channel_ok = isinstance(channel_response, dict) and channel_response.get("success") is True and isinstance(channel_data, list)
+    channel_count = sum(1 for r in channel_data if isinstance(r, dict) and r.get("code")
+                        and str(r.get("active")).lower() in ("true","1","active","yes")
+                        and str(r.get("maintenance")).lower() not in ("true","1","yes","enabled","active")
+                        and str(r.get("status")).lower() not in ("maintenance","down","inactive","disabled","unavailable")) if channel_ok else 0
+    balance_ok = balance_allowed and bool(re.fullmatch(r"[0-9]+(?:[.][0-9]+)?", str(balance_data.get("deposit"))))
     low_balance_threshold = _float_value(runtime_settings.get("digiflazz_low_balance_threshold") or 50000)
     digiflazz_deposit = _float_value(balance_data.get("deposit"))
     last_product_sync_rows = await db_query(
@@ -2271,14 +2336,16 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
         "callback_url": f"{app_base_url}/callback",
         "provider_live": {
             "digiflazz_balance": {
-                "deposit": digiflazz_deposit,
-                "message": balance_data.get("message") or "",
-                "low_balance": bool(digiflazz_deposit and digiflazz_deposit < low_balance_threshold),
+                "deposit": digiflazz_deposit if balance_ok else None,
+                "verified": balance_ok,
+                "message": "Saldo buyer terbaca" if balance_ok else ("Periksa kredensial dan koneksi" if balance_allowed else "Izin baca saldo belum aktif"),
+                "low_balance": balance_ok and (digiflazz_deposit == 0 or digiflazz_deposit < low_balance_threshold),
                 "threshold": low_balance_threshold,
             },
             "tripay_channels": {
                 "count": channel_count,
-                "message": channel_response.get("message") if isinstance(channel_response, dict) else "",
+                "verified": channel_ok,
+                "message": "Metode aktif terbaca" if channel_count else ("Belum ada metode aktif" if channel_ok else "Belum terbaca. Periksa akun merchant"),
             },
             "digiflazz_product_sync": last_product_sync,
         },
@@ -2534,12 +2601,14 @@ async def delete_admin_account(
 
 @router.get("/api/site-settings")
 async def get_site_settings(_: Dict[str, Any] = Depends(_require_permission("settings:manage"))) -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
         "logo_url": settings_map.get("logo_url") or "",
         "footer_text": settings_map.get("footer_text") or "",
+        "operator_info": settings_map.get("operator_info") or "",
+        "support_email": settings_map.get("support_email") or settings.support_email or "",
     }
 
 
@@ -2548,27 +2617,52 @@ async def update_site_settings(
     payload: SiteSettingsUpdateRequest,
     admin: Dict[str, Any] = Depends(_require_permission("settings:manage")),
 ) -> Dict[str, Any]:
-    values = {
-        "site_name": payload.site_name,
-        "logo_url": payload.logo_url,
-        "footer_text": payload.footer_text,
-    }
-    for key, raw_value in values.items():
-        if raw_value is None:
-            continue
-        value = raw_value.strip()
-        await db_execute(
-            """
-            INSERT INTO site_settings (key, value, updated_by)
-            VALUES (:key, :value, :updated_by)
-            ON CONFLICT(key) DO UPDATE SET
-                value = EXCLUDED.value,
-                updated_by = EXCLUDED.updated_by,
-                updated_at = CURRENT_TIMESTAMP
-            """,
-            {"key": key, "value": value, "updated_by": admin["username"]},
-        )
+    if payload.support_email and not re.fullmatch(r"[^@\s?&#:]+@[^@\s?&#:]+\.[^@\s?&#:]+", payload.support_email.strip()):
+        raise HTTPException(status_code=422, detail="Periksa email bantuan.")
+    await save_site_values(payload.model_dump(), admin)
     return {"success": True, "message": "Pengaturan website berhasil diperbarui"}
+
+
+async def save_site_values(values, admin):
+    async with db_transaction() as connection:
+        for key, raw_value in values.items():
+            if raw_value is None:
+                continue
+            value = raw_value.strip()
+            await db_execute(
+                """
+                INSERT INTO site_settings (key, value, updated_by)
+                VALUES (:key, :value, :updated_by)
+                ON CONFLICT(key) DO UPDATE SET
+                    value = EXCLUDED.value,
+                    updated_by = EXCLUDED.updated_by,
+                    updated_at = CURRENT_TIMESTAMP
+                """,
+                {"key": key, "value": value, "updated_by": admin["username"]},
+                connection=connection,
+            )
+
+
+class InformationEdit(BaseModel):
+    body: str = Field(min_length=1, max_length=30000)
+
+
+@router.get("/api/information")
+async def list_information(_: Dict[str, Any] = Depends(_require_permission("settings:manage"))):
+    return await read_information()
+
+
+@router.put("/api/information/{slug}")
+async def edit_information(
+    slug: str, payload: InformationEdit,
+    admin: Dict[str, Any] = Depends(_require_permission("settings:manage")),
+):
+    if slug not in PAGES:
+        raise HTTPException(status_code=404, detail="Halaman tidak ditemukan")
+    if not payload.body.strip():
+        raise HTTPException(status_code=422, detail="Isi halaman tidak boleh kosong.")
+    await save_site_values({"info:" + slug: payload.body}, admin)
+    return (await read_information())[slug]
 
 
 @router.post("/upload-image")
@@ -2577,23 +2671,9 @@ async def upload_image(
     folder: str = Form(default="logos"),
     _: Dict[str, Any] = Depends(_require_permission("settings:manage")),
 ) -> Dict[str, Any]:
-    allowed_folders = {"logos", "content", "promos", "products"}
-    folder_name = folder if folder in allowed_folders else "logos"
-    suffix = Path(file.filename or "").suffix.lower()
-    if suffix not in {".jpg", ".jpeg", ".png", ".webp", ".gif"}:
-        raise HTTPException(status_code=400, detail="Format file tidak didukung")
-
-    content = await file.read()
-    max_size_bytes = 5 * 1024 * 1024
-    if len(content) > max_size_bytes:
-        raise HTTPException(status_code=400, detail="Ukuran file maksimal 5MB")
-
-    upload_dir = Path("web") / "uploads" / "admin" / folder_name
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    filename = f"{uuid4().hex}{suffix}"
-    file_path = upload_dir / filename
-    file_path.write_bytes(content)
-    return {"url": _build_static_url(str(file_path))}
+    content = await file.read(MAX_BYTES + 1)
+    url = await asyncio.to_thread(save_image, folder, Path(file.filename or "").suffix.lower(), content)
+    return {"url": url}
 
 
 def _page_dict(row: tuple[Any, ...]) -> Dict[str, Any]:
@@ -2783,6 +2863,37 @@ async def admin_login(payload: AdminLoginRequest) -> Dict[str, Any]:
     }
 
 
+class AutoCatalogChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["policy", "activate", "pause", "block", "separate", "approve_price", "reset",
+                    "sync_on", "sync_off", "publish_on", "publish_off", "sales_on", "sales_off", "approve_new"]
+    revision: int = Field(ge=0)
+    policy: Optional[Policy] = None
+    key: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+@router.get("/api/catalog/auto")
+async def auto_catalog_status(
+    status: Literal["", "pending", "selected", "reserve", "excluded", "blocked", "review"] = "",
+    q: str = Query(default="", max_length=150), page: int = Query(default=1, ge=1, le=100_000),
+    _: Dict[str, Any] = Depends(_require_permission("catalog:preview")),
+):
+    return await catalog_automation.overview(status, q, page)
+
+
+@router.post("/api/catalog/auto/refresh")
+async def auto_catalog_refresh(admin: Dict[str, Any] = Depends(_require_catalog_apply)):
+    return await catalog_automation.refresh(str(admin.get("username") or admin["sub"]))
+
+
+@router.post("/api/catalog/auto/change")
+async def auto_catalog_change(payload: AutoCatalogChange, admin: Dict[str, Any] = Depends(_require_catalog_apply)):
+    return await catalog_automation.change(
+        payload.action, str(admin.get("username") or admin["sub"]), payload.revision,
+        key=payload.key, policy=payload.policy,
+    )
+
+
 @router.get("/api/catalog/status")
 async def get_catalog_status(_: Dict[str, Any] = Depends(_require_permission("catalog:preview"))) -> Dict[str, Any]:
     try:
@@ -2957,7 +3068,9 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
                 SELECT COUNT(*)
                 FROM topup t
                 WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
-            ) AS success_count
+            ) AS success_count,
+            NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
+                        AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         FROM products p
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.name
         """
@@ -2996,11 +3109,18 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
             provider_description,
             order_count,
             success_count,
+            listing_valid,
         ) = row
+        managed = catalog_routing.managed(sku)
+        visible = bool(active and listing_valid) and (
+            not managed or catalog_routing.open_for_sale(start_cut_off, end_cut_off)
+        )
         cat_name = category or "Lainnya"
         provider_name = provider or "Lainnya"
         grouped.setdefault(cat_name, {}).setdefault(provider_name, []).append(
             {
+                "catalog_managed": managed,
+                "storefront_visible": visible,
                 "sku": sku,
                 "provider": provider_name,
                 "name": name,
@@ -3039,27 +3159,53 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
     return grouped
 
 
+async def _has_catalog_bridge() -> bool:
+    """Keep admin edits compatible with both the legacy DB and migrated catalog."""
+    if settings.database_url.startswith("sqlite"):
+        return bool(await db_query("SELECT 1 FROM pragma_table_info('products') WHERE name='store_enabled'"))
+    return bool(await db_query("""
+        SELECT 1 FROM information_schema.columns
+        WHERE table_schema=current_schema() AND table_name='products' AND column_name='store_enabled'
+    """))
+
+
+def _check_live_product(sku: str, active: int, cost: Optional[float], price: float) -> None:
+    if settings.is_production and active:
+        if not sku or sku.casefold() in {"ml_10k", "ff_12k", "pubg_20k"}:
+            raise HTTPException(400, "Gunakan SKU aktual dari pemasok, bukan produk contoh")
+        if not cost or cost <= 0 or price <= cost or not float(price).is_integer():
+            raise HTTPException(400, "Lengkapi modal dan harga jual dalam rupiah. Harga jual harus melebihi modal.")
+
+
 @router.post("/api/products")
 async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
     provider = payload.provider.strip()
     name = payload.name.strip()
     sku = (payload.sku or f"{provider}-{name}").strip()
+    catalog_routing.require_manual(sku)
     cost_price = payload.cost_price if payload.cost_price is not None else payload.cost
     price = payload.price
     category = payload.category.strip() or "Lainnya"
     active = payload.active
 
+    if settings.is_production and not payload.sku:
+        raise HTTPException(400, "Masukkan SKU dari pemasok")
+    _check_live_product(sku, active, cost_price, price)
+    bridge = await _has_catalog_bridge()
+    cols = ", catalog_product_id, logical_key, logical_key_version, store_enabled" if bridge else ""
+    params = ", :catalog_id, :legacy_key, 'legacy-sku-v1', :active" if bridge else ""
+    mirror = ", store_enabled=EXCLUDED.active" if bridge else ""
     await db_execute(
-        """
+        f"""
         INSERT INTO products (
             sku, provider, name, cost_price, price, active, category,
             description, image_url, logo_url, promo_title, promo_text,
-            promo_badge, promo_url, display_order
+            promo_badge, promo_url, display_order{cols}
         )
         VALUES (
             :sku, :provider, :name, :cost_price, :price, :active, :category,
             :description, :image_url, :logo_url, :promo_title, :promo_text,
-            :promo_badge, :promo_url, :display_order
+            :promo_badge, :promo_url, :display_order{params}
         )
         ON CONFLICT(sku) DO UPDATE SET
             provider = EXCLUDED.provider,
@@ -3075,10 +3221,12 @@ async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depe
             promo_text = EXCLUDED.promo_text,
             promo_badge = EXCLUDED.promo_badge,
             promo_url = EXCLUDED.promo_url,
-            display_order = EXCLUDED.display_order
+            display_order = EXCLUDED.display_order{mirror}
         """,
         {
             "sku": sku,
+            "catalog_id": str(uuid4()),
+            "legacy_key": f"legacy-sku:{sku.casefold()}",
             "provider": provider,
             "name": name,
             "cost_price": cost_price,
@@ -3100,6 +3248,7 @@ async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depe
 
 @router.put("/api/products/{sku}")
 async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
+    catalog_routing.require_manual(sku)
     cost_price = payload.cost_price if payload.cost_price is not None else payload.cost
     price = payload.price
 
@@ -3131,6 +3280,8 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
         values["category"] = _clean_text(payload.category) or "Lainnya"
     if payload.active is not None:
         updates.append("active=:active")
+        if await _has_catalog_bridge():
+            updates.append("store_enabled=:active")
         values["active"] = payload.active
     for field in [
         "description",
@@ -3152,13 +3303,15 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
         raise HTTPException(status_code=400, detail="Tidak ada data yang diperbarui")
 
     existing_price_rows = await db_query(
-        "SELECT cost_price, price FROM products WHERE sku=:sku",
+        "SELECT cost_price, price, active FROM products WHERE sku=:sku",
         {"sku": sku},
     )
     if not existing_price_rows:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
     effective_cost = _float_value(values.get("cost_price", existing_price_rows[0][0]))
     effective_price = _float_value(values.get("price", existing_price_rows[0][1]))
+    if settings.is_production:
+        _check_live_product(sku, values.get("active", existing_price_rows[0][2]), effective_cost, effective_price)
     if effective_price < effective_cost:
         raise HTTPException(status_code=400, detail="Harga jual tidak boleh lebih rendah dari harga modal")
 
@@ -3168,17 +3321,22 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
 
 @router.put("/api/products/{sku}/toggle")
 async def toggle_product(sku: str, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
-    row = await db_query("SELECT active FROM products WHERE sku=:sku", {"sku": sku})
+    catalog_routing.require_manual(sku)
+    row = await db_query("SELECT active, cost_price, price FROM products WHERE sku=:sku", {"sku": sku})
     if not row:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
 
     new_active = 0 if bool(row[0][0]) else 1
-    await db_execute("UPDATE products SET active=:active WHERE sku=:sku", {"active": new_active, "sku": sku})
+    if settings.is_production:
+        _check_live_product(sku, new_active, row[0][1], row[0][2])
+    mirror = ", store_enabled=:active" if await _has_catalog_bridge() else ""
+    await db_execute(f"UPDATE products SET active=:active{mirror} WHERE sku=:sku", {"active": new_active, "sku": sku})
     return {"success": True, "active": bool(new_active)}
 
 
 @router.delete("/api/products/{sku}")
 async def delete_product(sku: str, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
+    catalog_routing.require_manual(sku)
     await db_execute("DELETE FROM products WHERE sku=:sku", {"sku": sku})
     return {"success": True, "message": "Produk berhasil dihapus"}
 
@@ -3221,6 +3379,8 @@ async def sync_order_tripay(
         raise HTTPException(status_code=404, detail="Order tidak ditemukan")
     if str(before.get("topup_status") or "").upper() in {"SUCCESS", "FAILED"}:
         raise HTTPException(status_code=409, detail="Order terminal tidak dapat disinkronkan ulang ke Tripay")
+    if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":order_id}):
+        raise HTTPException(409, "Pesanan DANA diperiksa oleh rekonsiliasi otomatis")
     reference = before.get("payment_reference")
     if not reference:
         raise HTTPException(status_code=400, detail="Order belum memiliki reference Tripay")
@@ -3231,7 +3391,15 @@ async def sync_order_tripay(
     tripay_data = response.get("data") if isinstance(response, dict) else {}
     if not isinstance(tripay_data, dict):
         tripay_data = {}
-    status = str(tripay_data.get("status") or before.get("payment_status") or "").upper()
+    if not isinstance(response, dict) or not response.get("success") or not tripay_data:
+        raise HTTPException(status_code=502, detail="Status Tripay belum dapat dikonfirmasi")
+    status = str(tripay_data.get("status") or "").upper()
+    if status not in {"PAID", "UNPAID", "EXPIRED", "FAILED"} or before.get("payment_status") != "UNPAID":
+        raise HTTPException(status_code=409, detail="Perubahan status pembayaran tidak diizinkan")
+    if tripay_data.get("reference") != reference or tripay_data.get("merchant_ref") != order_id:
+        raise HTTPException(status_code=409, detail="Referensi Tripay tidak sesuai")
+    if status == "PAID" and paid_total(tripay_data) != before.get("amount"):
+        raise HTTPException(status_code=409, detail="Nominal Tripay tidak sesuai")
     expired_value = tripay_data.get("expired_time") or tripay_data.get("expired_at")
     values = {
         "id": order_id,
@@ -3265,7 +3433,7 @@ async def sync_order_tripay(
             END,
             tripay_payload=:tripay_payload,
             status_updated_at=CURRENT_TIMESTAMP
-        WHERE id=:id
+        WHERE id=:id AND payment_status='UNPAID' AND payment_reference=:payment_reference
           AND COALESCE(topup_status, '') NOT IN ('SUCCESS', 'FAILED')
         """,
         values,
@@ -3273,6 +3441,10 @@ async def sync_order_tripay(
     after = await _fetch_order_detail(order_id)
     if not updated:
         raise HTTPException(status_code=409, detail="Order berubah menjadi terminal saat sinkronisasi Tripay")
+    if status == "PAID":
+        await finalize_order_promotions(order_id)
+    elif status in {"EXPIRED", "FAILED"}:
+        await release_order_promotions(order_id)
     await _write_audit_log(admin, action="order.sync_tripay", entity_type="topup", entity_id=order_id, before=before, after={"order": after, "tripay": response})
     return {"success": True, "order": after, "tripay": response}
 
@@ -3317,7 +3489,9 @@ async def sync_order_provider(
         if str(before.get("order_type") or "PREPAID").upper() == "POSTPAID":
             response = await cek_status_postpaid(before["nominal"], before["target_id"], order_id)
         else:
-            response = await cek_status_digiflazz(before["nominal"], before["target_id"], order_id)
+            response = await catalog_routing.check_status(
+                cek_status_digiflazz, order_id, before["nominal"], before["target_id"],
+            )
     except Exception:
         await release_provider_status_reconciliation(order_id, lease_id)
         raise
@@ -3462,7 +3636,9 @@ async def retry_order(
             if order_type == "POSTPAID":
                 provider_response = await cek_status_postpaid(provider_rows[0][2], provider_rows[0][3], order_id)
             else:
-                provider_response = await cek_status_digiflazz(provider_rows[0][2], provider_rows[0][3], order_id)
+                provider_response = await catalog_routing.check_status(
+                    cek_status_digiflazz, order_id, provider_rows[0][2], provider_rows[0][3],
+                )
         except Exception:
             await release_provider_status_reconciliation(order_id, lease_id)
             raise
@@ -4296,6 +4472,8 @@ async def bulk_markup(payload: BulkMarkupRequest, _: Dict[str, Any] = Depends(_r
 
     updated = 0
     for sku, cost_price, current_price in rows:
+        if catalog_routing.managed(sku):
+            continue
         cost = float(cost_price or 0)
         if cost <= 0:
             continue
@@ -5406,8 +5584,8 @@ async def simulate_promo(
         "exclusive": int(payload.exclusive or 0),
         "max_promotions_per_order": int(payload.max_promotions_per_order or 1),
         "priority": int(payload.priority or 0),
-        "starts_at": starts_at,
-        "ends_at": ends_at,
+        "starts_at": datetime.fromisoformat(starts_at) if starts_at else None,
+        "ends_at": datetime.fromisoformat(ends_at) if ends_at else None,
         "timezone": _clean_timezone(payload.timezone),
         "active_days": _clean_active_days(payload.active_days),
         "daily_start_time": daily_start,
@@ -5676,8 +5854,8 @@ async def create_promo(
         "exclusive": int(payload.exclusive or 0),
         "max_promotions_per_order": int(payload.max_promotions_per_order or 1),
         "priority": int(payload.priority or 0),
-        "starts_at": starts_at,
-        "ends_at": ends_at,
+        "starts_at": datetime.fromisoformat(starts_at) if starts_at else None,
+        "ends_at": datetime.fromisoformat(ends_at) if ends_at else None,
         "timezone": timezone_name,
         "active_days": json.dumps(active_days),
         "daily_start_time": daily_start,
@@ -6009,8 +6187,8 @@ async def update_promo(
         "exclusive": int(candidate.exclusive or 0),
         "max_promotions_per_order": int(candidate.max_promotions_per_order or 1),
         "priority": int(candidate.priority or 0),
-        "starts_at": starts_at,
-        "ends_at": ends_at,
+        "starts_at": datetime.fromisoformat(starts_at) if starts_at else None,
+        "ends_at": datetime.fromisoformat(ends_at) if ends_at else None,
         "timezone": timezone_name,
         "active_days": json.dumps(active_days),
         "daily_start_time": daily_start,
@@ -6023,8 +6201,8 @@ async def update_promo(
         "rules_version": rules_version,
         "legacy_compatible": legacy_compatible,
         "updated_by": actor,
-        "paused_at": datetime.now(timezone.utc).isoformat() if lifecycle_status == "paused" else None,
-        "ended_at": datetime.now(timezone.utc).isoformat() if lifecycle_status == "ended" else None,
+        "paused_at": datetime.now(timezone.utc).replace(tzinfo=None) if lifecycle_status == "paused" else None,
+        "ended_at": datetime.now(timezone.utc).replace(tzinfo=None) if lifecycle_status == "ended" else None,
     }
     assignments = [f"{key}=:{key}" for key in values if key != "promo_id"]
     async with db_transaction() as connection:
@@ -6097,3 +6275,53 @@ async def delete_promo(
             connection=connection,
         )
     return {"success": True, "archived": True, "message": "Promo diarsipkan; histori tetap tersimpan"}
+
+
+@router.get("/api/finance/tripay-rates")
+async def merchant_rates(_: dict = Depends(_require_catalog_apply),
+                         monitor: dict = Depends(_require_permission("api:monitor"))):
+    from app.services.payment_rates import tripay_channels
+    response = await get_payment_channels()
+    if not isinstance(response, dict) or response.get("success") is not True:
+        raise HTTPException(502, "Tripay belum merespons dengan sukses. Periksa API & pemasok.")
+    return {"rates": tripay_channels(response.get("data"))}
+
+
+@router.get("/api/finance/overview")
+async def finance_overview(
+    period: finance.Month | None = None, cash: int = Query(0, ge=0, le=10**12),
+    search: str = Query("", max_length=100), market: int = Query(0, ge=0, le=10**12),
+    sample: int = Query(10000, ge=1, le=10**12),
+    _: dict = Depends(_require_permission("finance:view")),
+):
+    return await finance.report(period or finance.month(), cash, search, market, sample)
+
+
+@router.post("/api/finance/preview")
+async def finance_preview(payload: finance.Change, _: dict = Depends(_require_catalog_apply)):
+    return await finance.preview(payload)
+
+
+@router.post("/api/finance/policy")
+async def finance_policy(payload: finance.Change, admin: dict = Depends(_require_catalog_apply)):
+    return await finance.configure(payload, admin.get("username") or admin["sub"])
+
+
+@router.post("/api/finance/settle")
+async def finance_settle(payload: finance.Settlement, admin: dict = Depends(_require_catalog_apply)):
+    return await finance.reconcile(payload, admin.get("username") or admin["sub"])
+
+
+@router.get("/api/finance/export")
+async def export_finance_month(period: finance.Month, _: dict = Depends(_require_permission("finance:view"))):
+    data = await finance.report(period)
+    return Response(content=await asyncio.to_thread(finance.workbook, data),
+                    media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="LIXAFA-{period}.xlsx"',
+                             "Cache-Control": "no-store"})
+
+
+@router.post("/api/connections")
+async def manage_connections(request: Request, admin: dict = Depends(_require_permission("api:monitor"))):
+    from app.services.connections import manage
+    return await manage(request, admin)

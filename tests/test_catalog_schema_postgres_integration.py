@@ -1385,3 +1385,23 @@ def test_postgresql_phase2_preview_review_apply_uses_fenced_lifecycle(
     importlib.reload(core_database)
     importlib.reload(legacy_database)
     importlib.reload(catalog_sync_service)
+
+
+def test_checkout_callback_worker_and_wallet_on_postgres(disposable_databases):
+    target = disposable_databases.create("checkout")
+    env = _RedactedEnvironment(os.environ)
+    env.update(
+        APP_ENV="test", DATABASE_URL=target.url.render_as_string(hide_password=False),
+        TRIPAY_PRIVATE_KEY="only-for-tests", DIGIFLAZZ_USERNAME="fixture", DIGIFLAZZ_API_KEY="fixture",
+        DIGIFLAZZ_TRANSACTION_SEND_ENABLED="true", DIGIFLAZZ_TRANSACTION_STATUS_ENABLED="true",
+        TRIPAY_BASE_URL="http://127.0.0.1:9", DIGIFLAZZ_BASE_URL="http://127.0.0.1:9",
+        PYTHONPATH=str(ROOT),
+    )
+    subprocess.run([sys.executable, str(ROOT / "tests" / "checkout_scenario.py")],
+                   cwd=ROOT, env=env, check=True, timeout=60)
+
+
+def test_auto_catalog_on_postgres(disposable_databases):
+    from auto_catalog_scenario import run_isolated
+    target = disposable_databases.create("auto")
+    run_isolated(target.url.render_as_string(hide_password=False))

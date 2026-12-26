@@ -532,29 +532,46 @@ function detailToMessage(detail) {
     return String(detail);
 }
 
+function adminNotice(value, status) {
+    const msg = typeof value === "string" ? value.trim() : "";
+    if (msg && !/<[!/?a-z]|&lt;|^[[{]/i.test(msg) && msg.length <= 480) return msg;
+    const hint = status === 429 ? "Tunggu sebentar sebelum mencoba lagi." :
+        status === 403 ? "Periksa sesi, izin akun dan alamat dashboard." :
+        "Muat ulang status sebelum mengulang tindakan. Jika berlanjut, periksa aplikasi dan tunnel.";
+    return "Respons tidak terbaca" + (status ? " (HTTP " + status + ")" : "") + ". " + hint;
+}
+
 async function api(url, options = {}) {
     const headers = { ...(options.headers || {}), token };
-    const res = await fetch(url, { ...options, headers });
-    const raw = await res.text();
+    let res, raw;
+    try {
+        res = await fetch(url, { ...options, headers });
+        raw = await res.text();
+    } catch {
+        throw new Error("Koneksi terputus. Muat ulang status sebelum mengulang tindakan.");
+    }
+    let unreadable = !raw && res.status !== 204;
     let data = {};
 
     if (raw) {
         try {
             data = JSON.parse(raw);
         } catch (error) {
-            data = { detail: raw };
+            unreadable = true;
+            data = { detail: `Respons server tidak terbaca (HTTP ${res.status}). Muat ulang untuk memeriksa hasilnya.` };
         }
     }
 
-    if (res.status === 401) {
+    if (!data || typeof data !== "object") unreadable = true;
+    if (res.status === 401 && !unreadable) {
         localStorage.removeItem("admin_token");
         localStorage.removeItem("admin_user");
         window.location.href = "/admin";
         throw new Error("Sesi admin habis. Silakan login ulang.");
     }
 
-    if (!res.ok) {
-        const requestError = new Error(detailToMessage(data.detail || data.error || data.message) || "Request gagal diproses.");
+    if (!res.ok || unreadable) {
+        const requestError = new Error(adminNotice(unreadable ? "" : detailToMessage(data.detail || data.error || data.message), res.status));
         requestError.status = res.status;
         requestError.data = data;
         throw requestError;
@@ -564,8 +581,7 @@ async function api(url, options = {}) {
 }
 
 function showError(error, fallback) {
-    console.error(fallback, error);
-    alert(error.message || fallback || "Terjadi kesalahan.");
+    alert(adminNotice(error.message || fallback, error.status));
 }
 
 function hasPermission(permission) {
@@ -579,6 +595,8 @@ function ensurePermission(permission) {
 }
 
 function setActiveMenu(menuId) {
+    byId("stats_cards")?.classList.toggle("workspace-hidden", menuId !== "nav-orders");
+    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos"].includes(menuId));
     document.querySelectorAll(".sidebar .nav-link, .offcanvas .nav-link").forEach((el) => {
         el.classList.remove("active");
     });
@@ -763,10 +781,11 @@ async function applyBranding() {
 
         document.querySelectorAll("[data-brand-logo]").forEach((node) => {
             node.innerHTML = "";
-            const logoUrl = safeMediaUrl(data.logo_url);
+            const logoUrl = safeMediaUrl(data.logo_url) || "/web/lixafa.webp";
             if (logoUrl) {
                 node.classList.add("has-image");
                 const img = document.createElement("img");
+                img.addEventListener("error", () => { img.src = "/web/lixafa.webp"; }, {once: true});
                 img.src = logoUrl;
                 img.alt = siteName;
                 node.appendChild(img);
@@ -900,6 +919,11 @@ function renderOrderDetail(order) {
         ["RC Provider", escapeHtml(order.provider_rc || "-")],
         ["Harga Provider", formatCurrency(order.provider_price || 0)],
         ["Saldo Provider", formatCurrency(order.provider_last_balance || 0)],
+        ...(order.catalog_route ? [
+            ["Pemasok", escapeHtml(order.catalog_route.seller)],
+            ["SKU Digiflazz", escapeHtml(order.catalog_route.source_sku)],
+            ["Rute pesanan", order.catalog_route.locked_at ? "Terkunci" : "Menunggu pengiriman"],
+        ] : []),
         ["Error Provider", escapeHtml(order.provider_last_error || "-")],
         ["Invoice", safeHref(order.invoice_url) ? `<a href="${escapeHtml(safeHref(order.invoice_url))}" target="_blank" rel="noopener">Buka invoice</a>` : "-"],
         ["Refund", order.refund_status ? `${escapeHtml(order.refund_status)}<br><small>${escapeHtml(order.refund_note || "")}</small>` : "-"],
@@ -1112,49 +1136,82 @@ window.saveBulkMarkup = async function() {
     }
 };
 
-window.loadProducts = async function() {
+let productRequest = 0;
+window.loadProducts = async function(onlyAuto = false) {
     if (!ensurePermission("products:manage")) return;
+    const request = ++productRequest;
     hideWorkspace();
     setActiveMenu("nav-products");
-    byId("page-title").innerText = "Manajemen Produk";
-    byId("product_actions").style.display = "block";
-    byId("category_nav").style.display = "block";
-    byId("product_container").style.display = "block";
-    byId("product_container").innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat produk...</div>`;
-
+    const search = document.querySelector(".admin-search-row");
+    if (search) search.style.display = "none";
+    byId("page-title").innerText = "Produk toko";
+    const container = byId("product_container");
+    byId("product_actions").style.display = container.style.display = "block";
+    const canPreview = hasPermission("catalog:preview");
+    byId("px-source").hidden = !canPreview;
+    const note = byId("px-status");
+    note.textContent = "";
+    container.textContent = "Memuat produk…";
+    if (canPreview) {
+        api("/admin/api/catalog/auto?page=1").then(data => {
+            if (request !== productRequest) return;
+            note.textContent = !data.available ? "Akses harga Digiflazz belum aktif di server."
+                : [data.enabled ? "Penjualan Digiflazz aktif" : "Penjualan Digiflazz dijeda",
+                   data.sync_enabled ? "Sinkronisasi aktif" : "Harga diperbarui manual",
+                   data.publish_new ? "Publikasi otomatis" : (data.summary.pending || 0)+" menunggu persetujuan",
+                   data.stale ? "Harga kedaluwarsa. Ambil harga baru." : ""].filter(Boolean).join(" · ");
+            if (data.error) note.textContent += " " + data.error;
+        }).catch(() => { if (request === productRequest) note.textContent = "Status Digiflazz belum terbaca. Periksa Katalog Digiflazz."; });
+    }
     try {
-        allGroupedProducts = await api("/admin/api/products");
-        const categories = Object.keys(allGroupedProducts);
-        const navContainer = document.querySelector("#category_nav ul");
-        navContainer.innerHTML = "";
-
-        if (!categories.length) {
-            byId("product_container").innerHTML = `<div class="alert alert-info">Belum ada produk di database.</div>`;
-            return;
+        const grouped = await api("/admin/api/products");
+        if (request !== productRequest) return;
+        allGroupedProducts = grouped;
+        const products = Object.values(grouped).flatMap(group => Object.values(group).flat());
+        const [query, category, origin, live] = ["query","category","origin","live"].map(k => byId("px-"+k));
+        const previous = category.value;
+        category.replaceChildren(new Option("Semua kategori",""), ...Object.keys(grouped).map(k => new Option(k,k)));
+        if (Object.hasOwn(grouped,previous)) category.value = previous;
+        let page = 1;
+        function render() {
+            const term = query.value.trim().toLowerCase();
+            const matches = products.filter(p =>
+                (!category.value || p.category === category.value) &&
+                (!origin.value || p.catalog_managed === (origin.value === "auto")) &&
+                (!live.value || p.storefront_visible === (live.value === "yes")) &&
+                [p.name,p.provider,p.sku].some(value => String(value).toLowerCase().includes(term)));
+            const pages = Math.max(1, Math.ceil(matches.length / 30));
+            const visible = matches.filter(p => p.storefront_visible).length;
+            container.innerHTML = '<div class="px-count" role="status">'+matches.length+' produk · '+visible+' tayang · '+(matches.length-visible)+' tidak tayang</div>';
+            if (!matches.length) {
+                container.insertAdjacentHTML("beforeend", '<p>'+(products.length ? "Tidak ada hasil. Coba reset filter." : "Belum ada produk toko. Penawaran pratinjau ada di Katalog Digiflazz.")+'</p>');
+                return;
+            }
+            matches.slice((page-1)*30,page*30).forEach(p => container.append(productCard(p,canPreview)));
+            if (pages > 1) {
+                const footer = document.createElement("div");
+                footer.className = "px-toolbar";
+                footer.innerHTML = '<button>Sebelumnya</button><span>'+page+' / '+pages+'</span><button>Berikutnya</button>';
+                footer.querySelectorAll("button").forEach((button,i) => {
+                    button.disabled = i ? page === pages : page === 1;
+                    button.onclick = () => { page += i ? 1 : -1; render(); byId("category_nav").scrollIntoView(); };
+                });
+                container.append(footer);
+            }
         }
-
-        categories.forEach((category, index) => {
-            const li = document.createElement("li");
-            li.className = "nav-item";
-            const button = document.createElement("button");
-            button.className = `nav-link ${index === 0 ? "active" : ""}`;
-            button.textContent = category;
-            button.addEventListener("click", () => window.switchCategory(category, button));
-            li.appendChild(button);
-            navContainer.appendChild(li);
-        });
-
-        renderByKategori(categories[0]);
+        const refresh = () => { page = 1; render(); };
+        for (const input of [query,category,origin,live]) input.oninput = refresh;
+        byId("px-reset").onclick = () => { query.value = category.value = origin.value = live.value = ""; refresh(); };
+        if (onlyAuto === true) {
+            query.value = category.value = live.value = "";
+            origin.value = "auto";
+        }
+        byId("category_nav").style.display = "block";
+        render();
     } catch (error) {
-        byId("product_container").innerHTML = `<div class="alert alert-danger">Gagal memuat produk.</div>`;
+        if (request === productRequest) container.textContent = "Gagal memuat produk. Buka kembali menu Produk.";
         console.error(error);
     }
-};
-
-window.switchCategory = function(category, button) {
-    document.querySelectorAll("#category_nav .nav-link").forEach((item) => item.classList.remove("active"));
-    button.classList.add("active");
-    renderByKategori(category);
 };
 
 function findProductBySku(sku) {
@@ -1167,62 +1224,32 @@ function findProductBySku(sku) {
     return null;
 }
 
-function renderByKategori(category) {
-    const container = byId("product_container");
-    container.innerHTML = "";
-    const providers = allGroupedProducts[category] || {};
-
-    if (!Object.keys(providers).length) {
-        container.innerHTML = `<div class="alert alert-info">Belum ada produk di kategori ${escapeHtml(category)}.</div>`;
-        return;
+function productCard(p, canPreview) {
+    const card = document.createElement("article");
+    card.className = "px-card";
+    card.innerHTML = `<div><small>${escapeHtml(p.provider)} · ${p.catalog_managed ? "Digiflazz" : "Manual"}</small>
+        <strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.sku)} · Urutan ${Number(p.display_order || 0)}</small>
+        ${p.description || p.promo_text ? "<small>"+escapeHtml(p.description || p.promo_text)+"</small>" : ""}
+        ${p.promo_badge ? "<small>"+escapeHtml(p.promo_badge)+"</small>" : ""}</div>
+        <div><small>Harga jual dasar</small><strong>${formatCurrency(p.price)}</strong>
+        <small>Modal ${formatCurrency(p.cost)} · Laba ${formatCurrency(p.profit)}</small></div>
+        <div><b class="${p.storefront_visible ? "px-on" : "px-off"}">${p.storefront_visible ? "Tayang" : "Tidak tayang"}</b>
+        <small>${Number(p.success_count || 0)} sukses dari ${Number(p.order_count || 0)} pesanan</small></div>
+        <div class="px-toolbar"></div>`;
+    function action(label, handler) {
+        const button = document.createElement("button");
+        button.textContent = label;
+        button.onclick = () => handler(p.sku);
+        card.lastElementChild.append(button);
     }
-
-    Object.entries(providers).forEach(([providerName, products]) => {
-        const rows = products.map((product) => {
-            const statusBadge = product.active ? `<span class="badge bg-success">Aktif</span>` : `<span class="badge bg-secondary">Mati</span>`;
-            const mediaBadge = product.logo_url || product.image_url ? `<span class="badge bg-info text-dark">Media</span>` : "";
-            const promoBadge = product.promo_badge ? `<span class="badge bg-warning text-dark">${escapeHtml(product.promo_badge)}</span>` : "";
-            return `
-                <tr>
-                    <td>
-                        <code>${escapeHtml(product.sku)}</code>
-                        <div class="small text-muted">Urutan ${Number(product.display_order || 0).toLocaleString("id-ID")}</div>
-                    </td>
-                    <td>
-                        <div class="fw-bold">${escapeHtml(product.name)}</div>
-                        <div class="small text-muted">${escapeHtml(product.description || product.promo_text || "-")}</div>
-                    </td>
-                    <td class="small">${formatCurrency(product.cost)}</td>
-                    <td class="text-primary fw-bold">${formatCurrency(product.price)}</td>
-                    <td class="text-success small">${formatCurrency(product.profit)}</td>
-                    <td>
-                        ${statusBadge} ${mediaBadge} ${promoBadge}
-                        <div class="small text-muted mt-1">${Number(product.order_count || 0).toLocaleString("id-ID")} order / ${Number(product.success_count || 0).toLocaleString("id-ID")} sukses</div>
-                    </td>
-                    <td class="text-center">
-                        <button class="btn btn-sm btn-outline-primary" onclick="showEditModal('${escapeJs(product.sku)}')"><i class="bi bi-pencil-square"></i></button>
-                        <button class="btn btn-sm ${product.active ? "btn-outline-warning" : "btn-outline-success"}" onclick="toggleProduct('${escapeJs(product.sku)}')"><i class="bi bi-power"></i></button>
-                        <button class="btn btn-sm btn-outline-danger" onclick="deleteProduct('${escapeJs(product.sku)}')"><i class="bi bi-trash"></i></button>
-                    </td>
-                </tr>`;
-        }).join("");
-
-        container.innerHTML += `
-            <div class="card border-0 shadow-sm mb-4 rounded-3 overflow-hidden">
-                <div class="card-header bg-dark text-white fw-bold d-flex justify-content-between align-items-center p-3">
-                    <span><i class="bi bi-tag-fill me-2 text-warning"></i> ${escapeHtml(providerName.toUpperCase())}</span>
-                    <span class="badge bg-secondary">${products.length} Item</span>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light small">
-                            <tr><th>SKU</th><th>Item</th><th>Modal</th><th>Jual</th><th>Profit</th><th>Status & Performa</th><th class="text-center">Aksi</th></tr>
-                        </thead>
-                        <tbody>${rows}</tbody>
-                    </table>
-                </div>
-            </div>`;
-    });
+    if (p.catalog_managed) {
+        if (canPreview) action("Atur di Digiflazz", window.loadCatalog);
+    } else {
+        action("Edit", window.showEditModal);
+        action(p.active ? "Nonaktifkan" : "Aktifkan", window.toggleProduct);
+        action("Hapus", window.deleteProduct);
+    }
+    return card;
 }
 
 window.showAddProductModal = function() {
@@ -1365,7 +1392,7 @@ function catalogStatusBadge(status) {
 }
 
 function renderCatalogWorkspace() {
-    const container = byId("catalog_container");
+    const container = byId("manualCatalog");
     if (!container) return;
     const status = catalogState.status || {};
     const runs = catalogState.runs || [];
@@ -1393,7 +1420,7 @@ function renderCatalogWorkspace() {
         </tr>`).join("") || `<tr><td colspan="6" class="catalog-empty">Belum ada preview katalog.</td></tr>`;
     const active = catalogState.activeRun;
     container.innerHTML = `
-        <section class="catalog-workspace" aria-label="Catalog Provider">
+        <section class="catalog-workspace" aria-label="Katalog Digiflazz">
             <div class="catalog-toolbar">
                 <div class="catalog-intro"><p class="mb-0">Preview hanya menyimpan kandidat provider. Apply tidak mengaktifkan produk, mengubah harga jual, atau memilih supplier checkout.</p></div>
                 <button type="button" class="btn catalog-action catalog-action--primary" ${previewAllowed ? "" : "disabled"} onclick="previewDigiflazzCatalog()"><i class="bi bi-eye me-1"></i> Preview Digiflazz</button>
@@ -1447,12 +1474,28 @@ window.loadCatalog = async function() {
     if (!ensurePermission("catalog:preview")) return;
     hideWorkspace();
     setActiveMenu("nav-catalog");
-    byId("page-title").innerText = "Catalog Provider";
+    byId("page-title").innerText = "Katalog Digiflazz";
     const search = document.querySelector(".admin-search-row");
     if (search) search.style.display = "none";
-    const container = byId("catalog_container");
-    container.style.display = "block";
-    container.innerHTML = `<section class="catalog-workspace catalog-loading-panel p-4 text-center" aria-label="Catalog Provider"><div class="spinner-border catalog-spinner" role="status"><span class="visually-hidden">Memuat</span></div><div class="mt-2">Memuat status catalog...</div></section>`;
+    const wrapper = byId("catalog_container");
+    const expanded = byId("manualPanel")?.open;
+    wrapper.style.display = "block";
+    wrapper.innerHTML = `<section id="autoCatalog" aria-label="Katalog otomatis"></section>
+        <details id="manualPanel"><summary>Riwayat dan pemetaan manual</summary><div id="manualCatalog"></div></details>`;
+    void window.loadAutoCatalog(byId("autoCatalog"), currentAdmin?.role === "owner" && hasPermission("catalog:apply"));
+    const panel = byId("manualPanel");
+    panel.addEventListener("toggle", () => {
+        if (panel.open && !panel.dataset.loaded) {
+            panel.dataset.loaded = "yes";
+            void loadManualCatalog();
+        }
+    });
+    panel.open = !!expanded;
+};
+
+async function loadManualCatalog() {
+    const container = byId("manualCatalog");
+    container.innerHTML = `<section class="catalog-workspace catalog-loading-panel p-4 text-center" aria-label="Katalog Digiflazz"><div class="spinner-border catalog-spinner" role="status"><span class="visually-hidden">Memuat</span></div><div class="mt-2">Memuat status catalog...</div></section>`;
     try {
         const [status, runs] = await Promise.all([
             api("/admin/api/catalog/status"),
@@ -1568,28 +1611,66 @@ window.applyCatalogRun = async function(runId) {
     }
 };
 
-const PROMO_WIZARD_STEPS = [
-    "Informasi Dasar",
-    "Jenis & Nilai",
-    "Target Promo",
-    "Syarat & Batas",
-    "Jadwal",
-    "Tampilan Website",
-    "Simulasi & Review"
+const PROMO_WIZARD_STEPS = ["Promo", "Target", "Aturan", "Tinjau"];
+const PROMO_GUIDE = [
+    ["Apa yang ditawarkan?", "Pilih jenis promo dan beri nama."],
+    ["Siapa yang bisa pakai?", "Atur produk, pelanggan, dan metode pembayaran yang berlaku."],
+    ["Kapan dan berapa kali?", "Kosongkan tanggal jika promo tidak dibatasi waktu."],
+    ["Periksa sebelum menyimpan", "Simpan sebagai draf untuk mencoba dulu. Pilih Aktif jika sudah siap."]
 ];
+
+function arrangePromoFields(prefix, panes, body) {
+    const grid = n => panes[n].querySelector(".promo-step-grid");
+    const field = key => byId(`${prefix}_${key}`);
+    const block = key => promoFieldBlock(field(key), body);
+    const move = (destination, keys) => {
+        for (const key of keys.split(" ")) {
+            const node = block(key);
+            if (node) destination.append(node);
+        }
+    };
+    const group = (step, title, keys) => {
+        const details = document.createElement("details");
+        details.className = "promo-more col-12";
+        details.innerHTML = '<summary></summary><div class="row g-3"></div>';
+        details.firstElementChild.textContent = title;
+        move(details.lastElementChild, keys);
+        grid(step).append(details);
+        return details;
+    };
+    block("active").hidden = true;
+    block("rule_type").hidden = true;
+    move(grid(1), "promo_type title code discount_type discount_value special_price max_discount minimum_transaction");
+    group(1, "Pembulatan dan catatan internal", "rounding_rule internal_code internal_description admin_notes");
+    move(grid(2), "target_scope target_value");
+    group(2, "Beberapa target atau pengecualian", "target_values target_exclusions");
+    grid(2).append(field("target_impact").parentElement);
+    for (const node of body.querySelectorAll("[data-promo-legacy-segment],[data-promo-eligibility-builder],[data-promo-customer-target]")) grid(2).append(node);
+    group(2, "Batasi metode pembayaran", "payment_method_search").dataset.paymentOptions = "";
+    move(grid(3), "starts_at ends_at timezone usage_mode usage_limit budget_limit max_per_customer");
+    group(3, "Hari dan jam tertentu", "daily_start daily_end active_days");
+    group(3, "Batas harian, nomor HP, dan tujuan", "quota_daily max_per_customer_daily max_per_phone max_per_target");
+    group(3, "Gabungan promo dan prioritas", "stackable exclusive priority max_promotions_per_order");
+    move(grid(4), "status show_on_website customer_description");
+    group(4, "Gambar, tombol, dan posisi di website", "badge image_url cta_preset cta_text cta_url allow_external_cta display_order placements");
+    move(grid(4), "customer_preview review");
+    group(4, "Simulasikan transaksi", "simulation_result");
+    field("status").addEventListener("change", () => { field("active").checked = field("status").value === "active"; });
+    field("code").addEventListener("input", event => { event.target.value = event.target.value.toUpperCase(); });
+}
 
 function promoWizardExtraMarkup(prefix, step) {
     if (step === 1) {
         return `
             <div class="col-md-4"><label class="form-label" for="${prefix}_internal_code">Kode internal</label><input id="${prefix}_internal_code" class="form-control" autocomplete="off" placeholder="ID internal, tidak tampil ke pelanggan"><div class="form-text">Berbeda dari kode voucher pelanggan.</div></div>
-            <div class="col-md-4"><label class="form-label" for="${prefix}_status">Status lifecycle</label><select id="${prefix}_status" class="form-select"><option value="draft">Draft</option><option value="active">Aktif</option><option value="paused">Dijeda</option><option value="ended">Diakhiri</option><option value="disabled">Dinonaktifkan</option><option value="archived">Diarsipkan</option></select><div class="form-text">Promo dengan waktu mulai di masa depan otomatis berstatus Dijadwalkan saat runtime.</div></div>
+            <div class="col-md-4"><label class="form-label" for="${prefix}_status">Status promo</label><select id="${prefix}_status" class="form-select"><option value="draft">Draft</option><option value="active">Aktif</option><option value="paused">Dijeda</option><option value="ended">Diakhiri</option><option value="disabled">Dinonaktifkan</option><option value="archived">Diarsipkan</option></select><div class="form-text">Promo aktif dengan tanggal mulai mendatang akan dijadwalkan.</div></div>
             <div class="col-12"><label class="form-label" for="${prefix}_internal_description">Deskripsi internal</label><textarea id="${prefix}_internal_description" class="form-control" rows="2" placeholder="Tujuan bisnis dan catatan singkat untuk tim"></textarea></div>
-            <div class="col-12"><div class="d-flex align-items-center justify-content-between gap-2"><label class="form-label" for="${prefix}_customer_description">Deskripsi pelanggan</label><button type="button" class="btn btn-sm btn-outline-primary" data-promo-autofill>Isi otomatis</button></div><textarea id="${prefix}_customer_description" class="form-control" rows="3" placeholder="Benefit dan syarat singkat yang aman ditampilkan"></textarea></div>
+            <div class="col-12"><div class="d-flex align-items-center justify-content-between gap-2"><label class="form-label" for="${prefix}_customer_description">Deskripsi pelanggan</label><button type="button" class="btn btn-sm btn-outline-primary" data-promo-autofill>Isi otomatis</button></div><textarea id="${prefix}_customer_description" class="form-control" rows="3" placeholder="Tulis manfaat dan syarat promo untuk pelanggan"></textarea></div>
             <div class="col-12"><label class="form-label" for="${prefix}_admin_notes">Catatan admin</label><textarea id="${prefix}_admin_notes" class="form-control" rows="2" placeholder="Tidak ditampilkan ke pelanggan"></textarea></div>`;
     }
     if (step === 2) {
         return `
-            <div class="col-md-6"><label class="form-label" for="${prefix}_promo_type">Jenis promo terstruktur</label><select id="${prefix}_promo_type" class="form-select"><option value="banner">Konten banner</option><option value="automatic">Diskon otomatis</option><option value="voucher">Kode voucher</option><option value="special_price">Harga khusus produk</option><option value="payment_method">Promo metode pembayaran</option></select></div>
+            <div class="col-md-6"><label class="form-label" for="${prefix}_promo_type">Jenis promo</label><select id="${prefix}_promo_type" class="form-select"><option value="banner">Konten banner</option><option value="automatic">Diskon otomatis</option><option value="voucher">Kode voucher</option><option value="special_price">Harga khusus produk</option><option value="payment_method">Promo metode pembayaran</option></select></div>
             <div class="col-md-6" data-promo-pricing><label class="form-label" for="${prefix}_minimum_transaction">Minimum transaksi</label><input type="number" min="0" step="1" id="${prefix}_minimum_transaction" class="form-control" placeholder="0 = tanpa minimum"></div>
             <div class="col-md-6" data-promo-special-price><label class="form-label" for="${prefix}_special_price">Harga khusus</label><input type="number" min="0" step="1" id="${prefix}_special_price" class="form-control" placeholder="Harga jual setelah promo"></div>
             <div class="col-md-6" data-promo-pricing><label class="form-label" for="${prefix}_rounding_rule">Pembulatan</label><select id="${prefix}_rounding_rule" class="form-select"><option value="none">Tanpa pembulatan</option><option value="floor_100">Turun ke Rp100</option><option value="ceil_100">Naik ke Rp100</option><option value="floor_500">Turun ke Rp500</option><option value="ceil_500">Naik ke Rp500</option><option value="floor_1000">Turun ke Rp1.000</option><option value="ceil_1000">Naik ke Rp1.000</option></select></div>`;
@@ -1607,8 +1688,8 @@ function promoWizardExtraMarkup(prefix, step) {
             <div class="col-md-4" data-promo-legacy-segment><label class="form-label" for="${prefix}_customer_segment">Target pelanggan</label><select id="${prefix}_customer_segment" class="form-select" aria-describedby="${prefix}_customer_segment_help">${promoCustomerSegmentOptionMarkup()}</select><div class="form-text" id="${prefix}_customer_segment_help">Promo dapat digunakan oleh guest maupun member yang login.</div></div>
             <div class="col-12 promo-eligibility-builder" data-promo-eligibility-builder hidden>
                 <div class="promo-eligibility-toolbar">
-                    <div><label class="form-label" for="${prefix}_eligibility_preset">Preset pelanggan</label><select id="${prefix}_eligibility_preset" class="form-select">${promoEligibilityPresetOptionMarkup()}</select><div class="form-text" id="${prefix}_eligibility_preset_help">Preset mengisi daftar syarat dan tetap dapat diperiksa atau disesuaikan.</div></div>
-                    <div><label class="form-label" for="${prefix}_eligibility_operator">Penuhi</label><select id="${prefix}_eligibility_operator" class="form-select"><option value="all">SEMUA syarat (DAN)</option><option value="any">SALAH SATU syarat (ATAU)</option></select><div class="form-text">Satu grup aturan tanpa nested condition.</div></div>
+                    <div><label class="form-label" for="${prefix}_eligibility_preset">Kelompok pelanggan</label><select id="${prefix}_eligibility_preset" class="form-select">${promoEligibilityPresetOptionMarkup()}</select><div class="form-text" id="${prefix}_eligibility_preset_help">Preset mengisi daftar syarat dan tetap dapat diperiksa atau disesuaikan.</div></div>
+                    <div><label class="form-label" for="${prefix}_eligibility_operator">Penuhi</label><select id="${prefix}_eligibility_operator" class="form-select"><option value="all">SEMUA syarat (DAN)</option><option value="any">SALAH SATU syarat (ATAU)</option></select><div class="form-text">Berlaku jika ada beberapa syarat pelanggan.</div></div>
                 </div>
                 <div id="${prefix}_eligibility_legacy_notice" class="alert alert-info py-2 mt-3 mb-0" hidden>Aturan legacy yang dikonversi untuk tampilan. Promo live belum berubah; aturan baru baru disimpan saat form ini disubmit.</div>
                 <div id="${prefix}_eligibility_blocked_notice" class="alert alert-danger py-2 mt-3 mb-0" hidden></div>
@@ -1651,7 +1732,7 @@ function promoWizardExtraMarkup(prefix, step) {
     }
     if (step === 7) {
         return `
-            <div class="col-12"><h6 class="promo-section-subtitle">Preview pelanggan</h6><div id="${prefix}_customer_preview" class="promo-customer-preview" aria-live="polite"></div></div>
+            <div class="col-12"><h6 class="promo-section-subtitle">Tampilan pelanggan</h6><div id="${prefix}_customer_preview" class="promo-customer-preview" aria-live="polite"></div></div>
             <div class="col-12"><h6 class="promo-section-subtitle">Ringkasan sebelum disimpan</h6><div id="${prefix}_review" class="promo-review-panel" aria-live="polite"></div></div>`;
     }
     return "";
@@ -1698,7 +1779,7 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         pane.dataset.promoStep = String(step);
         pane.setAttribute("role", "tabpanel");
         pane.hidden = step !== 1;
-        pane.innerHTML = `<div class="promo-section-heading"><span>Tahap ${step}</span><h6>${escapeHtml(label)}</h6></div><div class="row g-3 promo-step-grid"></div>`;
+        pane.innerHTML = `<div class="promo-section-heading"><h6>${PROMO_GUIDE[index][0]}</h6><p>${PROMO_GUIDE[index][1]}</p></div><div class="row g-3 promo-step-grid"></div>`;
         panes[step] = pane;
         content.appendChild(pane);
     });
@@ -1708,13 +1789,10 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
     body.prepend(nav);
 
     const fieldsByStep = {
-        1: ["title", "code", "badge", "description"],
-        2: ["rule_type", "discount_type", "discount_value", "max_discount"],
-        3: ["target_scope", "target_value", "payment_method_search"],
-        4: ["usage_mode", "usage_limit", "budget_limit", "max_per_customer", "max_per_phone", "max_per_target", "stackable", "priority"],
-        5: ["starts_at", "ends_at"],
-        6: ["cta_preset", "cta_text", "cta_url", "image_url", "show_on_website", "active"],
-        7: ["simulation_result"]
+        1: ["title", "code", "badge", "description", "rule_type", "discount_type", "discount_value", "max_discount"],
+        2: ["target_scope", "target_value", "payment_method_search"],
+        3: ["usage_mode", "usage_limit", "budget_limit", "max_per_customer", "max_per_phone", "max_per_target", "stackable", "priority", "starts_at", "ends_at"],
+        4: ["cta_preset", "cta_text", "cta_url", "image_url", "show_on_website", "active", "simulation_result"]
     };
     const moved = new Set();
     Object.entries(fieldsByStep).forEach(([step, suffixes]) => {
@@ -1729,14 +1807,17 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
 
     const hiddenId = byId(`${prefix}_id`);
     if (hiddenId) panes[1].appendChild(hiddenId);
-    Object.entries(panes).forEach(([step, pane]) => {
-        pane.querySelector(".promo-step-grid").insertAdjacentHTML("beforeend", promoWizardExtraMarkup(prefix, Number(step)));
+    const groups = [[1, 2], [3], [4, 5], [6, 7]];
+    groups.forEach((sections, index) => {
+        const grid = panes[index + 1].querySelector(".promo-step-grid");
+        for (const section of sections) grid.insertAdjacentHTML("beforeend", promoWizardExtraMarkup(prefix, section));
     });
+    arrangePromoFields(prefix, panes, body);
 
     Array.from(body.children).forEach((child) => {
         if ([nav, feedback, content].includes(child)) return;
         if (child.matches(".row") && !child.children.length) child.remove();
-        else panes[7].querySelector(".promo-step-grid").appendChild(child);
+        else panes[4].querySelector(".promo-step-grid").appendChild(child);
     });
 
     const legacyDescription = byId(`${prefix}_description`);
@@ -1758,8 +1839,8 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         footer.classList.add("promo-wizard-footer");
         footer.innerHTML = `
             <button type="button" class="btn btn-outline-secondary" data-promo-wizard-cancel data-bs-dismiss="modal">Batal</button>
-            <div class="promo-wizard-footer-status"><span id="${prefix}_step_label">Tahap 1 dari 7</span></div>
-            <button type="button" class="btn btn-outline-primary" data-promo-step-prev disabled>Sebelumnya</button>
+            <div class="promo-wizard-footer-status"><span id="${prefix}_step_label">Tahap 1 dari 4</span></div>
+            <button type="button" class="btn btn-outline-primary" data-promo-step-prev disabled>Kembali</button>
             <button type="button" class="btn btn-primary" data-promo-step-next>Berikutnya</button>
             <button type="button" class="btn btn-primary" data-promo-save hidden>Simpan Promo</button>`;
         footer.querySelector("[data-promo-step-prev]")?.addEventListener("click", () => setPromoWizardStep(prefix, Number(body.dataset.currentStep || 1) - 1));
@@ -1785,7 +1866,14 @@ function initializePromoWizard(prefix, modalId, saveHandler) {
         if (!event.target.checked && statusField.value === "active") statusField.value = "disabled";
         updatePromoConditionalFields(prefix);
     });
-    body.addEventListener("input", () => renderPromoReview(prefix));
+    body.addEventListener("input", event => {
+        if (event.target.getAttribute("aria-invalid") === "true") {
+            event.target.removeAttribute("aria-invalid");
+            feedback.classList.remove("show");
+            feedback.textContent = "";
+        }
+        renderPromoReview(prefix);
+    });
     body.addEventListener("change", () => renderPromoReview(prefix));
     setPromoWizardStep(prefix, 1);
     updatePromoConditionalFields(prefix);
@@ -1797,6 +1885,7 @@ function setPromoWizardStep(prefix, requestedStep) {
     if (!body) return;
     const step = Math.max(1, Math.min(PROMO_WIZARD_STEPS.length, Number(requestedStep || 1)));
     body.dataset.currentStep = String(step);
+    body.scrollTop = 0;
     body.querySelectorAll("[data-promo-step]").forEach((pane) => {
         const active = Number(pane.dataset.promoStep) === step;
         pane.hidden = !active;
@@ -1850,6 +1939,19 @@ function updatePromoConditionalFields(prefix) {
     const body = byId(prefix === "promo" ? "addPromoModal" : "editPromoModal")?.querySelector(".modal-body");
     body?.querySelectorAll("[data-promo-pricing]").forEach((node) => node.hidden = !pricingEnabled);
     body?.querySelectorAll("[data-promo-special-price]").forEach((node) => node.hidden = promoType !== "special_price");
+    const voucherBlock = promoFieldBlock(byId(`${prefix}_code`), body);
+    if (voucherBlock) voucherBlock.hidden = promoType !== "voucher";
+    const methods = body?.querySelector("[data-payment-options]");
+    if (methods && (promoType === "payment_method" || selectedMultiValues(`${prefix}_payment_methods`).length)) methods.open = true;
+    const typeHelp = {
+        banner: "Hanya menampilkan informasi tanpa mengubah harga.",
+        automatic: "Potongan langsung berlaku saat syarat terpenuhi.",
+        voucher: "Pelanggan harus memasukkan kode saat checkout.",
+        payment_method: "Pilih metode yang mendapat diskon di langkah Target.",
+        special_price: "Masukkan harga akhir produk setelah promo."
+    };
+    const hint = body?.querySelector(".promo-section-heading p");
+    if (hint) hint.textContent = typeHelp[promoType];
     if (!pricingEnabled) {
         if (byId(`${prefix}_discount_type`)) byId(`${prefix}_discount_type`).value = "";
         if (byId(`${prefix}_discount_value`)) byId(`${prefix}_discount_value`).value = "";
@@ -1864,7 +1966,7 @@ function updatePromoConditionalFields(prefix) {
     const maxDiscount = byId(`${prefix}_max_discount`);
     if (maxDiscount) {
         const block = promoFieldBlock(maxDiscount, body);
-        if (block) block.hidden = !pricingEnabled || discountType !== "percent";
+        if (block) block.hidden = !pricingEnabled || promoType === "special_price" || discountType !== "percent";
     }
     ["discount_type", "discount_value"].forEach((suffix) => {
         const node = byId(`${prefix}_${suffix}`);
@@ -1884,6 +1986,7 @@ function updatePromoConditionalFields(prefix) {
     const usageMode = byId(`${prefix}_usage_mode`)?.value || "unlimited";
     const usageLimit = byId(`${prefix}_usage_limit`);
     if (usageLimit) {
+        promoFieldBlock(usageLimit, body).hidden = usageMode !== "limited";
         usageLimit.disabled = usageMode !== "limited";
         if (usageMode !== "limited") usageLimit.value = "";
     }
@@ -1933,7 +2036,7 @@ function renderPromoReview(prefix) {
     const title = byId(`${prefix}_title`)?.value || "Promo belum diberi nama";
     const badge = byId(`${prefix}_badge`)?.value || "Promo";
     const customerDescription = byId(`${prefix}_customer_description`)?.value || byId(`${prefix}_description`)?.value || "Deskripsi promo akan tampil di sini.";
-    const code = byId(`${prefix}_code`)?.value || "";
+    const code = byId(`${prefix}_promo_type`)?.value === "voucher" ? byId(`${prefix}_code`)?.value : "";
     const scope = byId(`${prefix}_target_scope`)?.value || "all";
     const target = selectedMultiLabels(`${prefix}_target_values`).join(", ") || byId(`${prefix}_target_value`)?.selectedOptions?.[0]?.textContent?.trim() || "Semua produk";
     const methods = selectedMultiValues(`${prefix}_payment_methods`);
@@ -1951,7 +2054,24 @@ function renderPromoReview(prefix) {
         preview.innerHTML = `${imageUrl ? `<img class="promo-preview-image" src="${escapeHtml(imageUrl)}" alt="Preview ${escapeHtml(title)}">` : ""}<div class="promo-preview-badge">${escapeHtml(badge)}</div><h5>${escapeHtml(title)}</h5><p>${escapeHtml(customerDescription)}</p>${code ? `<div class="promo-preview-code">Kode: <strong>${escapeHtml(code)}</strong></div>` : ""}<button type="button" class="btn btn-sm btn-warning" disabled>${escapeHtml(ctaText)}</button>`;
     }
     if (review) {
-        review.innerHTML = `<dl><div><dt>Status</dt><dd>${escapeHtml(status)}</dd></div><div><dt>Jenis</dt><dd>${escapeHtml(byId(`${prefix}_promo_type`)?.value || "content")}</dd></div><div><dt>Target</dt><dd>${escapeHtml(scope)} - ${escapeHtml(target)}</dd></div><div><dt>Syarat pelanggan</dt><dd>${escapeHtml(customerEligibility)}</dd></div><div><dt>Pembayaran</dt><dd>${escapeHtml(methods.length ? methods.join(", ") : "Semua metode")}</dd></div><div><dt>Diskon</dt><dd>${escapeHtml(promoDiscountText(prefix))}</dd></div><div><dt>Periode</dt><dd>${escapeHtml(byId(`${prefix}_starts_at`)?.value || "langsung")} s.d. ${escapeHtml(byId(`${prefix}_ends_at`)?.value || "tanpa batas")}</dd></div></dl>`;
+        const value = key => byId(prefix + "_" + key)?.value;
+        const rows = [
+            ["Status", byId(prefix + "_status")?.selectedOptions?.[0]?.textContent || status],
+            ["Jenis", byId(prefix + "_promo_type")?.selectedOptions?.[0]?.textContent || "—"],
+            ["Target", scope === "all" ? "Semua produk" : target],
+            ["Syarat pelanggan", customerEligibility],
+            ["Pembayaran", methods.length ? methods.join(", ") : "Semua metode"],
+            ["Diskon", promoDiscountText(prefix)],
+            ["Kuota", value("usage_mode") === "limited" ? (value("usage_limit") || "Belum diisi") : "Tanpa batas"],
+            ["Anggaran", Number(value("budget_limit")) > 0 ? formatCurrency(value("budget_limit")) : "Tanpa batas"],
+            ["Periode", (value("starts_at") || "Langsung") + " s.d. " + (value("ends_at") || "tanpa batas")],
+            ["Tampil saat aktif", byId(prefix + "_show_on_website")?.checked ? "Ya" : "Tidak"]
+        ];
+        review.innerHTML = "<dl>" + rows.map(([label, text]) =>
+            `<div><dt>${label}</dt><dd>${escapeHtml(text)}</dd></div>`
+        ).join("") + "</dl>";
+        const save = review.closest(".modal")?.querySelector("[data-promo-save]");
+        if (save && !save.disabled) save.textContent = status === "draft" ? "Simpan draf" : "Simpan promo";
     }
 }
 
@@ -3472,7 +3592,7 @@ function promoDiscountText(prefix) {
 
 window.autofillPromoDescription = function(prefix = "promo") {
     const title = byId(`${prefix}_title`)?.value || "Promo LIXAFA";
-    const code = byId(`${prefix}_code`)?.value || "";
+    const code = byId(`${prefix}_promo_type`)?.value === "voucher" ? byId(`${prefix}_code`)?.value : "";
     const scope = byId(`${prefix}_target_scope`)?.value || "all";
     const target = byId(`${prefix}_target_value`)?.value || "";
     const methods = selectedMultiValues(`${prefix}_payment_methods`);
@@ -3993,6 +4113,9 @@ function normalizedPromoFormStatus(promo = {}, isNew = false) {
 function fillPromoForm(prefix, source = {}) {
     const promo = source || {};
     const isNew = !promo.id;
+    const editor = byId(prefix === "promo" ? "addPromoModal" : "editPromoModal");
+    editor.querySelectorAll("details.promo-more").forEach(node => node.open = false);
+    editor.querySelectorAll("[aria-invalid]").forEach(node => node.removeAttribute("aria-invalid"));
     promoEligibilityStates.delete(prefix);
     const defaults = {
         rule_type: "content", target_scope: "all", stackable: true, priority: 0,
@@ -4081,7 +4204,11 @@ function validatePromoForm(prefix) {
     let message = "";
     let step = 1;
     let invalidField = byId(`${prefix}_title`);
-    if (!title) message = "Nama/judul promo wajib diisi.";
+    if (!title) message = "Isi nama promo terlebih dahulu.";
+    else if (byId(`${prefix}_usage_mode`)?.value === "limited" && !(Number(byId(`${prefix}_usage_limit`)?.value) > 0)) {
+        message = "Masukkan kuota minimal satu atau pilih Tidak dibatasi.";
+        invalidField = byId(`${prefix}_usage_limit`);
+    }
     else if (promoType === "voucher" && !byId(`${prefix}_code`)?.value.trim()) {
         message = "Kode voucher pelanggan wajib diisi untuk promo voucher.";
         invalidField = byId(`${prefix}_code`);
@@ -4132,7 +4259,7 @@ function validatePromoForm(prefix) {
                     message = "Diskon persentase tidak boleh lebih dari 100%.";
                 }
             }
-            if (message) {
+            if (message && discountType) {
                 step = 2;
                 invalidField = byId(`${prefix}_discount_value`);
             }
@@ -4163,7 +4290,12 @@ function validatePromoForm(prefix) {
         feedback.classList.toggle("show", !!message);
     }
     if (message) {
-        setPromoWizardStep(prefix, step);
+        const fallback = {1:1, 2:1, 3:2, 4:3, 5:3, 6:4, 7:4};
+        if (invalidField === byId(`${prefix}_title`) && title) invalidField = null;
+        const pane = invalidField?.closest("[data-promo-step]");
+        setPromoWizardStep(prefix, Number(pane?.dataset.promoStep) || fallback[step]);
+        const details = invalidField?.closest("details");
+        if (details) details.open = true;
         invalidField?.setAttribute("aria-invalid", "true");
         invalidField?.focus();
     }
@@ -4558,6 +4690,7 @@ window.loadReports = async function() {
     setActiveMenu("nav-reports");
     byId("page-title").innerText = "Laporan Finance";
     byId("report_container").style.display = "block";
+    window.financeLab?.(byId("finance_lab"), currentAdmin?.role === "owner");
     const content = byId("report_content");
     content.innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat laporan...</div>`;
 
@@ -4998,16 +5131,16 @@ function renderApiSettings(data) {
                 <h6 class="fw-bold mb-3"><i class="bi bi-credit-card me-1 text-warning"></i> Tripay</h6>
                 <div class="mb-3">
                     <label class="form-label fw-bold">Base URL</label>
-                    <input type="text" id="api_tripay_base_url" class="form-control" value="${escapeHtml(tripay.base_url || "")}">
+                    <input type="text" readonly id="api_tripay_base_url" class="form-control" value="${escapeHtml(tripay.base_url || "")}">
                 </div>
-                <p class="small text-muted mb-0">Kredensial Tripay dikelola melalui environment variables dan tidak disimpan dari dashboard.</p>
+                <p class="small text-muted mb-0">Owner dapat mengganti akun di bagian API pembayaran & pemasok di atas.</p>
             </div>
 
             <div class="api-settings-card">
                 <h6 class="fw-bold mb-3"><i class="bi bi-lightning-charge me-1 text-warning"></i> Digiflazz</h6>
                 <div class="mb-3">
                     <label class="form-label fw-bold">Base URL</label>
-                    <input type="text" id="api_digiflazz_base_url" class="form-control" value="${escapeHtml(digiflazz.base_url || "")}">
+                    <input type="text" readonly id="api_digiflazz_base_url" class="form-control" value="${escapeHtml(digiflazz.base_url || "")}">
                 </div>
                 <div class="row">
                     <div class="col-md-6 mb-3">
@@ -5021,7 +5154,7 @@ function renderApiSettings(data) {
                         </div>
                     </div>
                 </div>
-                <p class="small text-muted mb-0">Username, API key, dan webhook secret Digiflazz dikelola melalui environment variables dan tidak dapat ditampilkan atau diubah dari dashboard.</p>
+                <p class="small text-muted mb-0">Gunakan bagian API pembayaran & pemasok untuk mengganti akun. Rahasia lama tidak ditampilkan.</p>
             </div>
 
             <div class="api-settings-card d-flex flex-column justify-content-between">
@@ -5103,9 +5236,9 @@ function renderProviderLive(data) {
                             <div class="fw-bold"><i class="bi bi-wallet2 me-1"></i> Saldo Digiflazz</div>
                             <div class="text-muted small">${escapeHtml(balance.message || "Cek saldo deposit buyer")}</div>
                         </div>
-                        <span class="badge ${balance.low_balance ? "bg-danger" : "bg-success"}">${balance.low_balance ? "Rendah" : "OK"}</span>
+                        <span class="badge ${!balance.verified ? "bg-secondary" : balance.low_balance ? "bg-danger" : "bg-success"}">${!balance.verified ? "Belum dicek" : balance.low_balance ? "Rendah" : "OK"}</span>
                     </div>
-                    <div class="config-row"><span>Deposit</span><strong>${formatCurrency(balance.deposit || 0)}</strong></div>
+                    <div class="config-row"><span>Deposit</span><strong>${balance.verified ? formatCurrency(balance.deposit) : "—"}</strong></div>
                     <div class="config-row"><span>Threshold</span><strong>${formatCurrency(balance.threshold || 0)}</strong></div>
                     <div class="d-flex flex-wrap gap-2 mt-3">
                         <button class="btn btn-sm btn-outline-primary" onclick="refreshDigiflazzBalance()">Cek Saldo</button>
@@ -5141,14 +5274,15 @@ function renderOperationalChecklist(data) {
     const pendingProvider = metricValue("Menunggu Provider");
     const retryingProvider = metricValue("Retry Provider");
     const balanceLow = Boolean(balance.low_balance);
+    const unknown = !balance.verified;
 
     const rows = [
         {
             icon: "bi-wallet2",
             title: "Saldo Digiflazz",
-            status: balanceLow ? "Perlu deposit" : "Aman",
-            badge: balanceLow ? "bg-danger" : "bg-success",
-            note: balanceLow ? "Buat tiket deposit sebelum order ramai." : "Saldo masih di atas threshold.",
+            status: unknown ? "Belum terverifikasi" : balanceLow ? "Perlu deposit" : "Aman",
+            badge: unknown ? "bg-secondary" : balanceLow ? "bg-danger" : "bg-success",
+            note: unknown ? "Cek izin dan koneksi sebelum deposit." : balanceLow ? "Buat tiket deposit sebelum order ramai." : "Saldo masih di atas threshold.",
             action: `<button class="btn btn-sm btn-warning" onclick="createDigiflazzDeposit()">Tiket Deposit</button>`
         },
         {
@@ -5209,6 +5343,190 @@ function renderOperationalChecklist(data) {
         </div>`;
 }
 
+const profileAdapters = {
+    payment: {tripay:"Tripay", dana:"DANA QRIS", custom:"Gateway lainnya"},
+    supplier: {digiflazz:"Digiflazz", custom:"Pemasok lainnya"}
+};
+const profileFields = {
+    tripay: {tripay_merchant_code:"Kode merchant",tripay_api_key:"API key",tripay_private_key:"Private key"},
+    dana: {dana_merchant_id:"Merchant ID",dana_partner_id:"Partner ID",dana_store_id:"Store ID",dana_channel_id:"Channel ID",dana_private_key:"Private key PEM"},
+    digiflazz: {digiflazz_username:"Username buyer",digiflazz_api_key:"API key",digiflazz_webhook_secret:"Secret webhook"}
+};
+function credentialRow(key, label, existing) {
+    return `<div class="row g-2 align-items-end my-1" data-credential>
+        <label class="col-sm-5">${label ? escapeHtml(label) : "Nama kolom"}
+        <input data-key class="form-control" placeholder="api_key" value="${escapeHtml(key)}" ${label ? "hidden" : existing ? "readonly" : ""} autocapitalize="off" spellcheck="false"></label>
+        <label class="col-sm-5">Nilai<input type="password" autocomplete="new-password" data-value class="form-control" placeholder="${existing ? "Kosongkan jika tetap" : "Isi kredensial"}"></label>
+        ${label ? "" : '<div class="col-sm-2"><button type="button" class="btn btn-outline-danger btn-sm" onclick="this.closest(\'[data-credential]\').remove()">Hapus</button></div>'}
+    </div>`;
+}
+function profileInputs(adapter, profile, kind) {
+    if (adapter === "custom") return `
+        <p class="small text-warning mt-2">Atur koneksi baca dan simulasi di Visual API Builder. Checkout belum terhubung.</p>
+        <label class="d-block">URL API (opsional)<input type="url" class="form-control" data-url placeholder="https://api.contoh.id" value="${escapeHtml(profile?.url)}"></label>
+        <small>Jangan masukkan token di URL atau nama kolom.</small>
+        <div data-custom>${(profile?.keys || []).map(k=>credentialRow(k,null,true)).join("")}</div>
+        <button type="button" class="btn btn-outline-warning my-2" onclick="this.previousElementSibling.insertAdjacentHTML('beforeend',credentialRow('',null,false))">+ Kolom kredensial</button>
+        ${apiBuilder.render(kind,profile)}`;
+    return Object.entries(profileFields[adapter]).map(([key,label])=>credentialRow(key,label,!!profile)).join("");
+}
+function profileManager(config, password, blocked) {
+    const profiles = config.profiles || [];
+    const render = (kind,p) => {
+        const adapter = p?.adapter || "custom";
+        const edits = !p?.active;
+        const connected = p && adapter !== "custom";
+        const title = kind === "payment" ? "Tambah payment gateway" : "Tambah pemasok";
+        const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : Object.keys(p?.plans||{}).length ? "API dikonfigurasi · tanpa checkout" : "Belum diatur";
+        return `<details class="border rounded p-3 my-2">
+          <summary class="fw-bold">${p ? escapeHtml(p.name)+" · "+state : "+ "+title}</summary>
+          <form method="post" autocomplete="off" data-kind="${kind}" data-id="${p?.id || ""}" data-revision="${config.revision}" onsubmit="return submitProfile(event)">
+          <label class="d-block mt-2">Nama profil<input class="form-control" data-name maxlength="80" value="${escapeHtml(p?.name)}" placeholder="Misalnya akun utama" ${edits?"":"readonly"}></label>
+          <label class="d-block mt-2">Konektor<select class="form-select" data-adapter ${p?"disabled":""} onchange="this.form.querySelector('[data-inputs]').innerHTML=profileInputs(this.value,null,this.form.dataset.kind)">
+          ${Object.entries(profileAdapters[kind]).map(([k,v])=>`<option value="${k}" ${k===adapter?"selected":""}>${v}</option>`).join("")}</select></label>
+          <div data-inputs>${edits ? profileInputs(adapter,p,kind) : "Lepas akun sebelum mengubah atau menghapus profil."}</div>
+          ${connected && edits ? '<small>Tes dan Pakai menggunakan data tersimpan. Simpan perubahan terlebih dahulu. Pakai akan menggantikan akun pada konektor yang sama.</small>' : ""}
+          ${password}
+          <div class="d-flex flex-wrap gap-2 my-2">
+          ${edits ? `<button type="submit" class="btn btn-warning" value="${p?"edit_profile":"create_profile"}">${p?"Simpan perubahan":"Tambah profil"}</button>` : ""}
+          ${connected && edits ? `<button type="submit" class="btn btn-outline-warning" value="test_profile">Tes</button>
+          <button type="submit" class="btn btn-outline-warning" value="use_profile" ${blocked?"disabled":""}>Pakai akun</button>` : ""}
+          ${p ? `<button type="submit" class="btn btn-outline-danger" value="${edits?"delete_profile":"detach_profile"}" ${!edits&&blocked?"disabled":""}>${edits?"Hapus profil":"Lepas akun"}</button>` : ""}
+          </div><div role="status"></div></form></details>`;
+    };
+    return ["payment","supplier"].map(kind=>{
+        const rows = profiles.filter(p=>p.kind===kind);
+        return `<h6 class="mt-4">${kind==="payment"?"Payment gateway":"Pemasok produk"} (${rows.length})</h6>
+          ${render(kind)}${rows.map(p=>render(kind,p)).join("")}`;
+    }).join("");
+}
+window.submitProfile = function(event) {
+    event.preventDefault();
+    const f = event.target, action = event.submitter?.value;
+    if (!action || f.dataset.busy) return false;
+    const out = f.querySelector('[role=status]');
+    const pass = f.elements.password;
+    const payload = {action, id:f.dataset.id, kind:f.dataset.kind, revision:Number(f.dataset.revision),
+        name:f.querySelector("[data-name]").value.trim(), adapter:f.querySelector("[data-adapter]").value,
+        url:f.querySelector("[data-url]")?.value.trim() || "", password:pass.value};
+    if (["create_profile","edit_profile"].includes(action)) {
+        const entries = Array.from(f.querySelectorAll("[data-credential]"),r=>[r.querySelector("[data-key]").value.trim(),r.querySelector("[data-value]").value]);
+        try { payload.plans = apiBuilder.collect(f); }
+        catch (err) { out.textContent = err.message; return false; }
+        payload.fields = Object.fromEntries(entries);
+        if (Object.keys(payload.fields).length !== entries.length) {
+            out.textContent = "Nama kolom tidak boleh sama."; return false;
+        }
+    }
+    if (["delete_profile","use_profile","detach_profile"].includes(action) &&
+        !confirm(event.submitter.textContent+" untuk "+f.querySelector("[data-name]").defaultValue+"?")) return false;
+    f.dataset.busy = "1";
+    pass.value = "";
+    out.textContent = "Memeriksa…";
+    api("/admin/api/connections",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)})
+      .then(data=>{
+        if(action==="test_profile"){out.textContent=data.message;return;}
+        f.reset(); alert(data.message); window.loadApiMonitor();
+      }).catch(err=>{out.textContent=err.status<500?err.message:"Muat ulang untuk memeriksa status sebelum mencoba lagi.";})
+      .finally(()=>{delete f.dataset.busy;});
+    return false;
+};
+
+function providerSetup(data) {
+    const config = data.connection_state || {};
+    const owner = currentAdmin?.role === "owner" && config.enabled;
+    const blocked = config.checkout && !config.paused;
+    const password = '<label class="d-block mt-3">Konfirmasi password owner<input class="form-control" type="password" required autocomplete="off" name="password" maxlength="256"></label>';
+    const entries = [
+        ["tripay","Tripay","Pembayaran",data.providers?.tripay, {merchant_code:"Kode merchant",api_key:"API key",private_key:"Private key"}],
+        ["digiflazz","Digiflazz","Pemasok",data.providers?.digiflazz, {username:"Username buyer",api_key:"API key",webhook_secret:"Secret webhook"}],
+        ["dana","DANA QRIS","Pembayaran",data.dana_status,{merchant_id:"Merchant ID",store_id:"Store ID",partner_id:"Partner ID",channel_id:"Channel ID",private_key:"Private key PEM"}]
+    ];
+    const start = (provider) => `<form method="post" autocomplete="off" data-provider="${provider}" data-revision="${Number(config.revision)}" onsubmit="return submitConnection(event)">`;
+    const result = '<div role="status" class="my-2"></div></form>';
+    return `<section class="api-settings-card mb-4">
+      <h5>API pembayaran & pemasok</h5>
+      <p>${blocked ? "Checkout terbuka. Jeda pesanan baru sebelum mengganti akun." : config.paused ? "Checkout dijeda. Pesanan lama tetap diproses." : "Checkout ditutup oleh server."}</p>
+      ${owner && config.checkout ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
+        ${start("checkout")}${password}<button type="submit" value="${blocked ? "pause" : "resume"}" class="btn btn-warning mt-2">${blocked ? "Jeda pesanan baru" : "Buka kembali checkout"}</button>${result}</details>` : ""}
+      ${owner ? profileManager(config,password,blocked) : ""}
+      <h6 class="mt-4">Konektor bawaan dan akun server</h6>
+      ${entries.map(([id,name,type,state,fields])=>{
+        const source = config.sources?.[id];
+        const status = source === "off" ? "Dilepas" : !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";
+        return `<details class="border-bottom py-3"><summary class="fw-bold">${name} · ${type} — ${status}</summary>
+          <p class="mt-3">${source === "off" ? "Akun dilepas." : source === "dashboard" ? "Akun dikelola dari dashboard." : "Mengikuti pengaturan server."}
+          ${id === "digiflazz" ? "Matikan penjualan dan sinkronisasi katalog sebelum mengganti akun. Ambil ulang harga setelahnya." :
+             id === "dana" ? "Tes hanya memeriksa format kunci. Lingkungan, tarif dan izin aktivasi mengikuti server." :
+             "Tes membaca metode pembayaran. Periksa kode merchant dan kunci callback secara terpisah."}</p>
+          ${owner ? `<details><summary class="text-warning">${state?.configured ? "Ganti atau lepas akun" : "Pasang akun"}</summary>
+            ${start(id)}
+            <p class="small mt-2">Isi semua kolom untuk memasang akun produksi. Kunci lama tidak ditampilkan. Untuk melepas akun cukup isi password owner.</p>
+            <div class="row g-2">${Object.entries(fields).map(([key,title])=>`<label class="col-12 col-md-6">${title}
+              ${id==="dana" && key==="private_key" ? '<textarea class="form-control" name="dana_private_key" rows="4" spellcheck="false" autocapitalize="off"></textarea>' :
+              `<input type="${key.includes("key") || key.includes("secret") ? "password" : "text"}" autocomplete="off" spellcheck="false" autocapitalize="off" class="form-control" name="${id}_${key}">`}</label>`).join("")}</div>
+            ${password}
+            <div class="d-flex gap-2 flex-wrap mt-3">
+              <button type="submit" value="test" class="btn btn-outline-warning">Tes data baru</button>
+              <button type="submit" value="save" class="btn btn-warning" ${blocked?"disabled":""}>Simpan akun</button>
+              ${source!=="off" ? `<button type="submit" value="remove" class="btn btn-outline-danger" ${blocked?"disabled":""}>Lepas akun</button>` : ""}
+            </div>${result}</details>` : "<p>Pengelolaan akun tersedia untuk owner di VPS.</p>"}
+        </details>`;
+      }).join("")}
+      <p class="mt-3 small">Melepas akun menghentikan pemakaian di LIXAFA. Cabut kunci di penyedia jika sudah tidak digunakan. Profil Duitku bisa disimpan, tetapi transaksi Duitku belum didukung.</p>
+      ${hasPermission("finance:view") ? '<button class="btn btn-outline-warning" onclick="loadReports()">Kelola biaya pembayaran</button>' : ""}
+    </section>`;
+}
+
+window.submitConnection = function(event) {
+    event.preventDefault();
+    const form = event.target, action = event.submitter?.value;
+    if (!action || form.dataset.busy) return false;
+    const out = form.querySelector('[role="status"]');
+    const {password, ...fields} = Object.fromEntries(new FormData(form));
+    const provider = form.dataset.provider;
+    if (["test","save"].includes(action) && Object.values(fields).some(v=>!v.trim())) {
+        out.textContent = "Isi semua kolom akun baru."; return false;
+    }
+    if (action !== "test" && !confirm(event.submitter.textContent + " · " + provider + "? Perubahan berlaku langsung.")) return false;
+    form.dataset.busy = "1";
+    form.elements.password.value = "";
+    out.textContent = "Memeriksa…";
+    api("/admin/api/connections", {
+        method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({action,provider,password,revision:Number(form.dataset.revision),
+            fields:["test","save"].includes(action) ? fields : {}})
+    }).then(data=>{
+        if (action === "test") { out.textContent = data.message; return; }
+        form.reset();
+        alert(data.message);
+        window.loadApiMonitor();
+    }).catch(err=>{
+        out.textContent = err.status && err.status < 500 ? err.message : "Belum bisa memastikan hasil. Muat ulang status sebelum mencoba lagi.";
+    }).finally(()=>{delete form.dataset.busy;});
+    return false;
+};
+
+function integrationHealth(data) {
+    const check = data.checks || {}, live=data.provider_live || {}, state=data.connection_state || {};
+    const cards=[
+        ["Checkout", state.paused ? "Dijeda" : !state.checkout ? "Ditutup" : check.limited ? "Uji terbatas" : "Terbuka",
+            state.paused ? "Selesaikan transaksi lama sebelum ganti akun." : "Status akses pesanan baru.", "info"],
+        ["Digiflazz", !check.catalog_enabled ? "Harga nonaktif" : !check.send || !check.poll ? "Izin terbatas" : "Izin aktif",
+            !check.catalog_enabled ? "Aktifkan akses daftar harga di server." : "Buka Katalog untuk memeriksa jadwal dan hasil terakhir.",
+            check.catalog_enabled && check.send && check.poll ? "info":"warn"],
+        ["Tripay",live.tripay_channels?.count ? live.tripay_channels.count+" metode aktif" : "Perlu dicek",
+            live.tripay_channels?.count ? "Daftar metode terbaca. Callback perlu tes terpisah." : "Cek akun dan aktivasi metode merchant.",
+            live.tripay_channels?.count ? "good":"warn"],
+        ["DANA QRIS",data.dana_status?.enabled?"Diaktifkan":"Opsional",
+            data.dana_status?.enabled?"Uji nominal dan status pembayaran sebelum rilis.":"Tidak wajib jika menggunakan Tripay.","info"],
+        ["Backup",check.backup_at?"Terakhir diverifikasi":"Belum tercatat",
+            check.backup_at?new Date(check.backup_at).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"})+" WIB":"Jalankan ./deploy/lixafa backup di VPS.",check.backup_at?"good":"warn"]
+    ];
+    return `<section class="lh-grid" aria-label="Pemeriksaan integrasi">${cards.map(([name,status,note,tone])=>
+        `<article class="lh-${tone}"><small>${name}</small><strong>${escapeHtml(status)}</strong><span>${escapeHtml(note)}</span></article>`).join("")}</section>`;
+}
+
 function renderApiMonitor(data) {
     const providers = data.providers || {};
     const engine = data.engine || {};
@@ -5222,10 +5540,35 @@ function renderApiMonitor(data) {
             <button class="btn btn-sm btn-outline-primary" onclick="loadApiMonitor()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
         </div>
 
+        ${integrationHealth(data)}
+        <details class="api-settings-card mb-4">
+          <summary class="fw-bold">Panduan pemeriksaan sebelum jualan</summary>
+          <div class="lh-guide">
+            <section><h6>1. Digiflazz · Produk</h6>
+              <p>Cocokkan username buyer, mode akun, kunci API dan IP keluar VPS. Untuk menerima status, cocokkan juga secret webhook.</p>
+              <p>Ambil harga sekali. Periksa nama pemasok, SKU, modal dan waktu berlaku. Jangan terbitkan produk testing.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://developer.digiflazz.com/api/buyer/response-code/">Arti kode Digiflazz ↗</a>
+            </section>
+            <section><h6>2. Tripay · Pembayaran</h6>
+              <p>Pastikan kode merchant, API key dan private key berasal dari lingkungan yang sama. Periksa metode aktif dan biaya merchant.</p>
+              <p>Uji callback ke alamat HTTPS toko dengan akhiran <code>/callback</code>. Pastikan satu pembayaran tercatat satu kali dan nominalnya cocok.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://tripay.co.id/developer">Panduan Tripay ↗</a>
+            </section>
+            <section><h6>3. DANA QRIS · Opsional</h6>
+              <p>Periksa ID merchant, toko, partner dan kanal, kunci privat, izin QRIS serta tarif. Tes format kunci saja belum membuktikan pembayaran berhasil.</p>
+              <p>Cocokkan referensi, status dan nominal IDR. Jangan kirim top-up kedua saat status belum pasti.</p>
+              <a target="_blank" rel="noopener noreferrer" href="https://dashboard.dana.id/api-docs-v2/api/qris-acquirer/optional-api/query-payment">Status pembayaran DANA ↗</a>
+            </section>
+            <section><h6>4. Provider tambahan · Simulasi</h6>
+              <p>Periksa jalur JSON dan gunakan data contoh. Tes GET memerlukan izin alamat di VPS. Hasil simulasi tidak mengaktifkan penjualan atau pembayaran.</p>
+            </section>
+          </div>
+        </details>
+        ${providerSetup(data)}
         ${renderMetricCards(metrics)}
         ${renderProviderLive(data)}
         ${renderOperationalChecklist(data)}
-        ${renderApiSettings(data)}
+        <details class="mb-4"><summary class="mb-3">Pengaturan lanjutan dan alamat callback</summary>${renderApiSettings(data)}</details>
 
         <div class="api-status-grid mb-4">
             ${renderProviderCard(providers.tripay || { name: "Tripay" }, "bi-credit-card")}
@@ -5327,7 +5670,8 @@ window.refreshDigiflazzBalance = async function() {
     if (!ensurePermission("api:monitor")) return;
     try {
         const data = await api("/admin/api/provider/digiflazz/balance");
-        const deposit = data.response?.data?.deposit || 0;
+        const deposit = data.response?.data?.deposit;
+        if (!/^\d+(\.\d+)?$/.test(String(deposit))) throw Error("Saldo belum terbaca. Periksa izin dan akun buyer.");
         alert(`Saldo Digiflazz: ${formatCurrency(deposit)}`);
         await window.loadApiMonitor();
     } catch (error) {
@@ -5336,8 +5680,7 @@ window.refreshDigiflazzBalance = async function() {
 };
 
 window.syncProviderProducts = async function() {
-    if (!ensurePermission("products:manage")) return;
-    alert("Legacy catalog sync dikunci sampai Preview/Apply katalog tersedia.");
+    return window.loadCatalog();
 };
 
 window.createDigiflazzDeposit = async function() {
@@ -5354,7 +5697,11 @@ window.createDigiflazzDeposit = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ amount, bank, owner_name: ownerName })
         });
-        alert(JSON.stringify(data.response?.data || data.response, null, 2));
+        const result = data.response?.data;
+        const rows = Array.isArray(result) ? result : [result];
+        const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
+            .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
+        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal membuat tiket deposit Digiflazz.");
     }
@@ -5365,7 +5712,7 @@ window.showTripayChannels = async function() {
     try {
         const data = await api("/admin/api/provider/tripay/channels");
         const rows = Array.isArray(data.response?.data) ? data.response.data : [];
-        alert(rows.length ? rows.map((item) => `${item.code || item.method || "-"} - ${item.name || item.payment_name || "-"}`).join("\n") : JSON.stringify(data.response, null, 2));
+        alert(rows.length ? rows.slice(0,40).map(item=>adminNotice(String(item?.code || "-")+" · "+String(item?.name || "-"))).join("\n") : "Metode belum terbaca. Periksa akun merchant Tripay.");
     } catch (error) {
         showError(error, "Gagal mengambil channel Tripay.");
     }
@@ -5378,7 +5725,11 @@ window.showTripayTransactions = async function() {
         const params = new URLSearchParams();
         if (merchantRef) params.set("merchant_ref", merchantRef);
         const data = await api(`/admin/api/provider/tripay/transactions?${params.toString()}`);
-        alert(JSON.stringify(data.response?.data || data.response, null, 2));
+        const result = data.response?.data;
+        const rows = Array.isArray(result) ? result : [result];
+        const lines = rows.slice(0, 10).map(r => [r?.reference,r?.merchant_ref,r?.status,r?.bank,r?.account_no,r?.amount]
+            .filter(v => typeof v === "number" || (typeof v === "string" && /^[a-z0-9_. -]{1,80}$/i.test(v))).join(" · ")).filter(Boolean);
+        alert(lines.join("\n") || "Hasil belum dapat dikonfirmasi. Periksa panel penyedia sebelum mengulang.");
     } catch (error) {
         showError(error, "Gagal mengambil transaksi Tripay.");
     }
@@ -5388,7 +5739,7 @@ window.loadApiMonitor = async function() {
     if (!ensurePermission("api:monitor")) return;
     hideWorkspace();
     setActiveMenu("nav-api-monitor");
-    byId("page-title").innerText = "API Transaksi";
+    byId("page-title").innerText = "API & Pemasok";
     byId("api_monitor_container").style.display = "block";
     byId("api_monitor_content").innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat status API...</div>`;
 
@@ -5401,56 +5752,211 @@ window.loadApiMonitor = async function() {
     }
 };
 
+let informationPages;
+let currentInfo;
+const infoDrafts = new Map();
+
+function showInformation() {
+    const page = informationPages[currentInfo];
+    byId("info_public").href = "/informasi/" + currentInfo;
+    byId("info_body").value = infoDrafts.get(currentInfo) ?? page.body;
+    previewInformation();
+}
+
+function previewInformation() {
+    const page = informationPages[currentInfo];
+    const text = byId("info_body").value;
+    const dirty = text !== page.body;
+    if (dirty) infoDrafts.set(currentInfo, text);
+    else infoDrafts.delete(currentInfo);
+    const preview = byId("info_preview");
+    preview.replaceChildren();
+    const add = (tag, value) => {
+        const node = document.createElement(tag);
+        node.textContent = value;
+        preview.append(node);
+    };
+    add("h4", page.title);
+    for (const line of text.split("\n").map(s => s.trim()).filter(Boolean)) {
+        if (line.startsWith("## ")) add("h5", line.slice(3));
+        else add("p", line);
+    }
+    byId("info_cancel").disabled = !dirty;
+    byId("info_save").disabled = !dirty || !text.trim();
+    byId("info_status").textContent = dirty ? "Belum disimpan" : page.updated ? "Terbit " + page.updated : "Isi awal";
+    for (const option of byId("info_page").options) {
+        option.textContent = informationPages[option.value].title + (infoDrafts.has(option.value) ? " •" : "");
+    }
+}
+
+async function openInformation() {
+    const select = byId("info_page");
+    const body = byId("info_body");
+    const status = byId("info_status");
+    byId("info_warning").textContent = savedSite?.operator_info && savedSite?.support_email
+        ? "Periksa ketentuan, masa simpan data dan waktu penanganan pengaduan sebelum membuka penjualan."
+        : "Lengkapi identitas pengelola dan email bantuan di Identitas toko. Periksa masa simpan data dan waktu penanganan pengaduan.";
+    if (informationPages || select.dataset.busy) return;
+    select.dataset.busy = "1";
+    status.textContent = "Memuat halaman…";
+    try {
+        informationPages = await api("/admin/api/information");
+        for (const [slug, page] of Object.entries(informationPages)) select.add(new Option(page.title, slug));
+        select.disabled = body.disabled = false;
+        currentInfo = select.value;
+        select.onchange = () => { currentInfo = select.value; showInformation(); };
+        body.oninput = previewInformation;
+        byId("info_cancel").onclick = () => { infoDrafts.delete(currentInfo); showInformation(); };
+        byId("info_save").onclick = async () => {
+            if (!body.value.trim() || !ensurePermission("settings:manage")) return;
+            select.disabled = body.disabled = byId("info_cancel").disabled = byId("info_save").disabled = true;
+            status.textContent = "Menerbitkan…";
+            try {
+                informationPages[currentInfo] = await api("/admin/api/information/" + currentInfo, {
+                    method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify({body:body.value})
+                });
+                infoDrafts.delete(currentInfo);
+                showInformation();
+                status.textContent = "Perubahan sudah terbit.";
+            } catch (error) {
+                previewInformation();
+                status.textContent = error.message || "Gagal menerbitkan. Coba lagi.";
+            } finally { select.disabled = body.disabled = false; }
+        };
+        showInformation();
+    } catch (error) {
+        status.textContent = "Gagal memuat. Klik Halaman informasi untuk mencoba lagi.";
+    } finally { delete select.dataset.busy; }
+}
+
+function switchSiteTab(info) {
+    byId("site_editor").hidden = info;
+    byId("info_editor").hidden = !info;
+    byId("site_identity_tab").setAttribute("aria-pressed", String(!info));
+    byId("site_info_tab").setAttribute("aria-pressed", String(info));
+    if (info) openInformation();
+}
+
+let savedSite, logoPreview;
+const siteInput = key => byId("site_" + key + "_input");
+const siteDefaults = "/web/lixafa.webp";
+function readSite() {
+    return {
+        operator_info: siteInput("operator").value.trim(),
+        support_email: siteInput("email").value.trim(),
+        site_name: siteInput("name").value.trim(),
+        logo_url: siteInput("logo_url").value.trim(),
+        footer_text: siteInput("footer_text").value.trim()
+    };
+}
+
+function siteNotice(text, error = false) {
+    const notice = byId("site_notice");
+    notice.textContent = text;
+    notice.classList.toggle("text-danger", error);
+}
+
+function previewSite(event) {
+    const file = siteInput("logo_file");
+    const url = siteInput("logo_url");
+    if (event?.target === url) file.value = "";
+    if (event?.target === file && file.files.length) url.value = "";
+    const data = readSite();
+    const upload = file.files[0];
+    let error = "";
+    if (!data.site_name) error = "Isi nama website dulu.";
+    if (upload && (upload.size > 5242880 || !/\.(png|jpe?g|gif|webp)$/i.test(upload.name))) error = "Pilih gambar yang sesuai format dan ukuran.";
+    if (data.logo_url && (!/^https?:\/\/|^\/(?!\/)/i.test(data.logo_url) || !safeMediaUrl(data.logo_url))) error = "Periksa alamat logo.";
+    if (logoPreview) URL.revokeObjectURL(logoPreview);
+    logoPreview = upload && !error ? URL.createObjectURL(upload) : "";
+    const img = byId("site_image");
+    const src = logoPreview || (!error && data.logo_url) || siteDefaults;
+    if (img.getAttribute("src") !== src) img.src = src;
+    byId("site_title").textContent = data.site_name || "LIXAFA";
+    byId("site_footer").textContent = data.footer_text || "Top up game & produk digital dengan pembayaran praktis dan status pesanan yang jelas.";
+    const dirty = upload || Object.keys(data).some(key => data[key] !== savedSite[key]);
+    byId("site_save").disabled = !dirty || !!error;
+    byId("site_cancel").disabled = !dirty;
+    siteNotice(error || (dirty ? "Perubahan belum disimpan" : ""), !!error);
+}
+
+function restoreSite() {
+    siteInput("operator").value = savedSite.operator_info;
+    siteInput("email").value = savedSite.support_email;
+    siteInput("name").value = savedSite.site_name;
+    siteInput("logo_url").value = savedSite.logo_url;
+    siteInput("footer_text").value = savedSite.footer_text;
+    siteInput("logo_file").value = "";
+    previewSite();
+}
+
 window.loadSettings = async function() {
     if (!ensurePermission("settings:manage")) return;
     hideWorkspace();
     setActiveMenu("nav-settings");
-    byId("page-title").innerText = "Identitas Website";
+    byId("page-title").innerText = "Pengaturan website";
     byId("settings_container").style.display = "block";
-
+    byId("site_info_tab").onclick = () => switchSiteTab(true);
+    byId("site_identity_tab").onclick = () => switchSiteTab(false);
+    if (savedSite && !byId("site_cancel").disabled) return;
+    const fields = byId("site_fields");
+    if (fields.dataset.busy) return;
+    fields.dataset.busy = "1";
+    fields.disabled = true;
+    siteNotice("Memuat pengaturan…");
     try {
-        const data = await api("/admin/api/site-settings");
-        byId("site_name_input").value = data.site_name || "";
-        byId("site_logo_url_input").value = data.logo_url || "";
-        byId("site_footer_text_input").value = data.footer_text || "";
-    } catch (error) {
-        showError(error, "Gagal memuat pengaturan website.");
-    }
+        savedSite = await api("/admin/api/site-settings");
+        byId("site_editor").onsubmit = e => { e.preventDefault(); window.saveSiteSettings(); };
+        fields.oninput = previewSite;
+        byId("site_image").onerror = function() {
+            if (this.getAttribute("src") !== siteDefaults) {
+                this.src = siteDefaults;
+                siteNotice("Logo gagal dimuat. Periksa gambar sebelum menyimpan.", true);
+                byId("site_save").disabled = true;
+            }
+        };
+        byId("site_default").onclick = () => {
+            siteInput("logo_file").value = siteInput("logo_url").value = "";
+            previewSite();
+        };
+        byId("site_cancel").onclick = restoreSite;
+        restoreSite();
+        fields.disabled = false;
+    } catch {
+        siteNotice("Gagal memuat pengaturan. Buka kembali menu Website.", true);
+    } finally { delete fields.dataset.busy; }
 };
 
 window.saveSiteSettings = async function() {
-    if (!ensurePermission("settings:manage")) return;
-    let logoUrl = byId("site_logo_url_input").value.trim();
-    const fileInput = byId("site_logo_file_input");
-
+    const fields = byId("site_fields");
+    if (!ensurePermission("settings:manage") || fields.disabled || byId("site_save").disabled) return;
+    const data = readSite();
+    const file = siteInput("logo_file").files[0];
+    fields.dataset.busy = "1";
+    fields.disabled = byId("site_save").disabled = byId("site_cancel").disabled = true;
+    siteNotice("Menyimpan…");
     try {
-        if (fileInput.files && fileInput.files[0]) {
-            const formData = new FormData();
-            formData.append("file", fileInput.files[0]);
-            formData.append("folder", "logos");
-            const uploaded = await api("/admin/upload-image", {
-                method: "POST",
-                body: formData
-            });
-            logoUrl = uploaded.url || logoUrl;
-            byId("site_logo_url_input").value = logoUrl;
+        if (file) {
+            const form = new FormData();
+            form.append("folder", "logos");
+            form.append("file", file);
+            const uploaded = await api("/admin/upload-image", { method: "POST", body: form });
+            if (!uploaded.url) throw new Error("Logo gagal diunggah.");
+            data.logo_url = uploaded.url;
         }
-
         await api("/admin/api/site-settings", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                site_name: byId("site_name_input").value,
-                logo_url: logoUrl,
-                footer_text: byId("site_footer_text_input").value
-            })
+            method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data)
         });
-
-        fileInput.value = "";
+        savedSite = await api("/admin/api/site-settings");
+        restoreSite();
+        siteNotice("Pengaturan tersimpan.");
         await applyBranding();
-        alert("Pengaturan website berhasil disimpan.");
     } catch (error) {
-        showError(error, "Gagal menyimpan pengaturan website.");
+        previewSite();
+        siteNotice(error.message || "Gagal menyimpan pengaturan.", true);
+    } finally {
+        delete fields.dataset.busy;
+        fields.disabled = false;
     }
 };
 
@@ -5546,12 +6052,6 @@ document.addEventListener("DOMContentLoaded", async () => {
         byId(`${prefix}_cta_preset`)?.addEventListener("change", () => updatePromoCtaFromPreset(prefix));
         byId(`${prefix}_image_file`)?.addEventListener("change", () => uploadPromoImage(prefix));
     });
-
-    const btnSync = byId("btnSync");
-    if (btnSync) {
-        btnSync.disabled = true;
-        btnSync.title = "Legacy sync dikunci sampai Preview/Apply katalog tersedia";
-    }
 
     await applyBranding();
     await loadAdminContext();

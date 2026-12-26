@@ -13,6 +13,7 @@ const MAX_STORED_ORDER_ACCESS_TOKENS = 10;
 let checkoutIdempotencyKey = "";
 let confirmModal;
 let activePromos = [];
+let initialPromos;
 let appliedPromoCode = null;
 let customerToken = localStorage.getItem("customer_token") || "";
 let currentCustomer = null;
@@ -37,6 +38,9 @@ let promoApplySequence = 0;
 let promoRevalidationInFlight = false;
 let promoRevalidationSequence = 0;
 let lastConfirmedQuoteKey = "";
+let lastConfirmedAmount = null;
+let checkoutEnabled = false;
+let attemptContext = "";
 let selectedProduct = null;
 let pendingPostpaidOrder = null;
 
@@ -44,13 +48,7 @@ let pendingPostpaidOrder = null;
 let currentPopupStatus = null; 
 let currentPopupPaymentKey = null;
 
-const imageDb = {
-    "mobile legends": "https://placehold.co/400x400/1e1e2f/ffffff?text=Mobile+Legends",
-    "free fire": "https://placehold.co/400x400/ff5500/ffffff?text=Free+Fire",
-    "pubg": "https://placehold.co/400x400/ffcc00/000000?text=PUBG",
-    "axis": "https://placehold.co/400x400/660099/ffffff?text=AXIS",
-    "default": "https://placehold.co/400x400/cccccc/000000?text=GAME"
-};
+
 
 function normalizeCheckoutSku(value) {
     return String(value ?? "").trim().toLowerCase();
@@ -121,9 +119,9 @@ function rememberOrderAccess(order) {
     }
 }
 
-function clearRememberedOrder(orderId = currentOrderId) {
+function clearRememberedOrder(orderId = currentOrderId, keepReceipt = false) {
     const resolvedOrderId = String(orderId || "").trim();
-    if (resolvedOrderId) saveOrderAccessToken(resolvedOrderId, "");
+    if (resolvedOrderId && !keepReceipt) saveOrderAccessToken(resolvedOrderId, "");
 
     const storedOrderId = localStorage.getItem("last_order_id") || "";
     if (!resolvedOrderId || storedOrderId === resolvedOrderId) {
@@ -313,15 +311,39 @@ function hasAuthoritativeQuoteTotals(rawData) {
     ]);
 }
 
+function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang ditutup. Pesanan sebelumnya tetap bisa dicek.") {
+    checkoutEnabled = enabled;
+    const notice = document.getElementById("storeNotice");
+    notice.hidden = enabled;
+    notice.textContent = enabled ? "" : message;
+    for (const button of document.querySelectorAll("[data-needs-checkout]")) button.disabled = !enabled;
+    if (!enabled) {
+        document.getElementById("continuePaymentButton").textContent = "Pembelian sedang ditutup";
+        document.getElementById("heroAction").textContent = "Lihat katalog";
+        document.getElementById("footerPaymentChannels").textContent = "Pembayaran sedang ditutup";
+        document.getElementById("homepagePaymentChannels").innerHTML =
+            '<div class="empty-storefront">Pembayaran sedang ditutup. Kamu masih bisa mengecek pesanan sebelumnya.</div>';
+    } else {
+        loadPaymentChannels();
+    }
+}
+
 async function loadSiteBranding() {
     try {
         const res = await fetch("/api/site-settings");
-        if (!res.ok) return;
+        if (!res.ok) throw new Error("Status toko tidak tersedia");
         const data = await res.json();
+        setStoreAvailability(data.checkout_enabled === true);
+        const support = document.getElementById("storeSupport");
+        if (support && /^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(data.support_email || "")) {
+            support.href = "mailto:" + data.support_email;
+            support.textContent = data.support_email;
+            support.hidden = false;
+        }
         const siteName = data.site_name || "LIXAFA";
         const logoUrl = safeMediaUrl(data.logo_url || "");
 
-        document.title = `${siteName} - Topup Digital Modern`;
+        document.title = `${siteName} | Top Up Game, Pulsa dan Produk Digital`;
 
         document.querySelectorAll("[data-site-name]").forEach((element) => {
             element.textContent = siteName;
@@ -336,48 +358,20 @@ async function loadSiteBranding() {
             if (logoUrl) {
                 element.classList.add("has-image");
                 const img = document.createElement("img");
+                img.addEventListener("error", () => {
+                    img.remove();
+                    element.classList.remove("has-image");
+                }, { once: true });
+                img.alt = "";
+                img.width = img.height = 256;
                 img.src = logoUrl;
-                img.alt = siteName;
                 element.appendChild(img);
             } else {
                 element.classList.remove("has-image");
             }
         });
     } catch (err) {
-        console.error("Gagal memuat branding website:", err);
-    }
-}
-
-async function loadPublicPages() {
-    const pageLinks = document.querySelectorAll("[data-footer-page]");
-    if (!pageLinks.length) return;
-
-    try {
-        const res = await fetch("/api/pages");
-        if (!res.ok) throw new Error("Gagal memuat halaman informasi");
-        const data = await res.json();
-        const pages = Array.isArray(data.pages) ? data.pages : [];
-        const matchers = {
-            about: ["tentang", "about"],
-            terms: ["syarat", "ketentuan", "terms", "condition"],
-            privacy: ["privasi", "privacy", "kebijakan"]
-        };
-
-        pageLinks.forEach((link) => {
-            const key = link.dataset.footerPage;
-            const keywords = matchers[key] || [];
-            const page = pages.find((item) => {
-                const haystack = `${item.slug || ""} ${item.title || ""} ${item.page_type || ""}`.toLowerCase();
-                return keywords.some((keyword) => haystack.includes(keyword));
-            });
-
-            if (!page?.url) return;
-            link.href = safeHref(page.url) || page.url;
-            link.textContent = page.title || link.textContent.replace(" belum tersedia", "");
-            link.classList.remove("is-disabled");
-        });
-    } catch (err) {
-        console.error("Gagal memuat halaman informasi:", err);
+        setStoreAvailability(false, "Status toko belum bisa dimuat. Muat ulang halaman untuk mencoba lagi.");
     }
 }
 
@@ -425,7 +419,7 @@ function derivePaymentChannelLoadState({ loading = false, error = "", channels =
 
 function paymentIconLabel(channel) {
     const code = normalizePaymentCode(channel.code);
-    if (code === "WALLET") return `<i class="fas fa-wallet"></i> Wallet`;
+    if (code === "WALLET") return `<i class="fas fa-wallet"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 9V6H3v14h18v-4M3 6l15-4v4M22 11h-6v4h6z"/></svg></i> Wallet`;
     return escapeHtml(code);
 }
 
@@ -518,6 +512,9 @@ function channelAvailability(channel, amount) {
     if (!numericAmount || numericAmount <= 0) {
         return { enabled: true, note: "" };
     }
+    if (channel.amount_ranges?.length && !channel.amount_ranges.some(([lo,hi]) => numericAmount >= lo && (!hi || numericAmount <= hi))) {
+        return {enabled:false, note:"Nominal di luar batas QRIS. Pilih metode lain."};
+    }
     if (min && numericAmount < min) {
         return { enabled: false, note: `Min ${formatCurrency(min)}` };
     }
@@ -537,7 +534,7 @@ function paymentFeeLabel(channel, amount) {
         const quotedFee = Math.max(0, Number(quote.payment_fee || 0));
         return quotedFee > 0 ? `+ ${formatCurrency(quotedFee)}` : "Tanpa admin";
     }
-    return "Dihitung server";
+    return "Cek biaya";
 }
 
 function renderPaymentChannels() {
@@ -551,7 +548,7 @@ function renderPaymentChannels() {
             <div class="payment-group-title-txn">Promo Gratis</div>
             <div class="payment-option-txn active" role="status" aria-label="Promo gratis, pembayaran tidak diperlukan">
                 <div class="payment-option-left-txn">
-                    <span class="payment-option-logo-txn"><i class="fas fa-gift"></i> FREE</span>
+                    <span class="payment-option-logo-txn"><i class="fas fa-gift"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8h18v4H3zM5 12v9h14v-9M12 21V8C2 8 6-3 12 8c6-11 10 0 0 0"/></svg></i> FREE</span>
                     <div class="payment-option-copy">
                         <span style="font-size:12px;">Promo Gratis</span>
                         <small class="payment-option-note">Tidak perlu pembayaran Tripay</small>
@@ -622,13 +619,14 @@ function renderPaymentChannels() {
             const availability = channelAvailability(channel, amount);
             const isActive = code === resolvedMethod && availability.enabled;
             const feeLabel = paymentFeeLabel(channel, amount);
+            const showCode = code !== normalizePaymentCode(channel.name || code) && code.length <= 6;
             return `
                 <button type="button" class="payment-option-txn ${isActive ? "active" : ""} ${availability.enabled ? "" : "disabled"}"
                     data-payment-method="${escapeHtml(code)}" aria-pressed="${isActive ? "true" : "false"}"
                     aria-label="${escapeHtml(`${channel.name || code}, ${feeLabel}${availability.note ? `, ${availability.note}` : ""}`)}"
                     ${availability.enabled ? "" : "disabled aria-disabled=\"true\""}>
                     <div class="payment-option-left-txn">
-                        ${safeMediaUrl(channel.icon_url) ? `<img src="${escapeHtml(safeMediaUrl(channel.icon_url))}" alt="${escapeHtml(channel.name || code)}" style="height:22px;max-width:72px;object-fit:contain;">` : `<span class="payment-option-logo-txn">${paymentIconLabel(channel)}</span>`}
+                        ${safeMediaUrl(channel.icon_url) ? `<img src="${escapeHtml(safeMediaUrl(channel.icon_url))}" alt="${escapeHtml(channel.name || code)}" style="height:22px;max-width:72px;object-fit:contain;">` : showCode ? `<span class="payment-option-logo-txn">${paymentIconLabel(channel)}</span>` : ""}
                         <div class="payment-option-copy">
                             <span style="font-size:12px;">${escapeHtml(channel.name || code)}</span>
                             ${availability.note ? `<small class="payment-option-note">${escapeHtml(availability.note)}</small>` : ""}
@@ -750,65 +748,151 @@ async function loadStorefrontStats() {
         const successOrdersNode = document.getElementById("storefront_success_orders");
         const productCountNode = document.getElementById("storefront_product_count");
         const promoCountNode = document.getElementById("storefront_promo_count");
-        if (successRateNode) successRateNode.textContent = successRate ? `${successRate.toLocaleString("id-ID")}% sukses` : "Sistem otomatis 24 jam";
-        if (successOrdersNode) successOrdersNode.textContent = successOrders ? `${successOrders.toLocaleString("id-ID")} order sukses` : "Garansi status transaksi";
-        if (productCountNode) productCountNode.textContent = productCount ? `${productCount.toLocaleString("id-ID")} produk aktif` : "Katalog aktif";
-        if (promoCountNode) promoCountNode.textContent = promoCount ? `${promoCount.toLocaleString("id-ID")} promo aktif` : "Voucher dan campaign";
+        if (successRateNode) successRateNode.textContent = successRate ? `${successRate.toLocaleString("id-ID")}% sukses` : "Cek status pesanan kapan saja";
+        if (successOrdersNode) successOrdersNode.textContent = successOrders ? `${successOrders.toLocaleString("id-ID")} order sukses` : "Lacak dengan ID pesanan";
+        if (productCountNode) productCountNode.textContent = productCount ? `${productCount.toLocaleString("id-ID")} produk aktif` : "Katalog sedang disiapkan";
+        if (promoCountNode) promoCountNode.textContent = promoCount ? `${promoCount.toLocaleString("id-ID")} promo aktif` : "Belum ada promo aktif";
     } catch (error) {
         console.error("Gagal memuat statistik storefront:", error);
     }
 }
 
-window.customerLogin = async function() {
+let googleCredential = "";
+let authBusy = false;
+let googleVersion = 0;
+
+function resetGoogleSignup() {
+    googleCredential = "";
+    document.getElementById("googleComplete").reset();
+    document.getElementById("googleEmail").textContent = "";
+    document.getElementById("googleComplete").hidden = true;
+    document.getElementById("passwordAccess").hidden = false;
+    document.getElementById("authFeedback").textContent = "";
+}
+
+async function authenticateCustomer(action, payload) {
+    if (authBusy) return;
+    authBusy = true;
+    const feedback = document.getElementById("authFeedback");
+    const buttons = document.querySelectorAll("#customer_auth_panel button[type=submit]");
+    buttons.forEach(button => button.disabled = true);
+    feedback.textContent = "";
     try {
-        const data = await fetch("/api/customer/login", {
+        const response = await fetch("/api/customer/" + action, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                phone: document.getElementById("customer_login_phone").value,
-                password: document.getElementById("customer_login_password").value
-            })
-        }).then(async (res) => {
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.detail || "Login customer gagal.");
-            return json;
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify(payload),
         });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+            feedback.textContent = typeof data.detail === "string" ? data.detail :
+                (data.message || "Cek kembali data akunmu dan coba lagi.");
+            return;
+        }
+        if (action === "google" && data.needs_phone) {
+            googleCredential = payload.credential;
+            document.getElementById("passwordAccess").hidden = true;
+            document.getElementById("googleComplete").hidden = false;
+            document.getElementById("googleEmail").textContent = data.email;
+            document.getElementById("googlePhone").focus();
+            return;
+        }
+        if (!data.token || !data.customer) throw new Error();
+        document.getElementById("customerLoginTab").reset();
+        document.getElementById("customerRegisterTab").reset();
+        resetGoogleSignup();
         setCustomerSession(data.token, data.customer);
         await window.loadCustomerAccount();
-    } catch (error) {
-        Swal.fire("Login Gagal", error.message, "error");
+    } catch {
+        feedback.textContent = "Belum bisa terhubung. Coba lagi sebentar.";
+    } finally {
+        authBusy = false;
+        buttons.forEach(button => button.disabled = false);
     }
 }
 
-window.customerRegister = async function() {
+async function prepareGoogleLogin() {
+    const version = ++googleVersion;
+    const access = document.getElementById("googleAccess");
+    const button = document.getElementById("googleButton");
+    access.hidden = true;
+    button.replaceChildren();
+    if (location.protocol !== "https:" || customerToken) return;
     try {
-        const data = await fetch("/api/customer/register", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                name: document.getElementById("customer_register_name").value,
-                phone: document.getElementById("customer_register_phone").value,
-                email: document.getElementById("customer_register_email").value,
-                password: document.getElementById("customer_register_password").value
-            })
-        }).then(async (res) => {
-            const json = await res.json();
-            if (!res.ok) throw new Error(json.detail || "Registrasi customer gagal.");
-            return json;
+        const response = await fetch("/api/customer/google/config", {cache: "no-store"});
+        if (!response.ok) return;
+        const config = await response.json();
+        if (!config.enabled || config.origin !== location.origin || version !== googleVersion) return;
+        if (!window.google?.accounts?.id) {
+            await new Promise((resolve, reject) => {
+                const script = document.createElement("script");
+                script.src = "https://accounts.google.com/gsi/client";
+                script.async = true;
+                script.onload = resolve;
+                script.onerror = reject;
+                document.head.appendChild(script);
+            });
+        }
+        if (version !== googleVersion || customerToken) return;
+        const client = window.google.accounts.id;
+        client.initialize({
+            client_id: config.client_id, nonce: config.nonce, auto_select: false,
+            callback: ({credential}) => {
+                if (credential && version === googleVersion && !customerToken) {
+                    authenticateCustomer("google", {credential});
+                }
+            },
         });
-        setCustomerSession(data.token, data.customer);
-        await window.loadCustomerAccount();
-    } catch (error) {
-        Swal.fire("Registrasi Gagal", error.message, "error");
+        access.hidden = false;
+        client.renderButton(button, {
+            type: "standard", theme: "filled_black", size: "large", text: "continue_with",
+            shape: "pill", locale: "id", width: Math.min(380, button.clientWidth),
+        });
+    } catch {
+        if (version === googleVersion) access.hidden = true;
     }
+}
+
+function bindCustomerAuth() {
+    const modal = document.getElementById("customerAccountModal");
+    const value = id => document.getElementById(id).value;
+    const bind = (id, action, payload) => {
+        document.getElementById(id).addEventListener("submit", event => {
+            event.preventDefault();
+            authenticateCustomer(action, payload());
+        });
+    };
+    bind("customerLoginTab", "login", () => ({
+        phone: value("customer_login_phone"), password: value("customer_login_password"),
+    }));
+    bind("customerRegisterTab", "register", () => ({
+        name: value("customer_register_name").trim(), phone: value("customer_register_phone"),
+        email: value("customer_register_email").trim() || null, password: value("customer_register_password"),
+    }));
+    bind("googleComplete", "google", () => ({credential: googleCredential, phone: value("googlePhone")}));
+    document.getElementById("googleCancel").addEventListener("click", resetGoogleSignup);
+    modal.addEventListener("shown.bs.modal", prepareGoogleLogin);
+    modal.addEventListener("hidden.bs.modal", () => {
+        ++googleVersion;
+        resetGoogleSignup();
+        document.getElementById("customer_login_password").value = "";
+        document.getElementById("customer_register_password").value = "";
+    });
+    modal.addEventListener("shown.bs.tab", () => {
+        document.getElementById("authFeedback").textContent = "";
+    });
 }
 
 window.customerLogout = function() {
     setCustomerSession("", null);
     window.loadCustomerAccount();
+    bootstrap.Tab.getOrCreateInstance(document.getElementById("loginTab")).show();
+    document.getElementById("loginTab").focus();
+    prepareGoogleLogin();
 }
 
 window.createWalletOpenPayment = async function() {
+    if (!checkoutEnabled) return Swal.fire("Deposit ditutup", "Silakan coba lagi nanti.", "info");
     if (!customerToken) {
         Swal.fire("Login Diperlukan", "Login customer dulu untuk membuat kode deposit wallet.", "warning");
         return;
@@ -840,6 +924,9 @@ window.createWalletOpenPayment = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ method: "QRIS", amount })
         });
+        if (data.payment_creation_pending) {
+            return Swal.fire("Tagihan sedang diperiksa", `Simpan referensi ${data.merchant_ref}. Jangan buat deposit lagi sampai statusnya jelas.`, "info");
+        }
         const amountInfo = data.type === "invoice"
             ? `<div class="small text-muted mt-3">Saldo masuk: <strong>Rp ${Number(data.amount || 0).toLocaleString("id-ID")}</strong><br>Biaya payment: Rp ${Number(data.payment_fee || 0).toLocaleString("id-ID")}<br>Total bayar: <strong>Rp ${Number(data.total || 0).toLocaleString("id-ID")}</strong></div>`
             : "";
@@ -872,7 +959,7 @@ window.loadCustomerAccount = async function() {
     if (!authPanel || !dashboardPanel) return;
 
     if (!customerToken) {
-        authPanel.style.display = "block";
+        authPanel.hidden = false;
         dashboardPanel.style.display = "none";
         return;
     }
@@ -885,8 +972,9 @@ window.loadCustomerAccount = async function() {
             customerFetch("/api/customer/tickets")
         ]);
         currentCustomer = me.customer;
-        authPanel.style.display = "none";
+        authPanel.hidden = true;
         dashboardPanel.style.display = "block";
+        document.querySelector("#customerAccountModal .btn-close").focus();
         document.getElementById("customer_account_name").textContent = currentCustomer.name || "Customer";
         document.getElementById("customer_account_phone").textContent = currentCustomer.phone || "";
         document.getElementById("customer_wallet_balance").textContent = formatCurrency(wallet.balance || 0);
@@ -937,7 +1025,7 @@ window.loadCustomerAccount = async function() {
             : `<tr><td colspan="5" class="text-center text-muted py-3">Belum ada ticket.</td></tr>`;
     } catch (error) {
         setCustomerSession("", null);
-        authPanel.style.display = "block";
+        authPanel.hidden = false;
         dashboardPanel.style.display = "none";
     }
 }
@@ -969,7 +1057,7 @@ window.trackOrderFromAccount = function(orderId) {
     if (accountModal) accountModal.hide();
     const input = document.getElementById("input_cek_pesanan");
     if (input) input.value = orderId;
-    const modal = new bootstrap.Modal(document.getElementById("modalCekPesanan"));
+    const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("modalCekPesanan"));
     modal.show();
     cekStatusPesanan();
 }
@@ -1014,6 +1102,21 @@ function handleCheckoutIdentityChange() {
 }
 
 function bindStorefrontInteractions() {
+    const trackingInput = document.getElementById("input_cek_pesanan");
+    const trackingModal = document.getElementById("modalCekPesanan");
+    document.getElementById("trackingForm")?.addEventListener("submit", (event) => {
+        event.preventDefault();
+        if (!trackingRequest) cekStatusPesanan();
+    });
+    trackingInput?.addEventListener("input", clearTrackingResult);
+    trackingModal?.addEventListener("shown.bs.modal", () => {
+        if (!trackingInput.value) trackingInput.focus();
+    });
+    trackingModal?.addEventListener("hidden.bs.modal", () => {
+        clearTrackingResult();
+        trackingInput.value = "";
+    });
+
     const promoGrid = document.getElementById("promoCampaignGrid");
     promoGrid?.addEventListener("click", (event) => {
         const button = event.target.closest("[data-promo-index]");
@@ -1086,7 +1189,7 @@ function bindStorefrontInteractions() {
             restoreSelectedSkuPricing();
             const feedback = document.getElementById("promo_code_feedback");
             if (feedback) {
-                feedback.textContent = typedCode ? "Kode berubah. Tekan Apply untuk memvalidasi ulang." : "";
+                feedback.textContent = typedCode ? "Kode berubah. Tekan Pakai untuk memvalidasi ulang." : "";
                 feedback.style.color = "var(--muted)";
             }
         }
@@ -1113,17 +1216,17 @@ function bindStorefrontInteractions() {
 document.addEventListener("DOMContentLoaded", () => {
     confirmModal = new bootstrap.Modal(document.getElementById('confirmModal'));
     bindStorefrontInteractions();
+    bindCustomerAuth();
     loadSiteBranding();
-    loadPublicPages();
-    loadPaymentChannels();
+
     loadProducts();
-    loadActivePromos();
+    initialPromos = loadActivePromos();
     loadCustomerSession();
     loadStorefrontStats();
     syncCheckoutControls();
 
     const lastOrderId = localStorage.getItem("last_order_id");
-    console.log("Cek tagihan terakhir:", lastOrderId);
+
 
     if (lastOrderId) {
         currentOrderId = lastOrderId;
@@ -1166,8 +1269,12 @@ function renderPromoCampaigns() {
     const container = document.getElementById("promoCampaignGrid");
     if (!container) return;
 
+    const summary = document.getElementById("promoSummary");
+    if (summary) summary.textContent = activePromos.length
+        ? "Cek syarat dan masa berlaku voucher sebelum bayar."
+        : "Belum ada promo aktif. Cek lagi nanti, ya.";
     if (!activePromos.length) {
-        container.innerHTML = `<div class="empty-storefront">Belum ada promo aktif yang ditampilkan saat ini.</div>`;
+        container.replaceChildren();
         return;
     }
 
@@ -1456,7 +1563,7 @@ function renderPaymentGuide(data = {}) {
     const paymentMethod = data.payment_method || data.method || "";
     const total = Number(data.total || data.amount || 0);
     const payCode = String(data.pay_code || "").trim();
-    const qrUrl = safeMediaUrl(data.qr_url);
+    const qrUrl = /^data:image\/png;base64,[A-Za-z0-9+/]+=*$/.test(data.qr_url || "") ? data.qr_url : safeMediaUrl(data.qr_url);
     const qrString = String(data.qr_string || "").trim();
     const payUrl = safeHref(data.pay_url || "");
     const expiredAt = formatPaymentExpiry(data.payment_expired_at || data.expired_time || data.expired_at);
@@ -1531,9 +1638,7 @@ function getImageUrl(provider) {
         const safeCandidate = safeMediaUrl(candidate);
         if (safeCandidate) return safeCandidate;
     }
-    const key = (provider || "").toLowerCase();
-    for (let k in imageDb) { if (key.includes(k)) return imageDb[k]; }
-    return imageDb["default"];
+    return "";
 }
 
 function formatShortCurrency(value) {
@@ -1587,7 +1692,8 @@ function renderProviderCard(provider) {
     return `
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="game-card" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
-                <img src="${escapeHtml(heroImage)}" alt="${escapeHtml(provider.name || "Produk")}">
+                ${heroImage ? `<img width="160" height="160" loading="lazy" decoding="async" src="${escapeHtml(heroImage)}" alt="">`
+                    : `<span class="provider-initials" aria-hidden="true">${escapeHtml((provider.name || "L").split(/\s+/).slice(0, 3).map(word => word[0]).join("").toUpperCase())}</span>`}
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
                 <div class="game-card-meta">
@@ -1660,7 +1766,9 @@ function renderGameList() {
     });
     const providers = Object.values(providerMap).filter((provider) => providerMatchesSearch(provider, searchTerm));
     if (!providers.length) {
-        container.innerHTML = `<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci lain.</div>`;
+        container.innerHTML = products.length
+            ? '<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci lain.</div>'
+            : '<div class="empty-storefront">Katalog sedang disiapkan. Belum ada produk yang bisa dibeli.</div>';
         return;
     }
     container.innerHTML = `
@@ -1684,7 +1792,12 @@ function openGameOrder(provider) {
     appliedPromoCode = null;
     lastConfirmedQuoteKey = "";
     document.getElementById("game-title").innerText = provider;
-    document.getElementById("game-image").src = getImageUrl(provider);
+    const providerImage = document.getElementById("game-image");
+    const image = getImageUrl(provider);
+    providerImage.onerror = () => { providerImage.hidden = true; };
+    providerImage.hidden = !image;
+    if (image) providerImage.src = image;
+    else providerImage.removeAttribute("src");
     const gameMeta = document.getElementById("game-meta");
     if (gameMeta) {
         gameMeta.innerText = selectedProviderData?.description || "";
@@ -1696,21 +1809,24 @@ function openGameOrder(provider) {
     const providerIsPostpaid = providerItems.length > 0 && providerItems.every((item) => String(item.product_type || "prepaid").toLowerCase() === "postpaid");
     if (providerIsPostpaid) {
         inputContainer.innerHTML = `
-            <div class="col-12"><label class="visually-hidden" for="user_id">Nomor pelanggan</label><input type="text" id="user_id" class="form-control form-control-lg bg-light" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
+            <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
         `;
     } else if (provider.toLowerCase().includes("mobile legends")) {
         inputContainer.innerHTML = `
-            <div class="col-7"><label class="visually-hidden" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control form-control-lg bg-light" placeholder="User ID" autocomplete="off"></div>
-            <div class="col-5"><label class="visually-hidden" for="zone_id">Zone ID</label><input type="text" inputmode="numeric" id="zone_id" class="form-control form-control-lg bg-light" placeholder="Zone ID" autocomplete="off"></div>
+            <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
+            <div class="col-5"><label class="form-label-custom" for="zone_id">Zone ID</label><input type="text" inputmode="numeric" id="zone_id" class="form-control" placeholder="1234" autocomplete="off"></div>
         `;
     } else {
         inputContainer.innerHTML = `
-            <div class="col-12"><label class="visually-hidden" for="user_id">ID game</label><input type="text" id="user_id" class="form-control form-control-lg bg-light" placeholder="Masukkan ID Game" autocomplete="off"></div>
+            <div class="col-12"><label class="form-label-custom" for="user_id">ID akun atau nomor tujuan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan ID atau nomor" autocomplete="off"></div>
         `;
     }
     
     document.getElementById("nickname-box").style.display = "none";
     document.getElementById("player-nickname").innerText = "";
+    document.getElementById("player-nickname").dataset.name = "";
+    clearTimeout(typingTimer);
+    nicknameSequence++;
     const homeView = document.getElementById("home-view");
     const orderView = document.getElementById("order-view");
     homeView.style.display = "none";
@@ -1746,6 +1862,9 @@ function resetCheckoutState() {
 window.resetCheckoutState = resetCheckoutState;
 
 function showHome() {
+    document.getElementById("order-view").classList.remove("active");
+    document.getElementById("home-view").classList.add("active");
+    if (typeof setActiveNavSection === "function") setActiveNavSection("home");
     document.getElementById("order-view").style.display = "none";
     document.getElementById("home-view").style.display = "block";
     resetCheckoutState();
@@ -1760,7 +1879,7 @@ function renderNominals(provider) {
         grid.innerHTML = `<div class="col-12"><div class="empty-storefront">Nominal belum tersedia untuk provider ini.</div></div>`;
         return;
     }
-    items.forEach(p => {
+    grid.innerHTML = items.map(p => {
         const productType = String(p.product_type || "prepaid").toLowerCase();
         const isPostpaid = productType === "postpaid";
         const providerAvailable = p.buyer_product_status !== false && p.seller_product_status !== false;
@@ -1771,7 +1890,7 @@ function renderNominals(provider) {
         const hasDiscount = originalPrice > effectivePrice;
         const promoBadge = p.promo_applied?.badge || p.promo_badge || "";
         const orderCount = Number(p.order_count || 0);
-        grid.innerHTML += `
+        return `
             <div class="col-6 col-md-4">
                 <button type="button" class="nominal-card ${disabled ? "opacity-50" : ""}" data-sku="${escapeHtml(p.sku || "")}"
                     aria-pressed="false" aria-label="${escapeHtml(`${p.name || "Nominal"}, ${isPostpaid ? "cek tagihan" : formatCurrency(effectivePrice)}`)}"
@@ -1785,7 +1904,7 @@ function renderNominals(provider) {
                     ${orderCount ? `<div class="small text-muted mt-1">${orderCount.toLocaleString("id-ID")} order</div>` : ""}
                 </button>
             </div>`;
-    });
+    }).join("");
 }
 
 function selectSku(sku, name, price, originalPrice, element) {
@@ -2341,64 +2460,34 @@ function selectPayment(method, element) {
 }
 
 let typingTimer;
+let nicknameSequence = 0;
 function cekNicknameOtomatis() {
     clearTimeout(typingTimer);
-    if (String(selectedProduct?.product_type || "prepaid").toLowerCase() === "postpaid") {
-        const box = document.getElementById("nickname-box");
-        const nickElement = document.getElementById("player-nickname");
-        if (box) box.style.display = "none";
-        if (nickElement) nickElement.dataset.name = "Pascabayar";
-        return;
-    }
-    const uid = document.getElementById("user_id")?.value;
-    const zid = document.getElementById("zone_id")?.value || "";
-    // Ambil nama provider (game) yang sedang dipilih user
-    const gameCode = selectedProvider || "game"; 
-
-    if (!uid || uid.length < 4) {
-        document.getElementById("nickname-box").style.display = "none";
-        // Kosongkan dataset jika ID dihapus
-        const nickElement = document.getElementById("player-nickname");
-        if (nickElement) nickElement.dataset.name = "";
-        return;
-    }
-
-    document.getElementById("nickname-box").style.display = "block";
-    document.getElementById("player-nickname").innerText = "Mencari data ke server...";
-    document.getElementById("player-nickname").className = "text-secondary fs-5";
-
+    const sequence = ++nicknameSequence;
+    const box = document.getElementById("nickname-box");
+    const name = document.getElementById("player-nickname");
+    const { uid, zoneId } = getCheckoutQuoteContext();
+    name.dataset.name = "";
+    box.style.display = "none";
+    if (!checkoutEnabled || isSelectedPostpaid() || uid.length < 3 || (document.getElementById("zone_id") && !zoneId)) return;
+    box.style.display = "flex";
+    name.textContent = "Memeriksa tujuan…";
     typingTimer = setTimeout(async () => {
+        let verifiedName = "";
         try {
-            // Memanggil API Backend yang kita buat di topup_routes.py
-            const res = await fetch("/check-nickname", { 
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ 
-                    game_code: gameCode, 
-                    user_id: uid, 
-                    zone_id: zid 
-                })
+            const res = await fetch("/check-nickname", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ game_code: selectedProvider, user_id: uid, zone_id: zoneId })
             });
-            
             const data = await res.json();
-
-            if (!res.ok) {
-                // Jika API membalas ID tidak ditemukan / error
-                document.getElementById("player-nickname").innerText = "ID Tidak Ditemukan";
-                document.getElementById("player-nickname").className = "text-danger fw-bold fs-5";
-                document.getElementById("player-nickname").dataset.name = ""; // Kosongkan dataset
-            } else {
-                // Jika Nickname berhasil ditemukan
-                document.getElementById("player-nickname").innerText = data.nickname;
-                document.getElementById("player-nickname").className = "text-success fw-bold fs-5";
-                document.getElementById("player-nickname").dataset.name = data.nickname; // Simpan untuk struk
-            }
-        } catch (err) {
-            document.getElementById("player-nickname").innerText = "Gagal menghubungi server";
-            document.getElementById("player-nickname").className = "text-danger fw-bold fs-5";
-            document.getElementById("player-nickname").dataset.name = "";
+            if (res.ok && data.verified === true) verifiedName = data.nickname || "";
+        } catch {
+            // Never infer a verified name from an ID or failed lookup.
         }
-    }, 1000); // Tunggu user selesai mengetik 1 detik sebelum hit API
+        if (sequence !== nicknameSequence) return;
+        name.dataset.name = verifiedName;
+        name.textContent = verifiedName || "Nama belum bisa diverifikasi. Periksa lagi nomor atau ID tujuan.";
+    }, 600);
 }
 
 function calculatePaymentFee(basePrice, method) {
@@ -2431,18 +2520,19 @@ function updateCheckoutSummary({ refresh = true } = {}) {
             ? "Pilih pembayaran"
             : (paymentQuoteError
                 ? "Gagal menghitung"
-                : (isLoading ? "Menghitung..." : (quote ? "Siap checkout" : "Menunggu quote"))));
+                : (isLoading ? "Menghitung..." : (quote ? "Harga tersedia" : "Belum dihitung"))));
     const freeCheckout = shouldUseFreeCheckout(quote);
+    const pending = isLoading ? "Menghitung…" : "—";
     const values = {
         summary_status_label: statusLabel,
         summary_provider: selectedProvider || "-",
         summary_item: selectedItemName || "Pilih nominal",
         summary_method: paymentMethodDisplay(freeCheckout ? "FREE_PROMO" : method),
-        summary_base_price: formatCurrency(originalPrice),
+        summary_base_price: selectedSku && !isSelectedPostpaid() ? formatCurrency(originalPrice) : pending,
         summary_discount: discountAmount > 0 ? `- ${formatCurrency(discountAmount)}` : formatCurrency(0),
-        summary_fee: quote ? formatCurrency(adminFee) : "Menunggu quote",
+        summary_fee: quote ? formatCurrency(adminFee) : pending,
         summary_promo: promoLabelForQuote(quote),
-        summary_total: quote ? formatCurrency(totalPrice) : "Menunggu quote",
+        summary_total: quote ? formatCurrency(totalPrice) : pending,
     };
     Object.entries(values).forEach(([id, value]) => {
         const node = document.getElementById(id);
@@ -2461,9 +2551,8 @@ function isSelectedPostpaid() {
 }
 
 async function preparePostpaidOrder(accountId, method) {
-    if (pendingPostpaidOrder && pendingPostpaidOrder.sku === selectedSku && pendingPostpaidOrder.customer_no === accountId && pendingPostpaidOrder.method === method) {
-        return pendingPostpaidOrder;
-    }
+    const key = getCheckoutQuoteContext().key;
+    pendingPostpaidOrder = null;
     const waPembeli = document.getElementById("wa_pembeli")?.value || "";
     if (!waPembeli) throw new Error("Nomor WhatsApp wajib diisi.");
     const headers = { "Content-Type": "application/json" };
@@ -2473,6 +2562,7 @@ async function preparePostpaidOrder(accountId, method) {
         headers,
         body: JSON.stringify({
             phone: waPembeli,
+            preview_only: true,
             customer_no: accountId,
             sku: selectedSku,
             method,
@@ -2480,12 +2570,14 @@ async function preparePostpaidOrder(accountId, method) {
         })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || "Cek tagihan gagal.");
-    pendingPostpaidOrder = { ...data, sku: selectedSku, customer_no: accountId, method };
+    if (!res.ok || !data.preview_only) throw new Error(quoteErrorMessage(data, "Cek tagihan gagal."));
+    if (key !== getCheckoutQuoteContext().key) throw new Error("Data berubah. Cek tagihan kembali.");
+    pendingPostpaidOrder = { ...data, key, sku: selectedSku, customer_no: accountId, method };
     return pendingPostpaidOrder;
 }
 
 async function validasiSebelumBeli() {
+    if (!checkoutEnabled) return Swal.fire("Pembelian ditutup", "Silakan coba lagi nanti.", "info");
     const continueButton = document.getElementById("continuePaymentButton");
     // 1. Cek dulu apakah pembeli udah milih produk
     if (!selectedSku) {
@@ -2503,19 +2595,15 @@ async function validasiSebelumBeli() {
     const accountId = zid ? `${uid} (${zid})` : uid;
     const checkoutPhone = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(checkoutPhone)) {
-        Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan notifikasi pesanan.", "warning");
+        Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan bantuan pesanan.", "warning");
         return;
     }
 
-    // 3. CEK APAKAH NICKNAME VALID SEBELUM MELANJUTKAN (PERBAIKAN KRUSIAL)
-    const nickElement = document.getElementById("player-nickname");
-    let nickname = (nickElement && nickElement.dataset.name) ? nickElement.dataset.name : "";
-    
-    if (!nickname && !isSelectedPostpaid()) {
-        Swal.fire("ID Tidak Valid", "Pastikan User ID benar dan Nama Akun sudah muncul di layar sebelum melanjutkan pembayaran.", "error");
-        return; // Hentikan eksekusi, modal tidak akan muncul!
+    if (document.getElementById("zone_id") && (!/^\d+$/.test(uid) || !/^\d+$/.test(zid))) {
+        Swal.fire("Cek ID tujuan", "Isi User ID dan Zone ID dengan angka.", "warning");
+        return;
     }
-
+    let nickname = document.getElementById("player-nickname").dataset.name || "Belum terverifikasi";
     // 4. Gunakan quote server yang masih sesuai dengan seluruh konteks checkout.
     let adminFee = 0;
     let resolvedBasePrice = Number(selectedPrice || 0);
@@ -2542,6 +2630,7 @@ async function validasiSebelumBeli() {
                 allowEscapeKey: false
             });
             const postpaid = await preparePostpaidOrder(uid, method);
+            lastConfirmedQuoteKey = postpaid.key;
             nickname = postpaid.customer_name || "Pelanggan Pascabayar";
             resolvedBasePrice = Number(postpaid.base_amount || 0);
             originalPrice = Math.max(resolvedBasePrice, firstFiniteNumber([
@@ -2577,7 +2666,7 @@ async function validasiSebelumBeli() {
         }
     }
 
-    const freeCheckout = !isSelectedPostpaid() && shouldUseFreeCheckout(authoritativeQuote);
+    const freeCheckout = isSelectedPostpaid() ? pendingPostpaidOrder.free_checkout : shouldUseFreeCheckout(authoritativeQuote);
     if (method === "WALLET" && !freeCheckout && (!customerToken || !currentCustomer)) {
         Swal.fire("Login Diperlukan", "Login akun customer dulu untuk membayar dengan Wallet.", "warning");
         if (continueButton) continueButton.disabled = false;
@@ -2600,8 +2689,9 @@ async function validasiSebelumBeli() {
     document.getElementById("conf-price").innerText = formatCurrency(totalPrice);
 
     // 6. Tampilkan Modalnya ke layar
-    var modal = new bootstrap.Modal(document.getElementById('confirmModal'));
-    modal.show();
+    document.getElementById("btnEksekusi").textContent = freeCheckout ? "Konfirmasi pesanan gratis" : "Bayar sekarang";
+    lastConfirmedAmount = totalPrice;
+    confirmModal.show();
     if (continueButton) continueButton.disabled = false;
 }
 
@@ -2610,9 +2700,10 @@ async function eksekusiBeli() {
     btn.disabled = true;
     btn.innerText = "Memproses...";
 
-    if (!isSelectedPostpaid() && (!lastConfirmedQuoteKey || lastConfirmedQuoteKey !== getCheckoutQuoteContext().key)) {
+    if (!checkoutEnabled || !lastConfirmedQuoteKey || lastConfirmedQuoteKey !== getCheckoutQuoteContext().key
+        || !Number.isSafeInteger(lastConfirmedAmount) || (isSelectedPostpaid() && pendingPostpaidOrder?.key !== lastConfirmedQuoteKey)) {
         btn.disabled = false;
-        btn.innerText = "BAYAR SEKARANG";
+        btn.innerText = "Bayar sekarang";
         confirmModal.hide();
         Swal.fire("Data Berubah", "Data checkout berubah setelah dikonfirmasi. Periksa total terbaru lalu lanjutkan kembali.", "warning");
         updateCheckoutSummary();
@@ -2624,7 +2715,7 @@ async function eksekusiBeli() {
     const wa_pembeli = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(wa_pembeli)) {
         btn.disabled = false;
-        btn.innerText = "BAYAR SEKARANG";
+        btn.innerText = "Bayar sekarang";
         confirmModal.hide();
         Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif sebelum membuat pesanan.", "warning");
         return;
@@ -2633,54 +2724,31 @@ async function eksekusiBeli() {
     const target_id = zid ? `${uid}${zid}` : uid; 
     const method = normalizePaymentCode(document.getElementById("method")?.value);
     const nickname = document.getElementById("player-nickname").dataset.name || "-";
-    if (!checkoutIdempotencyKey) {
+    if (!checkoutIdempotencyKey || attemptContext !== lastConfirmedQuoteKey) {
+        attemptContext = lastConfirmedQuoteKey;
         checkoutIdempotencyKey = window.crypto?.randomUUID?.() || `checkout-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     }
 
     try {
-        if (pendingPostpaidOrder) {
-            rememberOrderAccess(pendingPostpaidOrder);
-            currentPopupStatus = null;
-            currentPopupPaymentKey = null;
-            confirmModal.hide();
-            if (pendingPostpaidOrder.wallet_paid) {
-                await loadCustomerSession();
-                Swal.fire({
-                    title: 'Wallet Berhasil',
-                    html: '<div class="spinner-border text-success my-3"></div><br><p>Saldo wallet terpotong. Tagihan sedang diproses.</p>',
-                    showConfirmButton: false,
-                    allowOutsideClick: false,
-                    allowEscapeKey: false
-                });
-            } else {
-                showStatusResult("pending_payment", pendingPostpaidOrder);
-            }
-            updateStatusRealtime();
-            return;
-        }
-
         const requestHeaders = { "Content-Type": "application/json" };
         if (customerToken) requestHeaders["customer-token"] = customerToken;
         requestHeaders["Idempotency-Key"] = checkoutIdempotencyKey;
-        const res = await fetch("/topup", {
-            method: "POST",
-            headers: requestHeaders,
-            body: JSON.stringify({ 
-                phone: wa_pembeli,
-                target_id: target_id,
-                provider: selectedProvider, 
-                nominal: selectedSku, 
-                promo_code: appliedPromoCode,
-                nickname: nickname,
-                method 
-            })
+        const postpaid = isSelectedPostpaid();
+        const payload = {
+            phone: wa_pembeli, method, promo_code: appliedPromoCode, confirmed_total: lastConfirmedAmount,
+            ...(postpaid ? { preview_only: false, customer_no: uid, sku: selectedSku }
+                : { target_id, provider: selectedProvider, nominal: selectedSku, nickname })
+        };
+        const res = await fetch(postpaid ? "/api/postpaid/inquiry" : "/topup", {
+            method: "POST", headers: requestHeaders, body: JSON.stringify(payload)
         });
-        
         const data = await res.json();
         if (!res.ok) throw new Error(quoteErrorMessage(data, "Checkout gagal diproses."));
 
         checkoutIdempotencyKey = "";
-
+        lastConfirmedQuoteKey = "";
+        lastConfirmedAmount = null;
+        pendingPostpaidOrder = null;
         rememberOrderAccess(data);
         currentPopupStatus = null; // Reset status popup
         currentPopupPaymentKey = null;
@@ -2713,32 +2781,43 @@ async function eksekusiBeli() {
         Swal.fire("Gagal", err.message, "error");
     } finally {
         btn.disabled = false;
-        btn.innerText = "BAYAR SEKARANG";
+        btn.innerText = "Bayar sekarang";
     }
+}
+
+let statusTimer;
+let statusSequence = 0;
+function scheduleStatusCheck(delay = 5000) {
+    clearTimeout(statusTimer);
+    statusTimer = setTimeout(updateStatusRealtime, delay);
 }
 
 async function updateStatusRealtime() {
     if (!currentOrderId) return;
+    clearTimeout(statusTimer);
+    const orderId = currentOrderId;
+    const sequence = ++statusSequence;
     try {
-        const res = await fetch("/topup/" + currentOrderId, { headers: orderAccessHeaders() });
-        
+        const res = await fetch("/topup/" + encodeURIComponent(orderId), { headers: orderAccessHeaders() });
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
         if (!res.ok) {
-            if (currentPopupStatus !== "error") {
-                Swal.fire('Error', 'Data transaksi hilang dari server!', 'error');
-                currentPopupStatus = "error";
+            if ([401, 403, 404].includes(res.status)) {
+                clearRememberedOrder(orderId);
+                Swal.fire("Pesanan belum bisa dibuka", `Gunakan akun atau perangkat saat memesan. Simpan ID ${orderId} untuk bantuan.`, "warning");
+                return;
             }
-            clearRememberedOrder();
-            return; 
+            throw new Error("Status sementara tidak tersedia");
         }
 
         const data = await res.json();
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
         const stage = (data.stage || "pending_payment").toLowerCase();
         
         if (stage === "success") {
             if (currentPopupStatus !== "success") {
                 Swal.fire({
                     title: 'Berhasil!',
-                    text: 'Pesanan Anda telah masuk ke akun!',
+                    text: `Pesanan ${orderId} berhasil dikirim. Simpan ID ini untuk mengecek kembali statusnya.`,
                     icon: 'success',
                     background: '#111111',
                     color: '#f5f5f5',
@@ -2747,12 +2826,14 @@ async function updateStatusRealtime() {
                 }).then(() => { location.reload(); }); // Langsung refresh kalau di-close
                 currentPopupStatus = "success";
             }
-            clearRememberedOrder();
+            clearRememberedOrder(orderId, true);
         } else if (stage === "failed") {
             if (currentPopupStatus !== "failed") {
                 Swal.fire({
-                    title: 'Dibatalkan',
-                    text: 'Pembayaran gagal atau telah kadaluarsa.',
+                    title: 'Pesanan belum berhasil',
+                    text: String(data.payment_status).toUpperCase() === "PAID"
+                        ? `Pembayaran sudah masuk. Jangan bayar lagi. Hubungi bantuan dengan ID ${orderId} untuk pemeriksaan.`
+                        : `Cek status pembayaran untuk pesanan ${orderId}. Bila saldo terpotong, hubungi bantuan sebelum membeli lagi.`,
                     icon: 'error',
                     background: '#111111',
                     color: '#f5f5f5',
@@ -2761,22 +2842,27 @@ async function updateStatusRealtime() {
                 }).then(() => { location.reload(); });
                 currentPopupStatus = "failed";
             }
-            clearRememberedOrder();
+            clearRememberedOrder(orderId, true);
         } else if (stage === "processing") {
             showStatusResult("processing", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else if (stage === "provider_pending") {
             showStatusResult("provider_pending", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else if (stage === "pending_payment") {
             showStatusResult("pending_payment", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         } else {
             showStatusResult("processing", data);
-            setTimeout(updateStatusRealtime, 5000);
+            scheduleStatusCheck();
         }
-    } catch(e) { 
-        setTimeout(updateStatusRealtime, 5000); 
+    } catch {
+        if (sequence !== statusSequence || currentOrderId !== orderId) return;
+        if (currentPopupStatus !== "offline") {
+            currentPopupStatus = "offline";
+            Swal.fire("Menunggu koneksi", `ID pesanan ${orderId} tersimpan. Status akan dicek lagi. Jangan bayar ulang.`, "info");
+        }
+        scheduleStatusCheck(10000);
     }
 }
 
@@ -2784,6 +2870,8 @@ function showStatusResult(status, orderData = {}) {
     const paymentKey = [
         orderData.id || currentOrderId || "",
         orderData.payment_name || "",
+        orderData.payment_creation_pending || false,
+        orderData.invoice_url || "",
         orderData.pay_code || "",
         orderData.qr_url || "",
         orderData.qr_string || "",
@@ -2793,16 +2881,22 @@ function showStatusResult(status, orderData = {}) {
     currentPopupStatus = status;
     currentPopupPaymentKey = paymentKey;
 
-    if (status === "pending_payment") {
+    if (status === "pending_payment" && orderData.payment_creation_pending) {
+        Swal.fire({
+            title: "Tagihan sedang diperiksa",
+            text: `Simpan ID ${orderData.id || currentOrderId}. Jangan buat pesanan atau pembayaran baru. Status akan diperbarui otomatis.`,
+            icon: "info", confirmButtonText: "Tutup"
+        });
+    } else if (status === "pending_payment") {
         Swal.fire({
             title: 'Selesaikan Pembayaran',
             html: `
                 ${renderPaymentGuide(orderData)}
                 <button onclick="updateStatusRealtime()" class="btn btn-warning rounded-pill px-4 py-2 mt-3 fw-bold w-100">
-                    <i class="bi bi-arrow-repeat"></i> Cek Status
+                    <i class="bi bi-arrow-repeat"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11a9 9 0 0 1 17-3M20 3v5h-5M21 13a9 9 0 0 1-17 3M4 21v-5h5"/></svg></i> Cek Status
                 </button>
                 <button onclick="batalkanTransaksi()" class="btn btn-outline-danger rounded-pill px-4 py-2 mt-3 fw-bold w-100">
-                    <i class="bi bi-x-circle"></i> Batalkan & Buat Pesanan Baru
+                    <i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> Batalkan & Buat Pesanan Baru
                 </button>
                 <p class="small text-muted mt-3">Popup ini akan otomatis berubah jika pembayaran sudah terdeteksi.</p>
             `,
@@ -2902,25 +2996,44 @@ window.batalkanTransaksi = function() {
 }
 
 // FITUR CEK PESANAN
-async function cekStatusPesanan() {
-    const identifier = document.getElementById("input_cek_pesanan").value.trim();
-    const resultBox = document.getElementById("hasil_cek_pesanan");
+let trackingRequest = null;
 
-    if (!identifier) {
-        alert("Masukkan Order ID terlebih dahulu.");
+function clearTrackingResult() {
+    trackingRequest?.abort();
+    trackingRequest = null;
+    const result = document.getElementById("hasil_cek_pesanan");
+    result.classList.add("d-none");
+    result.replaceChildren();
+    document.querySelector("#trackingForm button").removeAttribute("aria-disabled");
+}
+
+async function cekStatusPesanan() {
+    const input = document.getElementById("input_cek_pesanan");
+    const identifier = input.value.trim();
+    const resultBox = document.getElementById("hasil_cek_pesanan");
+    clearTrackingResult();
+    resultBox.classList.remove("d-none");
+    if (!identifier || /[\s/?#]/.test(identifier) || /^\.{1,2}$/.test(identifier)) {
+        resultBox.textContent = "Cek lagi ID pesananmu. Salin ID saja, tanpa spasi atau alamat web.";
+        input.focus();
         return;
     }
 
-    // Kasih efek loading biar keren
-    resultBox.classList.remove("d-none");
-    resultBox.innerHTML = `<div class="text-center"><div class="spinner-border text-warning spinner-border-sm"></div> Mencari data...</div>`;
-
+    const request = new AbortController();
+    trackingRequest = request;
+    const submit = document.querySelector("#trackingForm button");
+    submit.setAttribute("aria-disabled", "true");
+    resultBox.textContent = "Mencari pesanan…";
     try {
-        const response = await fetch(`/topup/${identifier}`, { headers: orderAccessHeaders(identifier) });
+        const response = await fetch(`/topup/${encodeURIComponent(identifier)}`, {
+            headers: orderAccessHeaders(identifier),
+            signal: request.signal,
+        });
         const data = await response.json();
+        if (trackingRequest !== request) return;
 
         if (!response.ok) {
-            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"></i> ${escapeHtml(data.detail || "Pesanan tidak ditemukan")}</div>`;
+            resultBox.innerHTML = `<div class="text-danger fw-bold"><i class="bi bi-x-circle"><svg aria-hidden="true" width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM8 8l8 8m0-8-8 8"/></svg></i> ${escapeHtml(typeof data.detail === "string" ? data.detail : "Pesanan tidak ditemukan. Cek lagi ID pesananmu.")}</div>`;
             return;
         }
 
@@ -2928,12 +3041,13 @@ async function cekStatusPesanan() {
         let badgeColor = "bg-secondary";
         let statusText = data.status;
         
-        if (statusText === "SUCCESS") badgeColor = "bg-success";
-        else if (statusText === "UNPAID") badgeColor = "bg-danger";
+        if (statusText === "SUCCESS") { badgeColor = "bg-success"; statusText = "Berhasil"; }
+        else if (statusText === "UNPAID") { badgeColor = "bg-danger"; statusText = "Belum dibayar"; }
         else if (statusText === "PAID" || statusText === "PROCESSING") {
             badgeColor = "bg-warning text-dark";
-            statusText = "DIPROSES";
-        } else if (statusText === "FAILED") badgeColor = "bg-dark border border-danger text-danger";
+            statusText = "Diproses";
+        } else if (statusText === "FAILED") { badgeColor = "bg-danger"; statusText = "Gagal"; }
+        else if (statusText === "EXPIRED") statusText = "Kedaluwarsa";
 
         const timeline = Array.isArray(data.timeline) ? data.timeline : [];
         const timelineHtml = timeline.length ? `
@@ -2956,7 +3070,7 @@ async function cekStatusPesanan() {
                 <span class="badge ${badgeColor}">${escapeHtml(statusText || "-")}</span>
             </div>
             <div class="small">
-                <div class="d-flex justify-content-between mb-1"><span class="text-muted">Order ID</span><code>${escapeHtml(data.id || "-")}</code></div>
+                <div class="d-flex justify-content-between mb-1"><span class="text-muted">ID pesanan</span><code>${escapeHtml(data.id || "-")}</code></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Produk</span><strong>${escapeHtml(data.product_name || data.nominal_name || "-")}</strong></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Target</span><span>${escapeHtml(data.target_id || "-")}</span></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Metode</span><span>${escapeHtml(data.payment_name || data.payment_method || "-")}</span></div>
@@ -2979,7 +3093,12 @@ async function cekStatusPesanan() {
         resultBox.innerHTML = htmlResult;
 
     } catch (error) {
-        resultBox.innerHTML = `<div class="text-danger fw-bold">Gagal menghubungi server.</div>`;
+        if (trackingRequest === request) resultBox.textContent = "Status belum bisa dimuat. Coba lagi sebentar.";
+    } finally {
+        if (trackingRequest === request) {
+            trackingRequest = null;
+            submit.removeAttribute("aria-disabled");
+        }
     }
 }
 

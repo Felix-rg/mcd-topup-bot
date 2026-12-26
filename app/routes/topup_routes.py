@@ -1,3 +1,6 @@
+import re
+import secrets
+import asyncio
 import hashlib
 import html
 import json
@@ -10,10 +13,15 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
+from app.services import finance, catalog_routing, dana_qris, google_identity
 from app.core.settings import settings
+from app.services.media import promo_card_url
+from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.promotions.engine import (
     PromoIdentity,
@@ -55,6 +63,7 @@ from app.services.tripay_service import (
     TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
     TRIPAY_INVOICE_OUTCOME_NOT_SENT,
     TRIPAY_INVOICE_OUTCOME_SUCCESS,
+    TRIPAY_INVOICE_OUTCOME_SENT_UNKNOWN,
     calculate_fee,
     check_transaction_status,
     classify_tripay_invoice_response,
@@ -64,6 +73,7 @@ from app.services.tripay_service import (
     get_payment_instruction,
     list_open_payment_transactions,
     parse_tripay_fee,
+    paid_total,
 )
 from app.services.wallet_service import (
     credit_wallet_deposit_if_new,
@@ -134,13 +144,13 @@ def _payment_instructions_from_tripay(tripay_res: Dict[str, Any]) -> list[Any]:
     return _payment_instructions_from_payload(tripay_res.get("raw") or tripay_res)
 
 
-def _timestamp_from_unix(value: Any) -> Optional[str]:
+def _timestamp_from_unix(value: Any) -> Optional[datetime]:
     try:
         numeric = int(value or 0)
         if numeric <= 0:
             return None
-        return datetime.fromtimestamp(numeric, tz=timezone.utc).isoformat()
-    except (TypeError, ValueError, OSError):
+        return datetime.fromtimestamp(numeric, tz=timezone.utc).replace(tzinfo=None)
+    except (TypeError, ValueError, OverflowError, OSError):
         return None
 
 
@@ -262,23 +272,41 @@ async def _validated_payment_channel(method: str, amount: int) -> Dict[str, Any]
 
 
 async def _quote_payment_fee(base_amount: Any, method: str) -> tuple[int, str]:
+    fee, source, _ = await _fee_components(base_amount, method)
+    return fee, source
+
+
+async def _fee_components(base_amount, method):
     normalized_method = (method or "").strip().upper()
     amount = _int_value(base_amount)
     if amount <= 0:
-        return 0, "free_checkout"
+        return 0, "free_checkout", 0
     if normalized_method == "WALLET":
-        return 0, "wallet"
+        return 0, "wallet", 0
 
+    if normalized_method=="QRIS" and dana_qris.enabled() and settings.dana_minimum<=amount<=settings.dana_maximum:
+        dana_fee=dana_qris.fee(amount)
+        try:
+            tripay=await _tripay_fees(normalized_method,amount)
+        except HTTPException:
+            return 0,"dana",dana_fee
+        if tripay[2] is None or dana_fee<=tripay[2]:
+            return 0,"dana",dana_fee
+        return tripay
+    return await _tripay_fees(normalized_method,amount)
+
+
+async def _tripay_fees(normalized_method,amount):
     channel = await _validated_payment_channel(normalized_method, amount)
     response = await calculate_fee(normalized_method, amount)
     if isinstance(response, dict) and response.get("success"):
         parsed_fee = parse_tripay_fee(response, amount=amount)
         if parsed_fee.valid:
-            return parsed_fee.customer_fee, "tripay"
+            return parsed_fee.customer_fee, "tripay", parsed_fee.merchant_fee if parsed_fee.merchant_known else None
 
     channel_fee = parse_tripay_fee(channel.get("raw") or {}, amount=amount)
     if channel_fee.valid:
-        return channel_fee.customer_fee, "tripay_channel"
+        return channel_fee.customer_fee, "tripay_channel", channel_fee.merchant_fee if channel_fee.merchant_known else None
 
     raise _payment_channel_exception(
         503,
@@ -291,6 +319,24 @@ async def _invoice_expired_time() -> int:
     runtime = await get_provider_runtime_settings()
     minutes = _int_value(runtime.get("tripay_invoice_expiry_minutes")) or 30
     return int((datetime.now(timezone.utc) + timedelta(minutes=minutes)).timestamp())
+
+
+def _checked_invoice_outcome(response: Any, order_id: str, total: int) -> str:
+    # Invoice line items exclude channel fees. Only show an invoice when the
+    # gross amount returned by the gateway matches the customer's confirmation.
+    outcome = classify_tripay_invoice_response(response)
+    if (isinstance(response, dict) and response.get("_gateway") == "DANA"
+            and response.get("qr_url") and response.get("_invoice_outcome") == "SUCCESS"):
+        outcome = TRIPAY_INVOICE_OUTCOME_SUCCESS
+    if outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
+        return outcome
+    raw = response.get("raw") or response
+    if (not isinstance(raw, dict) or str(raw.get("merchant_ref", order_id)) != order_id
+            or (("amount" in raw or "total_amount" in raw or settings.is_production) and paid_total(raw) != total)
+            or (settings.is_production and (not raw.get("reference") or not raw.get("merchant_ref")))):
+        logger.error("Rincian invoice tidak sesuai order=%s", order_id)
+        return TRIPAY_INVOICE_OUTCOME_SENT_UNKNOWN
+    return outcome
 
 
 def _extract_tripay_invoice_metadata(tripay_res: Dict[str, Any]) -> Dict[str, Any]:
@@ -567,7 +613,7 @@ def _promo_payment_methods(raw_value: Any) -> list[str]:
         try:
             parsed = json.loads(str(raw_value or "[]"))
             values = parsed if isinstance(parsed, list) else []
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             values = str(raw_value or "").replace(";", ",").split(",")
     normalized: list[str] = []
     for value in values:
@@ -738,6 +784,7 @@ def _public_promo_dict(row: Any) -> Dict[str, Any]:
         "resolved_cta_url": _normalize_public_cta_url(row[6], allow_external=allow_external_cta),
         "allow_external_cta": allow_external_cta,
         "image_url": row[7] or "",
+        "card_image_url": promo_card_url(row[7] or ""),
         "rule_type": row[8] or "content",
         "target_scope": row[9] or "all",
         "target_value": row[10] or "",
@@ -1047,6 +1094,8 @@ async def _resolve_effective_product_by_sku(
                provider_type
         FROM products
         WHERE LOWER(TRIM(sku))=:sku AND COALESCE(active, 1)=1
+          AND NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=products.sku
+                          AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         """,
         {"sku": canonical_sku},
     )
@@ -1140,6 +1189,8 @@ async def _ensure_customer_allowed(phone: str, target_id: str) -> None:
 async def _existing_order_for_idempotency(key: str) -> Optional[str]:
     if not key:
         return None
+    if len(key) > 255:
+        raise HTTPException(status_code=400, detail="Kunci pesanan terlalu panjang")
     rows = await db_query(
         "SELECT order_id FROM order_idempotency_keys WHERE key=:key LIMIT 1",
         {"key": key},
@@ -1241,25 +1292,6 @@ def _customer_public_dict(row: tuple[Any, ...], balance: float = 0.0) -> Dict[st
 
 async def _wallet_balance(customer_id: int) -> float:
     return await wallet_balance(customer_id)
-
-
-async def _wallet_add_entry(
-    *,
-    customer_id: int,
-    entry_type: str,
-    amount: float,
-    reference_type: str,
-    reference_id: str,
-    note: str,
-) -> float:
-    return await wallet_add_entry(
-        customer_id=customer_id,
-        entry_type=entry_type,
-        amount=amount,
-        reference_type=reference_type,
-        reference_id=reference_id,
-        note=note,
-    )
 
 
 async def _queue_notification(
@@ -1410,13 +1442,21 @@ async def _promo_identity_from_request(
     )
 
 
+def _ensure_checkout_confirmation(total: int, confirmed: Optional[int], key: str) -> None:
+    if len(key) > 255 or (settings.is_production and not key):
+        raise HTTPException(status_code=400, detail="Kunci checkout tidak valid. Muat ulang halaman.")
+    if (confirmed is not None and confirmed != total) or (settings.is_production and confirmed is None):
+        raise HTTPException(status_code=409, detail="Total berubah. Periksa kembali rincian pembayaran.")
+
+
 class TopupRequest(BaseModel):
-    phone: Optional[str] = Field(default=None)
-    target_id: Optional[str] = Field(default=None)
-    nominal: Optional[str] = Field(default=None)
-    method: Optional[str] = Field(default=None)
-    promo_code: Optional[str] = Field(default=None)
-    nickname: str = Field(default="-")
+    confirmed_total: Optional[int] = Field(default=None, strict=True, ge=0)
+    phone: Optional[str] = Field(default=None, max_length=30)
+    target_id: Optional[str] = Field(default=None, max_length=255)
+    nominal: Optional[str] = Field(default=None, max_length=100)
+    method: Optional[str] = Field(default=None, max_length=50)
+    promo_code: Optional[str] = Field(default=None, max_length=64)
+    nickname: str = Field(default="-", max_length=255)
     idempotency_key: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -1461,6 +1501,8 @@ class WalletOpenPaymentRequest(BaseModel):
 
 
 class PostpaidInquiryRequest(BaseModel):
+    preview_only: bool = Field(default=True, strict=True)
+    confirmed_total: Optional[int] = Field(default=None, strict=True, ge=0)
     phone: str = Field(..., min_length=8, max_length=30)
     customer_no: str = Field(..., min_length=3, max_length=80)
     sku: str = Field(..., min_length=1, max_length=100)
@@ -1470,6 +1512,82 @@ class PostpaidInquiryRequest(BaseModel):
 
 class PlnInquiryRequest(BaseModel):
     customer_no: str = Field(..., min_length=3, max_length=80)
+
+
+class GoogleCustomerRequest(BaseModel):
+    credential: str = Field(min_length=1, max_length=8192)
+    phone: Optional[str] = Field(default=None, max_length=30)
+
+
+@router.get("/api/customer/google/config")
+async def google_customer_config():
+    origin = settings.google_login_origin
+    if not settings.google_client_id or not origin.startswith("https://"):
+        return {"enabled": False}
+    secret = secrets.token_urlsafe(32)
+    response = JSONResponse({
+        "enabled": True,
+        "client_id": settings.google_client_id,
+        "origin": origin,
+        "nonce": google_identity.nonce(secret),
+    }, headers={"Cache-Control": "no-store"})
+    response.set_cookie(google_identity.COOKIE, secret, max_age=600, path="/",
+                        secure=True, httponly=True, samesite="strict")
+    return response
+
+
+@router.post("/api/customer/google")
+async def google_customer_login(request: Request, payload: GoogleCustomerRequest):
+    client_id = settings.google_client_id
+    origin = settings.google_login_origin
+    if not client_id or not origin.startswith("https://"):
+        raise HTTPException(503, "Login Google belum aktif.")
+    secret = request.cookies.get(google_identity.COOKIE)
+    if request.headers.get("origin") != origin or not secret:
+        raise HTTPException(403, "Buka ulang halaman akun untuk masuk dengan Google.")
+    identity = await google_identity.verify(payload.credential, client_id, secret)
+    subject = identity["sub"]
+    email = identity["email"].strip().lower()
+    # Bind by the immutable Google subject only, never by user-editable email or phone.
+    query = """
+        SELECT c.id, c.name, c.phone, c.email, c.password, c.active, c.created_at, c.updated_at
+        FROM customer_google_identities g JOIN customer_accounts c ON c.id=g.customer_id
+        WHERE g.subject=:subject
+    """
+    conflict = "Nomor HP atau email sudah terdaftar. Masuk dengan metode yang kamu gunakan sebelumnya."
+    try:
+        async with db_transaction() as conn:
+            rows = await db_query(query, {"subject": subject}, connection=conn)
+            if not rows:
+                if await db_query("SELECT id FROM customer_accounts WHERE lower(email)=:email",
+                                  {"email": email}, connection=conn):
+                    raise HTTPException(409, conflict)
+                if payload.phone is None:
+                    return {"needs_phone": True, "email": email}
+                phone = _normalize_phone(payload.phone)
+                if not re.fullmatch(r"(?:0|[+]?62)8[0-9]{7,12}", phone):
+                    raise HTTPException(400, "Masukkan nomor HP Indonesia yang valid.")
+                name = (str(identity.get("name") or "").strip() or "Pelanggan")[:120]
+                password = await asyncio.to_thread(hash_password, secrets.token_urlsafe(48))
+                customer_id = await conn.scalar(text("""
+                    INSERT INTO customer_accounts (name, phone, email, password, active)
+                    VALUES (:name, :phone, :email, :password, 1) RETURNING id
+                """), {"name": name, "phone": phone, "email": email, "password": password})
+                await conn.execute(text("""
+                    INSERT INTO customer_google_identities (subject, customer_id)
+                    VALUES (:subject, :customer_id)
+                """), {"subject": subject, "customer_id": customer_id})
+                rows = await db_query(query, {"subject": subject}, connection=conn)
+    except IntegrityError:
+        raise HTTPException(409, conflict) from None
+    row = rows[0]
+    if not row[5]:
+        raise HTTPException(403, "Akun customer nonaktif")
+    customer = _customer_public_dict(row, await _wallet_balance(int(row[0])))
+    token = create_access_token({"customer_id": row[0], "sub": row[2], "role": "customer"})
+    response = JSONResponse({"success": True, "token": token, "customer": jsonable_encoder(customer)})
+    response.delete_cookie(google_identity.COOKIE, path="/", secure=True, httponly=True, samesite="strict")
+    return response
 
 
 @router.post("/api/customer/register")
@@ -1485,7 +1603,7 @@ async def customer_register(payload: CustomerRegisterRequest) -> Dict[str, Any]:
     existing = await db_query(
         """
         SELECT id FROM customer_accounts
-        WHERE phone=:phone OR (:email IS NOT NULL AND email=:email)
+        WHERE phone=:phone OR email=:email
         """,
         {"phone": phone, "email": email},
     )
@@ -1615,6 +1733,13 @@ async def customer_wallet(customer: Dict[str, Any] = Depends(_require_customer))
 async def payment_channels() -> Any:
     response = await get_payment_channels()
     channels = _provider_channel_items(response)
+    if dana_qris.enabled():
+        ranges = [[settings.dana_minimum, settings.dana_maximum]]
+        ranges.extend([r["minimum_amount"], r["maximum_amount"]] for r in channels if r["code"] == "QRIS" and r["active"])
+        channels = [item for item in channels if item.get("code")!="QRIS"]
+        channels.insert(0,dict(code="QRIS",name="QRIS",group="QRIS",icon_url="",active=True,maintenance=False,
+                               minimum_amount=min(a for a,b in ranges),maximum_amount=0 if any(not b for a,b in ranges) else max(b for a,b in ranges),
+                               amount_ranges=ranges,raw={}))
     if not channels:
         return JSONResponse(
             status_code=503,
@@ -1680,7 +1805,7 @@ async def payment_quote(
     base_amount = _int_value(product.get("price"))
     fee, source = await _quote_payment_fee(base_amount, method_code)
     free_checkout = base_amount <= 0
-    public_product = {key: value for key, value in product.items() if not key.startswith("_")}
+    public_product = {key: value for key, value in product.items() if not key.startswith("_") and key not in {"product_cost", "cost_price"}}
     return {
         "success": True,
         "sku": product.get("sku") or normalize_sku(sku),
@@ -1769,7 +1894,7 @@ async def customer_wallet_open_payment(
     method = (payload.method or "QRIS").strip().upper()
     deposit_amount = int(_float_value(payload.amount))
     if deposit_amount > 0:
-        fee, fee_source = await _quote_payment_fee(deposit_amount, method)
+        fee, fee_source, _ = await _tripay_fees(method, deposit_amount)
         total = int(deposit_amount + fee)
         merchant_ref = f"WALLETDEP-{customer['id']}-{uuid4().hex[:10].upper()}"
         await db_execute(
@@ -1794,7 +1919,7 @@ async def customer_wallet_open_payment(
         try:
             tripay_res = await create_invoice(
                 order_id=merchant_ref,
-                amount=total,
+                amount=deposit_amount,
                 method=method,
                 customer_name=customer.get("name") or "Customer LIXAFA",
                 customer_email=customer.get("email") or "customer@lixafa.id",
@@ -1802,7 +1927,7 @@ async def customer_wallet_open_payment(
                 callback_url=f"{public_base_url}/callback",
                 return_url=f"{public_base_url}/",
                 expired_time=await _invoice_expired_time(),
-                order_items=[{"name": "Deposit Wallet LIXAFA", "price": total, "quantity": 1}],
+                order_items=[{"name": "Deposit Wallet LIXAFA", "price": deposit_amount, "quantity": 1}],
             )
         except Exception as exc:
             logger.warning(
@@ -1811,7 +1936,7 @@ async def customer_wallet_open_payment(
                 type(exc).__name__,
             )
 
-        invoice_outcome = classify_tripay_invoice_response(tripay_res)
+        invoice_outcome = _checked_invoice_outcome(tripay_res, merchant_ref, total)
         if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
             if invoice_outcome in {
                 TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -1958,7 +2083,7 @@ async def customer_wallet_open_payment(
 @router.post("/api/customer/wallet/sync-open-payment")
 async def sync_customer_wallet_open_payment(customer: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, Any]:
     rows = await db_query(
-        "SELECT uuid FROM customer_open_payments WHERE customer_id=:customer_id AND active=1",
+        "SELECT uuid, merchant_ref FROM customer_open_payments WHERE customer_id=:customer_id AND active=1",
         {"customer_id": customer["id"]},
     )
     credited = 0
@@ -1976,7 +2101,10 @@ async def sync_customer_wallet_open_payment(customer: Dict[str, Any] = Depends(_
             if not isinstance(transaction, dict):
                 continue
             status = str(transaction.get("status") or "").upper()
-            if status and status not in {"PAID", "SUCCESS", "SETTLED"}:
+            if status not in {"PAID", "SUCCESS", "SETTLED"}:
+                continue
+            transaction.setdefault("merchant_ref", row[1])
+            if transaction["merchant_ref"] != row[1]:
                 continue
             if await _credit_wallet_deposit_if_new(int(customer["id"]), transaction):
                 credited += 1
@@ -2008,7 +2136,7 @@ async def sync_customer_wallet_open_payment(customer: Dict[str, Any] = Depends(_
                 credited += 1
         elif status in {"EXPIRED", "FAILED", "REFUND"}:
             await db_execute(
-                "UPDATE customer_wallet_deposits SET status=:status, payload=:payload WHERE reference=:reference",
+                "UPDATE customer_wallet_deposits SET status=:status, payload=:payload WHERE reference=:reference AND status='PENDING'",
                 {"status": status, "payload": _json_dumps(transaction), "reference": reference},
             )
     return {"success": True, "credited": credited, "balance": await _wallet_balance(int(customer["id"]))}
@@ -2164,6 +2292,10 @@ async def customer_tickets(customer: Dict[str, Any] = Depends(_require_customer)
 
 @router.post("/api/postpaid/inquiry")
 async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Request) -> Any:
+    idempotency_key = (request.headers.get("Idempotency-Key") or "").strip()
+    existing_order = await _existing_order_for_idempotency(idempotency_key)
+    if existing_order:
+        raise HTTPException(status_code=409, detail={"message": "Tagihan sudah pernah diproses", "order_id": existing_order})
     phone = payload.phone.strip()
     customer_no = payload.customer_no.strip()
     method = normalize_payment_code(payload.method or "QRIS")
@@ -2202,11 +2334,14 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
         inquiry_data = {}
     status_text = str(inquiry_data.get("status") or "").lower()
     rc = str(inquiry_data.get("rc") or "")
-    if status_text not in {"sukses", "success"} and rc not in {"", "00"}:
-        raise HTTPException(status_code=400, detail=inquiry_data.get("message") or "Cek tagihan gagal")
+    if (not isinstance(response, dict) or response.get("_provider_outcome") in {"SENT_UNKNOWN", "NOT_SENT"}
+            or (status_text not in {"sukses", "success"} and rc != "00")
+            or rc not in {"", "00"} or status_text not in {"", "sukses", "success"}
+            or str(inquiry_data.get("ref_id", order_id)) != order_id):
+        raise HTTPException(status_code=400, detail="Tagihan belum dapat dipastikan. Coba lagi nanti.")
 
     customer_name = inquiry_data.get("customer_name") or inquiry_data.get("name") or "-"
-    provider_cost = _int_value(inquiry_data.get("price") or inquiry_data.get("amount") or product.get("product_cost"))
+    provider_cost = _int_value(inquiry_data.get("price") or inquiry_data.get("amount"))
     base_amount = _int_value(inquiry_data.get("selling_price") or inquiry_data.get("total_bayar") or inquiry_data.get("total_amount"))
     if base_amount <= 0:
         admin_from_provider = _int_value(inquiry_data.get("admin") or inquiry_data.get("admin_fee"))
@@ -2234,19 +2369,31 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
     free_checkout = discounted_amount <= 0
     wallet_payment = wallet_requested and not free_checkout
     effective_payment_method = "FREE_PROMO" if free_checkout else method
-    fee, fee_source = (0, "free_checkout") if free_checkout else await _quote_payment_fee(discounted_amount, method)
+    fee, fee_source, merchant_fee = await _fee_components(discounted_amount, method)
     total_bayar = discounted_amount + fee
+    if payload.preview_only:
+        return {
+            "success": True, "preview_only": True, "customer_name": customer_name,
+            "original_amount": base_amount, "base_amount": discounted_amount,
+            "discount_amount": expected_quote.discount_amount, "payment_fee": fee,
+            "payment_method": effective_payment_method, "total": total_bayar,
+            "promo_code": promo_code, "free_checkout": free_checkout,
+        }
+    if payload.confirmed_total is None or not idempotency_key:
+        raise HTTPException(status_code=409, detail="Konfirmasi rincian tagihan terlebih dahulu.")
+    _ensure_checkout_confirmation(total_bayar, payload.confirmed_total, idempotency_key)
     if wallet_payment and customer and await _wallet_balance(int(customer["id"])) < total_bayar:
         raise HTTPException(status_code=400, detail="Saldo wallet tidak cukup")
 
-    payment_status = "PAID" if free_checkout else "UNPAID"
-    topup_status = "PROCESSING" if free_checkout else "PENDING_PAYMENT"
+    payment_status = "PAID" if wallet_payment or free_checkout else "UNPAID"
+    topup_status = "PROCESSING" if wallet_payment or free_checkout else "PENDING_PAYMENT"
     invoice_expired_unix = None if wallet_payment or free_checkout else await _invoice_expired_time()
     reservation_expires_at = (
         datetime.fromtimestamp(invoice_expired_unix, tz=timezone.utc) if invoice_expired_unix else None
     )
 
     async def persist_postpaid_order(connection, confirmed_quote: PromotionQuote, snapshot: dict[str, Any]) -> None:
+        await _bind_order_idempotency(connection, idempotency_key, order_id)
         promo_values = order_promo_values(confirmed_quote, snapshot)
         await connection.execute(
             text(
@@ -2294,6 +2441,19 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
                 "note": inquiry_data.get("message") or f"Postpaid inquiry. Fee source: {fee_source}",
             },
         )
+        await finance.capture(connection, order_id, sku, product.get("category") or "", provider_cost,
+                              confirmed_quote.final_price, confirmed_quote.discount_amount,
+                              effective_payment_method, merchant_fee, False, "DANA" if fee_source=="dana" else "Tripay")
+        if wallet_payment and customer:
+            await wallet_add_entry(
+                customer_id=int(customer["id"]),
+                entry_type="DEBIT",
+                amount=total_bayar,
+                reference_type="postpaid",
+                reference_id=order_id,
+                note=f"Pembayaran wallet order {order_id}",
+                connection=connection,
+            )
 
     try:
         expected_quote = await persist_order_with_promotions(
@@ -2332,30 +2492,10 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
             "final_price": 0,
             "payment_fee": 0,
             "total": 0,
-            "provider_data": inquiry_data,
+            "provider_data": {"customer_name": customer_name, "ref_id": order_id},
         }
 
     if wallet_payment and customer:
-        try:
-            await _wallet_add_entry(
-                customer_id=int(customer["id"]),
-                entry_type="DEBIT",
-                amount=total_bayar,
-                reference_type="postpaid",
-                reference_id=order_id,
-                note=f"Pembayaran wallet tagihan {order_id}",
-            )
-            await db_execute(
-                "UPDATE topup SET payment_status='PAID', topup_status='PROCESSING', status_updated_at=CURRENT_TIMESTAMP WHERE id=:id AND payment_status='UNPAID' AND topup_status='PENDING_PAYMENT'",
-                {"id": order_id},
-            )
-        except Exception:
-            await db_execute(
-                "UPDATE topup SET payment_status='FAILED', topup_status='FAILED', status_updated_at=CURRENT_TIMESTAMP WHERE id=:id AND payment_status='UNPAID'",
-                {"id": order_id},
-            )
-            await release_order_promotions(order_id)
-            raise
         return {
             "success": True,
             "id": order_id,
@@ -2367,15 +2507,15 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
             "final_price": expected_quote.final_price,
             "payment_fee": int(fee),
             "total": total_bayar,
-            "provider_data": inquiry_data,
+            "provider_data": {"customer_name": customer_name, "ref_id": order_id},
         }
 
     tripay_res: Any = None
     try:
         public_base_url = resolve_public_base_url(request)
-        tripay_res = await create_invoice(
+        tripay_res = await (dana_qris.invoice if fee_source=="dana" else create_invoice)(
             order_id=order_id,
-            amount=total_bayar,
+            amount=discounted_amount,
             method=method,
             customer_name=customer_name if customer_name != "-" else "Customer LIXAFA",
             customer_email=(customer or {}).get("email") or "customer@lixafa.id",
@@ -2383,16 +2523,16 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
             callback_url=f"{public_base_url}/callback",
             return_url=f"{public_base_url}/",
             expired_time=invoice_expired_unix or await _invoice_expired_time(),
-            order_items=[{"name": product.get("name") or "Tagihan LIXAFA", "price": total_bayar, "quantity": 1}],
+            order_items=[{"name": product.get("name") or "Tagihan LIXAFA", "price": discounted_amount, "quantity": 1}],
         )
     except Exception as exc:
         logger.warning(
-            "Pembuatan invoice Tripay postpaid belum pasti order=%s error_type=%s",
+            "Pembuatan invoice postpaid belum pasti order=%s error_type=%s",
             order_id,
             type(exc).__name__,
         )
 
-    invoice_outcome = classify_tripay_invoice_response(tripay_res)
+    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar)
     if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
         if invoice_outcome in {
             TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -2426,14 +2566,14 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
         "final_price": expected_quote.final_price,
         "payment_fee": int(fee),
         "total": total_bayar,
-        "provider_data": inquiry_data,
+        "provider_data": {"customer_name": customer_name, "ref_id": order_id},
     }
 
 
 @router.post("/topup")
 async def topup(data: TopupRequest, request: Request) -> Any:
-    wa_pembeli = data.phone
-    target_id = data.target_id
+    wa_pembeli = (data.phone or "").strip()
+    target_id = (data.target_id or "").strip()
     sku = data.nominal
     method = normalize_payment_code(data.method)
     promo_code = normalize_voucher_code(data.promo_code) or None
@@ -2500,8 +2640,9 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     if wallet_payment and _normalize_phone(wa_pembeli) != _normalize_phone(customer["phone"]):
         raise HTTPException(status_code=400, detail="Nomor WA order harus sama dengan akun customer untuk pembayaran wallet")
 
-    admin_fee, fee_source = (0, "free_checkout") if free_checkout else await _quote_payment_fee(price_val, method)
+    admin_fee, fee_source, merchant_fee = await _fee_components(price_val, method)
     total_bayar = int(price_val + admin_fee)
+    _ensure_checkout_confirmation(total_bayar, data.confirmed_total, idempotency_key)
     order_id = create_order_id()
     payment_status = "PAID" if wallet_payment or free_checkout else "UNPAID"
     topup_status = "PROCESSING" if wallet_payment or free_checkout else "PENDING_PAYMENT"
@@ -2556,6 +2697,20 @@ async def topup(data: TopupRequest, request: Request) -> Any:
                 "note": "Promo gratis 100% - tanpa pembayaran Tripay" if free_checkout else f"Payment fee source: {fee_source}",
             },
         )
+        await catalog_routing.lock_quote(connection, order_id, sku, product_cost, original_price_val)
+        await finance.capture(connection, order_id, sku, product.get("category") or "", product_cost,
+                              confirmed_quote.final_price, confirmed_quote.discount_amount,
+                              payment_method, merchant_fee, True, "DANA" if fee_source=="dana" else "Tripay")
+        if wallet_payment and customer:
+            await wallet_add_entry(
+                customer_id=int(customer["id"]),
+                entry_type="DEBIT",
+                amount=total_bayar,
+                reference_type="topup",
+                reference_id=order_id,
+                note=f"Pembayaran wallet order {order_id}",
+                connection=connection,
+            )
 
     try:
         expected_quote = await persist_order_with_promotions(
@@ -2610,37 +2765,6 @@ async def topup(data: TopupRequest, request: Request) -> Any:
         }
 
     if wallet_payment and customer:
-        try:
-            await _wallet_add_entry(
-                customer_id=int(customer["id"]),
-                entry_type="DEBIT",
-                amount=total_bayar,
-                reference_type="topup",
-                reference_id=order_id,
-                note=f"Pembayaran wallet order {order_id}",
-            )
-            await db_execute(
-                """
-                UPDATE topup
-                SET payment_status='PAID', topup_status='PROCESSING',
-                    status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id AND payment_status='UNPAID' AND topup_status='PENDING_PAYMENT'
-                """,
-                {"id": order_id},
-            )
-        except Exception:
-            await db_execute(
-                """
-                UPDATE topup
-                SET payment_status='FAILED', topup_status='FAILED',
-                    note=COALESCE(NULLIF(note, ''), 'Debit wallet gagal'),
-                    status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id AND payment_status='UNPAID'
-                """,
-                {"id": order_id},
-            )
-            await release_order_promotions(order_id)
-            raise
         await _queue_notification(
             channel="WHATSAPP",
             recipient=wa_pembeli,
@@ -2661,9 +2785,9 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     try:
         # WAJIB AWAIT
         public_base_url = resolve_public_base_url(request)
-        tripay_res = await create_invoice(
+        tripay_res = await (dana_qris.invoice if fee_source=="dana" else create_invoice)(
             order_id=order_id,
-            amount=total_bayar,
+            amount=price_val,
             method=method,
             customer_name="Customer LIXAFA",
             customer_email="customer@lixafa.id",
@@ -2671,17 +2795,17 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             callback_url=f"{public_base_url}/callback",
             return_url=f"{public_base_url}/",
             expired_time=invoice_expired_unix or await _invoice_expired_time(),
-            order_items=[{"name": product.get("name") or "LIXAFA PROJEK Top-up", "price": total_bayar, "quantity": 1}],
+            order_items=[{"name": product.get("name") or "LIXAFA PROJEK Top-up", "price": price_val, "quantity": 1}],
         )
 
     except Exception as exc:
         logger.warning(
-            "Pembuatan invoice Tripay prepaid belum pasti order=%s error_type=%s",
+            "Pembuatan invoice prepaid belum pasti order=%s error_type=%s",
             order_id,
             type(exc).__name__,
         )
 
-    invoice_outcome = classify_tripay_invoice_response(tripay_res)
+    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar)
     if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
         if invoice_outcome in {
             TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -2856,9 +2980,9 @@ async def cek_status_pesanan(identifier: str, request: Request):
 
 # Buat schema model untuk request checker
 class NicknameRequest(BaseModel):
-    game_code: str = Field(..., min_length=1)
-    user_id: str = Field(..., min_length=1)
-    zone_id: str = Field(default="")
+    game_code: str = Field(..., min_length=1, max_length=100)
+    user_id: str = Field(..., min_length=1, max_length=100)
+    zone_id: str = Field(default="", max_length=30)
 
 # Endpoint API baru
 @router.post("/check-nickname")
@@ -2866,20 +2990,27 @@ async def api_check_nickname(req: NicknameRequest):
     nickname = await check_game_nickname(req.game_code, req.user_id, req.zone_id)
 
     if not nickname:
-        # Mengembalikan error 400 jika ID tidak valid
-        raise HTTPException(status_code=400, detail="ID Game tidak ditemukan atau salah ketik.")
-
-    return {"status": "success", "nickname": nickname}
+        return {"status": "unavailable", "verified": False, "nickname": ""}
+    return {"status": "success", "verified": True, "nickname": nickname}
 
 
 @router.get("/api/site-settings")
+async def public_site_settings(request: Request) -> Dict[str, Any]:
+    result = await get_public_site_settings()
+    result["checkout_enabled"] = settings.checkout_for(_client_ip(request))
+    return result
+
+
 async def get_public_site_settings() -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
+        "checkout_enabled": settings.accepts_orders,
         "logo_url": settings_map.get("logo_url") or "",
         "footer_text": settings_map.get("footer_text") or "",
+        "operator_info": settings_map.get("operator_info") or "",
+        "support_email": settings_map.get("support_email") or settings.support_email or "",
     }
 
 
@@ -2974,9 +3105,9 @@ async def latest_promo_page():
             allow_external_cta = bool(promo.get("allow_external_cta"))
             promo_cta_href = html.escape(_promo_cta_href(promo_cta_value, allow_external=allow_external_cta))
             promo_cta_attrs = ' target="_blank" rel="noopener"' if _promo_cta_is_external(promo_cta_value, allow_external=allow_external_cta) else ""
-            promo_image = promo.get("image_url") or ""
+            promo_image = promo.get("card_image_url") or promo.get("image_url") or ""
             image_html = (
-                f'<img src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
+                f'<img width="800" height="400" loading="lazy" decoding="async" src="{html.escape(_safe_url(promo_image, ""))}" alt="{promo_title}" class="promo-cover">'
                 if promo_image
                 else '<div class="promo-art-fallback">%</div>'
             )
@@ -3041,7 +3172,7 @@ async def latest_promo_page():
                 .hero-copy {{ margin:0; max-width:700px; color:var(--muted); font-size:17px; line-height:1.7; }}
                 .promo-grid {{ display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:18px; margin-top:24px; }}
                 .promo-card {{ border:1px solid var(--line); border-radius:18px; overflow:hidden; background:linear-gradient(160deg, rgba(255,255,255,.055), rgba(0,0,0,.18)); }}
-                .promo-cover {{ width:100%; aspect-ratio:16/8; object-fit:cover; display:block; }}
+                .promo-cover {{ width:100%; height:auto; aspect-ratio:16/8; object-fit:cover; display:block; }}
                 .promo-art-fallback {{ width:100%; aspect-ratio:16/8; display:flex; align-items:center; justify-content:center; font-size:72px; font-weight:900; color:var(--accent-a); background:linear-gradient(135deg, rgba(235,193,102,.16), rgba(255,255,255,.04)); }}
                 .promo-card-body {{ padding:18px; }}
                 .promo-chip-row {{ display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }}
@@ -3098,6 +3229,48 @@ async def latest_promo_page():
     if rows:
         return RedirectResponse(url=f"/p/{rows[0][0]}", status_code=302)
     return RedirectResponse(url="/#promo", status_code=302)
+
+
+@router.get("/informasi/{slug}", response_class=HTMLResponse)
+async def information_page(slug: str):
+    if slug not in PAGES:
+        raise HTTPException(status_code=404, detail="Halaman tidak ditemukan")
+    page = (await read_information())[slug]
+    site = await get_public_site_settings()
+    name = html.escape(site["site_name"])
+    logo = html.escape(site["logo_url"] or "/web/lixafa.webp")
+    links = "".join(
+        f'<a href="/informasi/{key}" aria-current="{"page" if slug == key else "false"}">{html.escape(title)}</a>'
+        for key, (title, _) in PAGES.items()
+    )
+    blocks = []
+    for raw in page["body"].splitlines():
+        line = raw.strip()
+        if line.startswith("## "):
+            blocks.append(f"<h2>{html.escape(line[3:])}</h2>")
+        elif line:
+            blocks.append(f"<p>{html.escape(line)}</p>")
+    email = html.escape(site["support_email"])
+    contact = f'<a href="mailto:{email}">{email}</a>' if email else "Bantuan melalui tiket di menu akun"
+    identity = html.escape(site["operator_info"])
+    updated = "Diperbarui " + html.escape(page["updated"]) if page["updated"] else "Informasi layanan"
+    title = html.escape(page["title"])
+    return HTMLResponse(f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title} · {name}</title><style>
+    *{{box-sizing:border-box}}body{{background:#0e0e0e;color:#eeeae1;font:16px/1.72 system-ui;margin:auto;max-width:1090px;padding:0 5% 60px;overflow-wrap:anywhere}}
+    header,header a{{display:flex;align-items:center;gap:12px}}header{{justify-content:space-between;padding:22px 0;border-bottom:1px solid #363126}}
+    a,small{{color:#ecc675}}a{{text-decoration:none}}a:hover{{text-decoration:underline}}
+    main{{display:grid;grid-template-columns:220px 1fr;gap:5%;margin-top:40px}}
+    nav a{{display:block;padding:10px 14px;border-radius:10px;color:#cec7ba;font-size:14px}}
+    [aria-current=page]{{color:#ffd77b;background:#2c2519}}
+    h1,h2{{line-height:1.28}}h1{{font-size:clamp(26px,4vw,38px);margin:10px 0 22px}}h2{{margin:30px 0 8px;font-size:20px}}
+    p{{margin:0 0 14px;color:#cdc9c1}}footer{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
+    @media(max-width:740px){{main{{display:flex;flex-direction:column-reverse;margin-top:24px}}nav{{margin-top:24px}}header{{font-size:14px}}}}
+    </style></head><body><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
+    <a href="/">← Beranda</a></header><main><nav aria-label="Informasi">{links}</nav>
+    <article><small>{updated}</small><h1>{title}</h1>{''.join(blocks)}
+    <footer><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</footer></article></main></body></html>""")
 
 
 @router.get("/p/{slug}", response_class=HTMLResponse)
@@ -3322,23 +3495,21 @@ async def get_public_products():
             COALESCE(p.product_type, 'prepaid'),
             COALESCE(p.buyer_product_status, 1),
             COALESCE(p.seller_product_status, 1),
-            COALESCE(p.stock, 0),
+            p.stock,
             COALESCE(p.unlimited_stock, 0),
             COALESCE(p.multi, 0),
             p.start_cut_off,
             p.end_cut_off,
-            (
-                SELECT COUNT(*)
-                FROM topup t
-                WHERE t.nominal=p.sku
-            ) AS order_count,
-            (
-                SELECT COUNT(*)
-                FROM topup t
-                WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
-            ) AS success_count
+            COALESCE(t.order_count,0), COALESCE(t.success_count,0)
         FROM products p
+        LEFT JOIN (
+            SELECT nominal, COUNT(*) AS order_count,
+                   SUM(CASE WHEN topup_status='SUCCESS' THEN 1 ELSE 0 END) AS success_count
+            FROM topup GROUP BY nominal
+        ) t ON t.nominal=p.sku
         WHERE p.active=1
+          AND NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
+                          AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.price
         """
     )
@@ -3374,6 +3545,8 @@ async def get_public_products():
             order_count,
             success_count,
         ) = row
+        if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
+            continue
         normalized_provider = normalized_provider_name(provider, name, category)
         normalized_category = normalized_category_name(category, normalized_provider)
         product = {
@@ -3393,7 +3566,7 @@ async def get_public_products():
             "product_type": str(product_type or "prepaid").lower(),
             "buyer_product_status": bool(buyer_product_status),
             "seller_product_status": bool(seller_product_status),
-            "stock": int(stock or 0),
+            "stock": int(stock) if stock is not None else None,
             "unlimited_stock": bool(unlimited_stock),
             "multi": bool(multi),
             "start_cut_off": start_cut_off or "",
@@ -3402,12 +3575,15 @@ async def get_public_products():
             "success_count": int(success_count or 0),
         }
 
-        product_quote = await quote_product(product, now=now_utc)
+        flat_products.append(product)
+
+    quotes = await quote_catalog_products(flat_products, now=now_utc)
+    for product in flat_products:
+        product_quote = quotes[product["sku"]]
         product["original_price"] = product_quote.base_price
         product["price"] = product_quote.final_price
         product["promos_applied"] = [item.to_dict() for item in product_quote.applied]
         product["promo_applied"] = product_quote.primary.to_dict() if product_quote.primary else None
-        flat_products.append(product)
 
         category_name = product["category"]
         provider_name = product["provider"]
@@ -3558,7 +3734,7 @@ async def tripay_callback(request: Request):
     signature = request.headers.get("X-Callback-Signature")
     try:
         data = json.loads(raw_body)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         await _log_webhook_event(
             provider="tripay",
             event_type="invalid_json",
@@ -3570,8 +3746,10 @@ async def tripay_callback(request: Request):
         )
         return {"success": False, "message": "Invalid JSON"}
 
+    if not isinstance(data, dict) or not isinstance(data.get("merchant_ref"), str):
+        return {"success": False, "message": "Invalid payload"}
     merchant_ref = data.get("merchant_ref")
-    status = data.get("status")
+    status = str(data.get("status") or "").strip().upper()
     tripay_config = await get_tripay_config()
     private_key = tripay_config.get("private_key") or ""
 
@@ -3589,7 +3767,7 @@ async def tripay_callback(request: Request):
 
     expected_sig = hmac.new(private_key.encode(), raw_body, hashlib.sha256).hexdigest()
 
-    if not signature or not hmac.compare_digest(signature, expected_sig):
+    if not signature or not signature.isascii() or not hmac.compare_digest(signature, expected_sig):
         await _log_webhook_event(
             provider="tripay",
             event_type=str(status or "unknown"),
@@ -3600,6 +3778,14 @@ async def tripay_callback(request: Request):
             message="Signature Tripay tidak valid",
         )
         return {"success": False, "message": "Invalid signature"}
+
+    if request.headers.get("X-Callback-Event", "payment_status") != "payment_status":
+        return {"success": False, "message": "Event tidak didukung"}
+    if not merchant_ref.strip() or not isinstance(data.get("reference"), str) or not data["reference"].strip():
+        return {"success": False, "message": "Referensi pembayaran tidak lengkap"}
+
+    if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":merchant_ref}):
+        return {"success":False,"message":"Penyedia pembayaran berbeda"}
 
     open_payment_rows = await db_query(
         "SELECT customer_id FROM customer_open_payments WHERE merchant_ref=:merchant_ref AND active=1 LIMIT 1",
@@ -3620,15 +3806,19 @@ async def tripay_callback(request: Request):
 
     wallet_deposit_rows = await db_query(
         """
-        SELECT customer_id
+        SELECT customer_id, reference, amount, fee
         FROM customer_wallet_deposits
         WHERE merchant_ref=:merchant_ref
-           OR reference=:reference
         LIMIT 1
         """,
-        {"merchant_ref": merchant_ref, "reference": data.get("reference") or ""},
+        {"merchant_ref": merchant_ref},
     )
     if wallet_deposit_rows:
+        _, stored_ref, deposit, fee = wallet_deposit_rows[0]
+        if stored_ref and stored_ref != data["reference"]:
+            return {"success": False, "message": "Referensi deposit tidak cocok"}
+        if status == "PAID" and paid_total(data) != _int_value(deposit) + _int_value(fee):
+            return {"success": False, "message": "Nominal deposit tidak cocok"}
         if status == "PAID":
             credited = await _credit_wallet_deposit_if_new(int(wallet_deposit_rows[0][0]), data)
             await _log_webhook_event(
@@ -3647,8 +3837,8 @@ async def tripay_callback(request: Request):
                 UPDATE customer_wallet_deposits
                 SET status=:status,
                     payload=:payload
-                WHERE merchant_ref=:merchant_ref
-                   OR reference=:reference
+                WHERE merchant_ref=:merchant_ref AND status='PENDING'
+                  AND (reference IS NULL OR reference=:reference)
                 """,
                 {
                     "status": status,
@@ -3685,11 +3875,11 @@ async def tripay_callback(request: Request):
             current_status = str(order[0][0] or "").upper()
             current_topup_status = str(order[0][1] or "").upper()
             callback_reference = str(data.get("reference") or "").strip()
-            callback_amount = data.get("amount") or data.get("amount_received")
+            callback_amount = paid_total(data)
             expected_amount = _int_value(order[0][2])
             stored_reference = str(order[0][3] or "").strip()
             current_refund_status = str(order[0][4] or "").upper()
-            if expected_amount > 0 and _int_value(callback_amount) != expected_amount:
+            if expected_amount > 0 and callback_amount != expected_amount:
                 callback_message = "Callback PAID ditolak karena amount tidak cocok"
                 await _log_webhook_event(
                     provider="tripay",
@@ -3701,7 +3891,7 @@ async def tripay_callback(request: Request):
                     message=callback_message,
                 )
                 return {"success": False, "message": callback_message}
-            if stored_reference and callback_reference and stored_reference != callback_reference:
+            if not callback_reference or (stored_reference and stored_reference != callback_reference):
                 callback_message = "Callback PAID ditolak karena reference tidak cocok"
                 await _log_webhook_event(
                     provider="tripay",
@@ -3788,7 +3978,9 @@ async def tripay_callback(request: Request):
             else:
                 callback_message = f"Callback PAID diabaikan karena order sudah terminal ({current_status})"
     elif status in {"EXPIRED", "FAILED", "REFUND"}:
-        terminal_rows = await db_query("SELECT payment_status FROM topup WHERE id=:id", {"id": merchant_ref})
+        terminal_rows = await db_query("SELECT payment_status, payment_reference FROM topup WHERE id=:id", {"id": merchant_ref})
+        if terminal_rows and terminal_rows[0][1] and terminal_rows[0][1] != data["reference"]:
+            return {"success": False, "message": "Referensi pembayaran tidak cocok"}
         current_status = str(terminal_rows[0][0] or "").upper() if terminal_rows else ""
         allowed_current = {"UNPAID", "PAID"} if status == "REFUND" else {"UNPAID"}
         if current_status not in allowed_current:
@@ -3830,7 +4022,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
     body = await request.body()
     try:
         data = json.loads(body)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError):
         await _log_webhook_event(
             provider="digiflazz",
             event_type="invalid_json",
@@ -3843,6 +4035,8 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
         raise HTTPException(status_code=400, detail="Payload JSON tidak valid")
 
     payload = data.get("data", {}) if isinstance(data, dict) else {}
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Data webhook tidak valid")
     ref_id = payload.get("ref_id")
     status = payload.get("status")
     digiflazz_config = await get_digiflazz_config()
@@ -3862,7 +4056,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
 
     my_signature = "sha1=" + hmac.new(webhook_secret.encode(), body, hashlib.sha1).hexdigest()
 
-    if not x_hub_signature or not hmac.compare_digest(my_signature, x_hub_signature):
+    if not x_hub_signature or not x_hub_signature.isascii() or not hmac.compare_digest(my_signature, x_hub_signature):
         await _log_webhook_event(
             provider="digiflazz",
             event_type=str(status or "unknown"),
@@ -3881,7 +4075,12 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
         "provider_last_balance": _float_value(payload.get("buyer_last_saldo")),
         "provider_payload": _json_dumps(payload),
     }
-    order_rows = await db_query("SELECT topup_status, sn FROM topup WHERE id=:id", {"id": ref_id})
+    if not isinstance(ref_id, str) or not ref_id.strip():
+        raise HTTPException(status_code=400, detail="Referensi Digiflazz tidak lengkap")
+    order_rows = await db_query(
+        "SELECT topup_status, sn, nominal, COALESCE(target_id, phone) FROM topup WHERE id=:id",
+        {"id": ref_id},
+    )
     if not order_rows:
         await _log_webhook_event(
             provider="digiflazz",
@@ -3894,6 +4093,14 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
         )
         return {"message": "Webhook Digiflazz diterima"}
 
+    routed_sku = order_rows[0][2]
+    if catalog_routing.managed(routed_sku):
+        routed_sku, _ = await catalog_routing.locked_route(ref_id, routed_sku)
+        if not payload.get("buyer_sku_code"):
+            raise HTTPException(409, "SKU pengiriman tidak tercantum di webhook")
+    if (("buyer_sku_code" in payload and str(payload["buyer_sku_code"]) != str(routed_sku))
+            or ("customer_no" in payload and str(payload["customer_no"]) != str(order_rows[0][3]))):
+        raise HTTPException(status_code=409, detail="Tujuan atau SKU berbeda dari pesanan")
     current_topup_status = str(order_rows[0][0] or "").upper()
     current_sn = str(order_rows[0][1] or "")
     transition_allowed = current_topup_status in {"PROCESSING", "PENDING_PROVIDER"}
@@ -3922,7 +4129,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
                     provider_claimed_at=NULL,
                     provider_claim_expires_at=NULL,
                     status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id
+                WHERE id=:id AND payment_status='PAID'
                   AND COALESCE(topup_status, '') IN ('PROCESSING', 'PENDING_PROVIDER')
                 """,
                 {"sn": sn, "note": "Sukses", "id": ref_id, **provider_meta}
@@ -3961,7 +4168,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
                     provider_claimed_at=NULL,
                     provider_claim_expires_at=NULL,
                     status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id
+                WHERE id=:id AND payment_status='PAID'
                   AND COALESCE(topup_status, '') IN ('PROCESSING', 'PENDING_PROVIDER')
                 """,
                 {"id": ref_id, **provider_meta},
@@ -3988,7 +4195,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
                     provider_claimed_at=NULL,
                     provider_claim_expires_at=NULL,
                     status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id
+                WHERE id=:id AND payment_status='PAID'
                   AND COALESCE(topup_status, '') IN ('PROCESSING', 'PENDING_PROVIDER')
                 """,
                 {"note": pesan_error, "id": ref_id, **provider_meta}
@@ -4027,7 +4234,7 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
                     provider_claimed_at=NULL,
                     provider_claim_expires_at=NULL,
                     status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id
+                WHERE id=:id AND payment_status='PAID'
                   AND COALESCE(topup_status, '') IN ('PROCESSING', 'PENDING_PROVIDER')
                 """,
                 {

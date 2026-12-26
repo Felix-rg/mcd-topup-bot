@@ -28,6 +28,25 @@ logger = logging.getLogger(__name__)
 CATALOG_HTTP_TIMEOUT_SECONDS = 20.0
 
 
+def rejection(response):
+    if response.status_code == 429:
+        return "Digiflazz membatasi permintaan. Tunggu jadwal berikutnya sebelum mengambil harga."
+    if response.status_code >= 500:
+        return "Layanan harga Digiflazz sedang bermasalah. Coba lagi setelah jeda."
+    try:
+        body = response.json()
+    except ValueError:
+        return "Digiflazz tidak mengirim data JSON. Periksa koneksi dan endpoint katalog."
+    data = body.get("data", body) if isinstance(body, dict) else {}
+    rc = str(data.get("rc")) if isinstance(data, dict) else ""
+    return {
+        "40": "Digiflazz 40 · Format permintaan salah. Periksa integrasi daftar harga.",
+        "41": "Digiflazz 41 · Tanda tangan ditolak. Cocokkan API key dengan mode Development atau Production.",
+        "42": "Digiflazz 42 · Periksa username buyer di API & Pemasok.",
+        "45": "Digiflazz 45 · Daftarkan IP keluar VPS di pengaturan koneksi Digiflazz sesuai mode akun.",
+    }.get(rc, f"Digiflazz tidak mengirim daftar harga (HTTP {response.status_code}). Periksa akun buyer dan koneksi.")
+
+
 class DigiflazzCatalogClientError(RuntimeError):
     """A safe, classified catalog-fetch failure.
 
@@ -122,7 +141,7 @@ class DigiflazzCatalogClient:
             logger.warning("Digiflazz catalog price-list rejected status=%s", response.status_code)
             raise DigiflazzCatalogClientError(
                 "catalog_provider_http_error",
-                "Price-list Digiflazz menolak permintaan katalog.",
+                rejection(response),
             )
 
         try:
@@ -146,7 +165,7 @@ class DigiflazzCatalogClient:
             logger.warning("Digiflazz catalog price-list returned no row list")
             raise DigiflazzCatalogClientError(
                 "catalog_provider_rejected",
-                "Price-list Digiflazz tidak menyediakan daftar kandidat.",
+                rejection(response),
             )
         if not all(isinstance(row, Mapping) for row in rows):
             raise DigiflazzCatalogClientError(
