@@ -99,7 +99,7 @@ const promoEligibilityStates = new Map();
 let promoEligibilityConditionSequence = 0;
 
 let rolePermissions = {
-    owner: ["orders:view", "orders:manage", "products:manage", "promos:manage", "admins:manage", "content:manage", "settings:manage", "api:monitor", "finance:view", "customers:manage", "audit:view", "catalog:preview", "catalog:review", "catalog:apply"],
+    owner: ["care:manage", "orders:view", "orders:manage", "products:manage", "promos:manage", "admins:manage", "content:manage", "settings:manage", "api:monitor", "finance:view", "customers:manage", "audit:view", "catalog:preview", "catalog:review", "catalog:apply"],
     manager: ["orders:view", "orders:manage", "products:manage", "promos:manage", "content:manage", "finance:view", "customers:manage", "catalog:preview", "catalog:review"],
     marketing: ["promos:manage", "content:manage"],
     support: ["orders:view"],
@@ -107,6 +107,7 @@ let rolePermissions = {
 };
 
 let permissionLabels = {
+    "care:manage": "Menangani chat pelanggan",
     "orders:view": "Melihat transaksi dan statistik",
     "orders:manage": "Retry, update status, dan refund order",
     "products:manage": "Mengelola produk dan sinkronisasi provider",
@@ -133,6 +134,7 @@ const roleLabels = {
 
 const viewOrder = [
     { permission: "orders:view", loader: () => window.loadOrders() },
+    { permission: "care:manage", loader: () => window.loadCare() },
     { permission: "finance:view", loader: () => window.loadReports() },
     { permission: "catalog:preview", loader: () => window.loadCatalog() },
     { permission: "products:manage", loader: () => window.loadProducts() },
@@ -596,7 +598,7 @@ function ensurePermission(permission) {
 
 function setActiveMenu(menuId) {
     byId("stats_cards")?.classList.toggle("workspace-hidden", menuId !== "nav-orders");
-    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos","nav-reports"].includes(menuId));
+    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos","nav-reports","nav-care"].includes(menuId));
     document.querySelectorAll(".sidebar .nav-link, .offcanvas .nav-link").forEach((el) => {
         el.classList.remove("active");
     });
@@ -613,6 +615,7 @@ function hideWorkspace() {
     });
 
     [
+        "careAdmin",
         "order_container",
         "product_container",
         "catalog_container",
@@ -4853,19 +4856,7 @@ window.loadCustomers = async function() {
                     </table>
                 </div>
             </div>
-            <div class="table-custom p-3 mt-4">
-                <div class="d-flex justify-content-between align-items-center mb-3">
-                    <h6 class="fw-bold mb-0">Tiket bantuan</h6>
-                    <button class="btn btn-sm btn-outline-primary" onclick="loadCustomers()"><i class="bi bi-arrow-clockwise"></i> Refresh</button>
-                </div>
-                <div class="table-responsive">
-                    <table class="table table-hover align-middle mb-0">
-                        <thead class="table-light"><tr><th>Tiket</th><th>Pelanggan</th><th>Pesanan</th><th>Status</th><th>Prioritas</th><th>Waktu</th><th class="text-end">Aksi</th></tr></thead>
-                        <tbody id="support_ticket_rows"><tr><td colspan="7" class="text-center text-muted py-4">Memuat ticket...</td></tr></tbody>
-                    </table>
-                </div>
-            </div>`;
-        await loadSupportTickets();
+            ${hasPermission("care:manage") ? '<button class="btn btn-warning mt-3" onclick="loadCare()">Buka LIXAFA Care</button>' : ''}`;
     } catch (error) {
         content.innerHTML = `<div class="alert alert-danger">Gagal memuat customer.</div>`;
         showError(error, "Gagal memuat customer.");
@@ -4918,55 +4909,6 @@ window.adjustWallet = async function(phone) {
         window.loadCustomers();
     } catch (error) {
         showError(error, "Gagal adjustment wallet.");
-    }
-};
-
-async function loadSupportTickets() {
-    if (!hasPermission("customers:manage")) return;
-    const tbody = byId("support_ticket_rows");
-    if (!tbody) return;
-    try {
-        const tickets = await api("/admin/api/support-tickets");
-        tbody.innerHTML = tickets.length ? tickets.map((ticket) => `
-            <tr>
-                <td>
-                    <div class="fw-bold">#${Number(ticket.id || 0).toLocaleString("id-ID")}</div>
-                    <small class="text-muted">${escapeHtml(ticket.subject || "-")}</small>
-                </td>
-                <td>
-                    <div>${escapeHtml(ticket.name || ticket.phone || "-")}</div>
-                    <small class="text-muted">${escapeHtml(ticket.phone || ticket.email || "-")}</small>
-                </td>
-                <td><code>${escapeHtml(ticket.order_id || "-")}</code></td>
-                <td><span class="badge ${ticket.status === "RESOLVED" || ticket.status === "CLOSED" ? "bg-success" : "bg-warning text-dark"}">${officeStatus(ticket.status || "-")}</span></td>
-                <td>${escapeHtml(ticket.priority || "-")}</td>
-                <td>${formatDate(ticket.created_at)}</td>
-                <td class="text-end">
-                    <button class="btn btn-sm btn-outline-primary" onclick="updateSupportTicket(${Number(ticket.id)}, '${escapeJs(ticket.status || "OPEN")}')"><i class="bi bi-pencil-square"></i></button>
-                </td>
-            </tr>`).join("") : `<tr><td colspan="7" class="text-center text-muted py-4">Belum ada ticket support.</td></tr>`;
-    } catch (error) {
-        tbody.innerHTML = `<tr><td colspan="7" class="text-danger text-center py-4">Gagal memuat ticket.</td></tr>`;
-    }
-}
-
-window.updateSupportTicket = async function(ticketId, currentStatus) {
-    if (!ensurePermission("customers:manage")) return;
-    const result=await officeForm("Perbarui tiket",[
-        ["status","Status",{OPEN:"Baru",IN_PROGRESS:"Sedang ditangani",RESOLVED:"Terselesaikan",CLOSED:"Ditutup"},currentStatus||"OPEN"],
-        ["adminNote","Catatan admin","text","",true]
-    ]);
-    if(!result)return;
-    const {status,adminNote}=result;
-    try {
-        await api(`/admin/api/support-tickets/${ticketId}`, {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ status: status.toUpperCase(), admin_note: adminNote || "" })
-        });
-        await loadSupportTickets();
-    } catch (error) {
-        showError(error, "Gagal update ticket.");
     }
 };
 
@@ -6102,5 +6044,5 @@ document.addEventListener("DOMContentLoaded", async () => {
     await applyBranding();
     await loadAdminContext();
     await window.loadStats();
-    loadFirstAllowedView();
+    if (byId("careAdmin")?.style.display !== "flex") loadFirstAllowedView();
 });

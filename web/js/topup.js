@@ -14,6 +14,7 @@ function shopRequest(path, options={}) {
         for (const key of ["phone","target_id","nickname","customer_no","user_id","zone_id"]) delete body[key];
         options = {...options,body:JSON.stringify(body)};
     }
+    if (["/topup","/api/postpaid/inquiry"].includes(path) && window.careGuest) options.headers = {...options.headers,"X-Care-Guest":window.careGuest()};
     const url = new URL("/uji"+path,location.origin);
     if (!url.pathname.startsWith("/uji/")) throw new Error("Alamat uji tidak valid.");
     return fetch(url,{...options,redirect:"error",cache:"no-store"});
@@ -828,6 +829,7 @@ function setCustomerSession(token, customer) {
     const previousCustomerId = currentCustomer?.id || null;
     const previousPhone = document.getElementById("wa_pembeli")?.value || "";
     const transition = selectionPromoTransition(document.getElementById("promo_code")?.value, appliedPromoCode);
+    if (customerToken !== (token || "")) window.dispatchEvent(new Event("care-reset"));
     customerToken = token || "";
     currentCustomer = customer || null;
     if (customerToken) shopStorage.setItem("customer_token", customerToken);
@@ -1088,11 +1090,10 @@ window.loadCustomerAccount = async function() {
     }
 
     try {
-        const [me, wallet, orders, tickets] = await Promise.all([
+        const [me, wallet, orders] = await Promise.all([
             customerFetch("/api/customer/me"),
             customerFetch("/api/customer/wallet"),
-            customerFetch("/api/customer/orders"),
-            customerFetch("/api/customer/tickets")
+            customerFetch("/api/customer/orders")
         ]);
         currentCustomer = me.customer;
         authPanel.hidden = true;
@@ -1119,6 +1120,7 @@ window.loadCustomerAccount = async function() {
                     <td>${escapeHtml(order.topup_status || "-")}</td>
                     <td>${formatDate(order.created_at)}</td>
                     <td>
+                        <button class="btn btn-sm btn-outline-warning" data-care-open="${escapeHtml(order.id)}">Bantuan</button>
                         ${order.payment_status === "UNPAID" ? `<button type="button" class="btn btn-sm btn-warning fw-bold" data-track-order-id="${escapeHtml(order.id)}">Bayar</button>` : ""}
                         <button type="button" class="btn btn-sm btn-outline-light" data-track-order-id="${escapeHtml(order.id)}">Lacak</button>
                     </td>
@@ -1136,16 +1138,6 @@ window.loadCustomerAccount = async function() {
                 </tr>`).join("")
             : `<tr><td colspan="5" class="text-center text-muted py-3">Belum ada mutasi wallet.</td></tr>`;
 
-        document.getElementById("customer_ticket_rows").innerHTML = (tickets.tickets || []).length
-            ? tickets.tickets.map((ticket) => `
-                <tr>
-                    <td>#${Number(ticket.id || 0).toLocaleString("id-ID")}</td>
-                    <td>${escapeHtml(ticket.subject || "-")}</td>
-                    <td>${escapeHtml(ticket.status || "-")}</td>
-                    <td>${escapeHtml(ticket.admin_note || "-")}</td>
-                    <td>${formatDate(ticket.created_at)}</td>
-                </tr>`).join("")
-            : `<tr><td colspan="5" class="text-center text-muted py-3">Belum ada ticket.</td></tr>`;
     } catch (error) {
         setCustomerSession("", null);
         authPanel.hidden = false;
@@ -1183,26 +1175,6 @@ window.trackOrderFromAccount = function(orderId) {
     const modal = bootstrap.Modal.getOrCreateInstance(document.getElementById("modalCekPesanan"));
     modal.show();
     cekStatusPesanan();
-}
-
-window.createSupportTicket = async function() {
-    try {
-        await customerFetch("/api/support/tickets", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-                order_id: document.getElementById("support_order_id").value,
-                subject: document.getElementById("support_subject").value,
-                message: document.getElementById("support_message").value
-            })
-        });
-        document.getElementById("support_subject").value = "";
-        document.getElementById("support_message").value = "";
-        await window.loadCustomerAccount();
-        Swal.fire("Ticket Terkirim", "Ticket support kamu sudah masuk ke admin.", "success");
-    } catch (error) {
-        Swal.fire("Gagal", error.message, "error");
-    }
 }
 
 function findCheckoutProduct(sku) {
@@ -3272,7 +3244,7 @@ async function cekStatusPesanan() {
             `;
         }
 
-        resultBox.innerHTML = htmlResult;
+        resultBox.innerHTML = htmlResult + `<button class="btn btn-outline-warning mt-3" data-care-open="${escapeHtml(data.id || identifier)}">Butuh bantuan?</button>`;
 
     } catch (error) {
         if (trackingRequest === request) resultBox.textContent = "Status belum bisa dimuat. Coba lagi sebentar.";

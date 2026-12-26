@@ -1,0 +1,592 @@
+.lc-launch {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    position: fixed;
+    right: 16px;
+    bottom: max(18px, env(safe-area-inset-bottom));
+    border: 1px solid #ffdf97;
+    border-radius: 99px;
+    padding: 12px 17px;
+    background: var(--lx-fill);
+    color: #1e150a;
+    z-index: 987;
+    box-shadow: 0 8px 24px #0006;
+    font: bold 15px var(--lx-font)
+}
+
+body:has(.lc-launch) #scrollTop {
+    bottom: 86px
+}
+
+body:has(.lc[open]) {
+    overflow: hidden
+}
+
+body:has(#order-view.active) .lc-launch span {
+    display: none
+}
+
+body:has(#order-view.active) .lc-launch {
+    padding: 11px;
+    bottom: 90px
+}
+
+body:has(#order-view.active) #scrollTop {
+    bottom: 150px
+}
+
+[data-care-count]:not(:empty) {
+    margin-left: 6px;
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 20px;
+    background: #ffcc70;
+    color: #131313
+}
+
+.lc-launch [data-care-count]:not(:empty) {
+    background: #291c0b;
+    color: white
+}
+
+.lc,
+.lc-photo {
+    color-scheme: dark;
+    background: #111113;
+    color: #f8f6ee;
+    border: 1px solid #ffffff1f;
+    border-radius: 22px;
+    padding: 0;
+    overflow: hidden;
+    line-height: 1.55;
+    font-size: 14px;
+    --lc-line: 1px solid #ffffff14;
+    --lc-accent: #f4cc7b
+}
+
+dialog.lc {
+    position: fixed;
+    inset: auto 20px 18px auto;
+    width: min(420px, 95vw);
+    height: min(725px, 93dvh);
+    max-width: none;
+    max-height: none;
+    margin: 0;
+    box-shadow: 0 20px 75px #000b
+}
+
+dialog.lc[open],
+#careAdmin:not([style*="none"]) {
+    display: flex;
+    flex-direction: column
+}
+
+#careAdmin {
+    --lx-fill: linear-gradient(115deg, #ffdf93, #e3af48);
+    height: clamp(540px, 78dvh, 1000px)
+}
+
+.lc::backdrop,
+.lc-photo::backdrop {
+    background: #0007;
+    backdrop-filter: blur(4px)
+}
+
+.lc [hidden],
+dialog.lc:not([open]) {
+    display: none !important
+}
+
+.lc * {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    box-sizing: border-box
+}
+
+.lc button,
+.lc select,
+.lc textarea,
+.lc input:not([type=checkbox]),
+.lc-photo button {
+    background: #202023;
+    color: #f2f1ed;
+    border: 1px solid #ffffff18;
+    padding: 9px 12px;
+    min-height: 40px;
+    border-radius: 13px;
+    font: inherit;
+    line-height: 1.4
+}
+
+.lc button {
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color .18s, background .18s
+}
+
+.lc button:hover,
+.lc .lc-selected {
+    background: #352a19;
+    border-color: #d6ac55a8
+}
+
+.lc .lc-gold {
+    background: var(--lx-fill);
+    color: #211705;
+    font-weight: 700
+}
+
+.lc .lc-gold:hover {
+    background: #ffda88
+}
+
+.lc small {
+    display: block;
+    font-size: 12px;
+    color: #bbbac0;
+    line-height: 1.55
+}
+
+.lc h2 {
+    font-size: 23px;
+    letter-spacing: -.5px;
+    font-weight: 700;
+    color: white;
+    margin: 9px 0
+}
+
+.lc h3 {
+    font-size: 16px;
+    font-weight: 650;
+    color: #fff;
+    margin: 12px 0
+}
+
+.lc p {
+    color: #c9c6bf;
+    margin: 6px 0 12px;
+    font-size: 13px
+}
+
+.lc-head,
+.lc-row,
+.lc-send,
+#lc-actions {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    flex-wrap: wrap
+}
+
+.lc-head {
+    flex: none;
+    background: linear-gradient(105deg, #282113, #171718 65%);
+    border-bottom: var(--lc-line);
+    padding: 15px;
+    gap: 10px
+}
+
+.lc-head div {
+    flex: 1;
+    min-width: 108px
+}
+
+.lc-head strong {
+    font-size: 16px
+}
+
+.lc-head small,
+.lc-intro small,
+.lc a,
+.lc-thread span {
+    color: var(--lc-accent)
+}
+
+.lc .lc-close,
+.lc .lc-back {
+    border: none;
+    background: none;
+    font-size: 25px;
+    line-height: 1;
+    padding: 6px
+}
+
+.lc:not(.lc-open) .lc-back {
+    display: none
+}
+
+#lc-error:not(:empty) {
+    padding: 9px 14px;
+    background: #391d20;
+    color: #ffbdbd
+}
+
+.lc-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: 25% minmax(0, 1fr) 23%;
+    position: relative
+}
+
+dialog .lc-grid {
+    display: flex;
+    flex-direction: column;
+    overflow: auto
+}
+
+#lc-inbox,
+#lc-detail,
+#lc-extra {
+    overflow: auto;
+    padding: 14px
+}
+
+#lc-inbox {
+    border-right: var(--lc-line)
+}
+
+#lc-detail {
+    border-left: var(--lc-line)
+}
+
+#lc-detail>* {
+    display: block;
+    margin-bottom: 12px
+}
+
+#lc-detail button:last-child {
+    display: none
+}
+
+dialog #lc-inbox {
+    order: 2;
+    flex: none;
+    overflow: visible
+}
+
+.lc-thread,
+#lc-inbox input,
+#lc-inbox select,
+#lc-detail select,
+#lc-extra input,
+#lc-extra textarea,
+#lc-extra select,
+#lc-oid {
+    display: block;
+    width: 100%;
+    margin-bottom: 8px;
+    text-align: left
+}
+
+.lc-thread strong {
+    display: block;
+    font-weight: 650
+}
+
+.lc-thread i {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border-radius: 100%;
+    background: #f8c057
+}
+
+.lc-thread span {
+    font-size: 12px
+}
+
+.lc-chat {
+    background: #0d0d0e;
+    min-height: 0;
+    display: flex;
+    flex: 1;
+    flex-direction: column
+}
+
+dialog:not(.lc-open) .lc-chat {
+    flex: none
+}
+
+#lc-context:not(:empty),
+#lc-actions:not(:empty),
+#lc-compose {
+    padding: 10px 13px;
+    border-top: var(--lc-line)
+}
+
+#lc-context .lc-row strong {
+    flex: 1
+}
+
+#lc-context small {
+    margin: 5px 0
+}
+
+#lc-log {
+    flex: 1;
+    overflow: auto;
+    padding: 18px 15px;
+    scrollbar-width: thin
+}
+
+dialog:not(.lc-open) #lc-log {
+    overflow: visible;
+    flex: none
+}
+
+dialog:not(.lc-open) .lc-intro {
+    background: radial-gradient(ellipse at 100% 0%, #372d19, transparent 80%), #171615;
+    border-radius: 17px;
+    padding: 17px 14px 9px;
+    margin-bottom: 14px;
+    border: 1px solid #e5bb6520
+}
+
+.lc-intro {
+    padding: 6px 2px 10px
+}
+
+.lc-intro small {
+    letter-spacing: 1.6px;
+    font-weight: bold;
+    font-size: 10px
+}
+
+.lc-topics {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px
+}
+
+.lc-topics button {
+    text-align: left;
+    min-height: 50px
+}
+
+.lc-topics button:last-child {
+    grid-column: 1/-1;
+    text-align: center
+}
+
+.lc-msg {
+    background: #202024;
+    border-radius: 16px 16px 16px 4px;
+    padding: 11px 14px;
+    margin: 0 auto 12px 0;
+    width: fit-content;
+    max-width: 88%
+}
+
+.lc-msg div {
+    white-space: pre-wrap
+}
+
+.lc-msg small:first-child {
+    color: #efcc89;
+    font-weight: 600
+}
+
+.lc-msg small:last-child {
+    font-size: 10px;
+    margin-top: 4px
+}
+
+.lc-msg button,
+.lc-msg a {
+    display: block;
+    margin-top: 8px
+}
+
+.lc-msg.lc-own {
+    margin-left: auto;
+    margin-right: 0;
+    background: #3b301b;
+    border-radius: 16px 16px 4px
+}
+
+.lc-msg.lc-event {
+    background: none;
+    margin: 12px auto;
+    color: #c7c5c0;
+    text-align: center;
+    font-size: 12px
+}
+
+.lc-event small:first-child {
+    display: none
+}
+
+.lc-msg.lc-note,
+.lc-private {
+    background: #36202a;
+    border: 1px dashed #d68499
+}
+
+.lc-send {
+    flex-wrap: nowrap
+}
+
+#lc-compose textarea {
+    resize: none;
+    flex: 1;
+    font-size: 16px;
+    min-height: 44px
+}
+
+#lc-compose small {
+    font-size: 11px;
+    padding-top: 5px
+}
+
+#lc-tools select {
+    flex: 1;
+    max-width: 60%
+}
+
+#lc-tools:not(:empty) {
+    margin-bottom: 8px
+}
+
+#lc-extra {
+    max-width: 850px;
+    width: 100%;
+    margin: auto
+}
+
+#lc-extra fieldset,
+.lc-metrics>div {
+    padding: 14px;
+    background: #19191b;
+    border: var(--lc-line);
+    border-radius: 16px;
+    margin: 12px 0
+}
+
+#lc-extra label {
+    display: block;
+    margin: 12px 0;
+    color: #e2d7c1
+}
+
+.lc-metrics {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+    gap: 8px
+}
+
+.lc-photo {
+    padding: 12px
+}
+
+.lc-photo img {
+    display: block;
+    max-height: 77dvh;
+    max-width: 86vw;
+    margin-top: 8px
+}
+
+@media(max-width:1220px) {
+    #careAdmin .lc-grid {
+        grid-template-columns: 32% 1fr
+    }
+
+    #lc-detail {
+        display: none
+    }
+
+    #careAdmin.lc-show-detail #lc-detail {
+        display: block;
+        position: absolute;
+        inset: 0 0 0 auto;
+        width: min(320px, 100%);
+        background: #151518;
+        box-shadow: -20px 0 50px #0008
+    }
+
+    #lc-detail button:last-child {
+        display: block
+    }
+}
+
+@media(max-width:850px) {
+    #careAdmin .lc-grid {
+        display: flex;
+        flex-direction: column
+    }
+
+    #careAdmin #lc-inbox {
+        width: 100%
+    }
+
+    #careAdmin {
+        height: clamp(520px, 76dvh, 910px)
+    }
+
+    #careAdmin.lc-open #lc-inbox,
+    #careAdmin:not(.lc-open) .lc-chat {
+        display: none
+    }
+
+    #careAdmin .lc-head {
+        padding: 9px;
+        gap: 5px
+    }
+
+    #careAdmin .lc-head button {
+        padding: 6px 9px
+    }
+
+    #careAdmin .lc-head div {
+        min-width: 120px
+    }
+
+    #careAdmin .lc-head img {
+        display: none
+    }
+}
+
+@media(min-width:1221px) {
+    #careAdmin [data-act=detail] {
+        display: none
+    }
+}
+
+@media(max-width:600px) {
+    dialog.lc {
+        inset: 0;
+        width: 100vw;
+        height: 100dvh;
+        border: none;
+        border-radius: 0;
+        padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
+    }
+
+    .lc-launch {
+        padding: 12px
+    }
+
+    .lc-launch span {
+        display: none
+    }
+
+    .lc input,
+    .lc select,
+    .lc textarea {
+        font-size: 16px
+    }
+}
+
+@media(prefers-reduced-motion:no-preference) {
+    @keyframes careIn {
+        from {
+            opacity: 0;
+            transform: translateY(12px)
+        }
+    }
+
+    dialog.lc[open] {
+        animation: careIn .22s ease-out
+    }
+}

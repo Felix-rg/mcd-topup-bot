@@ -63,6 +63,199 @@ class CustomerWalletTests(unittest.TestCase):
         if os.path.exists(self.temp_db.name):
             os.remove(self.temp_db.name)
 
+    def _care(self):
+        from app.routes import care
+        from app.services.care import install
+        from app import database
+
+        asyncio.run(database.init_db())
+        asyncio.run(install())
+        self.app.include_router(care.router)
+        self.guest = {"X-Care-Guest": "a" * 64}
+        self.staff = {
+            "token": self.client.post(
+                "/admin/login", json={"username": "admin", "password": "lixafa123"}
+            ).json()["token"]
+        }
+        self.shop = "/api/care?scope=live"
+        self.desk = "/admin/api/care?scope=live"
+
+    def test_care_handoff_private_notes_read_and_rating(self):
+        self._care()
+
+        def send(body, headers=None, url=None):
+            r = self.client.post(
+                url or self.shop, headers=headers or self.guest, json=body
+            )
+            self.assertEqual(r.status_code, 200, r.text)
+            return r.json()["id"]
+
+        tid = send({"body": "Hubungi admin"})
+        self.assertEqual(self.client.get(self.desk).status_code, 401)
+        self.assertEqual(
+            self.client.get(
+                self.shop + "&id=" + tid, headers={"x-care-guest": "b" * 64}
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                self.shop, headers=self.guest, json={"id": tid, "action": "claim"}
+            ).status_code,
+            403,
+        )
+        send({"id": tid, "action": "claim", "rev": 2}, self.staff, self.desk)
+        send(
+            {"id": tid, "action": "note", "body": "private123", "rev": 3},
+            self.staff,
+            self.desk,
+        )
+        send({"id": tid, "body": "cara beli"})
+        send({"id": tid, "body": "sudah dicek", "rev": 5}, self.staff, self.desk)
+        view = self.client.get(self.shop + "&id=" + tid + "&seen=6", headers=self.guest)
+        self.assertNotIn("private123", view.text)
+        self.assertEqual(len(view.json()["messages"]), 5)
+        self.assertFalse(view.json()["threads"][0]["unread"])
+        send({"id": tid, "action": "close", "rev": 6}, self.staff, self.desk)
+        send({"id": tid, "action": "rate", "rating": 5})
+        self.assertEqual(
+            self.client.get(self.desk, headers=self.staff).json()["stats"]["stars"], 5
+        )
+        send({"id": tid, "action": "reopen"})
+        self.assertEqual(
+            self.client.get(self.desk, headers=self.staff).json()["threads"][0][
+                "stage"
+            ],
+            "queue",
+        )
+
+    def test_care_order_proof_and_trial_isolation(self):
+        self._care()
+        from app import database
+        from app.core import connections
+        from unittest.mock import patch
+
+        asyncio.run(
+            database.db_execute(
+                "INSERT INTO topup (id,phone,nominal,amount,payment_status,topup_status) VALUES ('lx1','08123456789','ff',12500,'PAID','SUCCESS')"
+            )
+        )
+        body = dict(oid="lx1", body="Cek status pesanan")
+        self.assertEqual(
+            self.client.post(self.shop, json=body, headers=self.guest).status_code, 403
+        )
+        r = self.client.post(
+            self.shop,
+            json=body,
+            headers={
+                **self.guest,
+                "x-order-access-token": self.topup_routes._order_access_token("lx1"),
+            },
+        )
+        tid = r.json()["id"]
+        self.assertIn(
+            "tercatat berhasil",
+            self.client.get(self.shop + "&id=" + tid, headers=self.guest).text,
+        )
+        with patch.dict(connections.state, trial="test"):
+            self.assertEqual(
+                self.client.get(self.shop, headers=self.guest).status_code, 409
+            )
+            url = "/api/care?scope=trial"
+            self.assertEqual(
+                self.client.get(url + "&id=" + tid, headers=self.guest).status_code, 404
+            )
+            self.assertEqual(
+                self.client.post(url, json=body, headers=self.guest).status_code, 403
+            )
+            self.assertEqual(
+                self.client.post(
+                    url, json={"body": "Admin"}, headers=self.guest
+                ).status_code,
+                200,
+            )
+        self.assertEqual(
+            len(self.client.get(self.desk, headers=self.staff).json()["threads"]), 1
+        )
+
+    def test_care_legacy_import_and_member_identity(self):
+        from app import database
+        from app.services.care import install
+
+        self._care()
+        registration = self.client.post(
+            "/api/customer/register",
+            json={
+                "name": "Member",
+                "phone": "08125550001",
+                "email": "care@test.local",
+                "password": "customer123",
+            },
+        ).json()
+        member = {"customer-token": registration["token"]}
+        asyncio.run(
+            database.db_execute("""INSERT INTO support_tickets(customer_id,subject,message,order_id,admin_note)
+          SELECT id,'Order','Tolong cek','unverified','secretNote' FROM customer_accounts WHERE phone='08125550001'""")
+        )
+        for _ in range(2):
+            asyncio.run(install())
+        (item,) = self.client.get(self.shop, headers=member).json()["threads"]
+        url = self.shop + "&id=" + item["id"]
+        r = self.client.get(url, headers=member)
+        self.assertNotIn("secretNote", r.text)
+        self.assertNotIn("unverified", r.text)
+        self.assertIsNone(r.json()["order"])
+        self.assertEqual(self.client.get(url, headers=self.guest).status_code, 404)
+        self.assertEqual(
+            self.client.get(
+                self.desk, headers={"token": registration["token"]}
+            ).status_code,
+            401,
+        )
+        self.assertIn(
+            "secretNote",
+            self.client.get(self.desk + "&id=" + item["id"], headers=self.staff).text,
+        )
+
+    def test_care_attachments_and_conflicting_claim(self):
+        import base64
+        import io
+        from PIL import Image
+
+        self._care()
+        self.assertEqual(
+            self.client.post(
+                self.shop, headers=self.guest, json={"image": "bogus"}
+            ).status_code,
+            400,
+        )
+        buf = io.BytesIO()
+        Image.new("RGB", (10, 10)).save(buf, "PNG")
+        response = self.client.post(
+            self.shop,
+            headers=self.guest,
+            json={"image": base64.b64encode(buf.getvalue()).decode()},
+        )
+        tid = response.json()["id"]
+        path = f"/api/care/image/{tid}/1?scope=live"
+        self.assertEqual(
+            self.client.get(path, headers=self.guest).headers["content-type"],
+            "image/jpeg",
+        )
+        self.assertEqual(
+            self.client.get(path, headers={"X-Care-Guest": "b" * 64}).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get("/admin" + path, headers=self.staff).status_code, 200
+        )
+        claim = {"action": "claim", "rev": 2, "id": tid}
+        self.assertEqual(
+            self.client.post(self.desk, headers=self.staff, json=claim).status_code, 200
+        )
+        self.assertEqual(
+            self.client.post(self.desk, headers=self.staff, json=claim).status_code, 409
+        )
+
     def test_google_signup_login_and_conflicts(self):
         from unittest.mock import patch
         from app.services import google_identity

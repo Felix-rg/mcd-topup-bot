@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="/web/css/admin-forms.css">
     <link rel="stylesheet" href="/web/css/finance.css?v=1">
 <link rel="stylesheet" href="/web/css/lixafa.css?v=1">
+<link rel="stylesheet" href="/web/css/care.css?v=1">
 </head>
 <body class="admin-body">
     <nav class="navbar navbar-dark admin-topbar d-md-none sticky-top">
@@ -43,6 +44,7 @@
                 <hr class="border-secondary">
                 <div class="nav flex-column">
                     <a class="nav-link" data-permission="orders:view" onclick="loadOrders()" id="nav-orders"><i class="bi bi-cart-check me-2"></i> Transaksi</a>
+                    <a class="nav-link" data-permission="care:manage" id="nav-care" onclick="loadCare()"><i class="bi bi-chat-dots me-2"></i> LIXAFA Care <span data-care-count></span></a>
                     <a class="nav-link" data-permission="finance:view" onclick="loadReports()" id="nav-reports"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                     <a class="nav-link" data-permission="products:manage" onclick="loadProducts()" id="nav-products"><i class="bi bi-box-seam me-2"></i> Produk</a>
                     <a class="nav-link" data-permission="catalog:preview" onclick="loadCatalog()" id="nav-catalog"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
@@ -72,6 +74,7 @@
                 <div class="offcanvas-body">
                     <div class="nav flex-column">
                         <a class="nav-link text-white mb-2" data-permission="orders:view" onclick="loadOrders()" data-bs-dismiss="offcanvas"><i class="bi bi-cart-check me-2"></i> Transaksi</a>
+                        <a class="nav-link text-white mb-2" data-permission="care:manage" onclick="loadCare()" data-bs-dismiss="offcanvas"><i class="bi bi-chat-dots me-2"></i> LIXAFA Care <span data-care-count></span></a>
                         <a class="nav-link text-white mb-2" data-permission="finance:view" onclick="loadReports()" data-bs-dismiss="offcanvas"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                         <a class="nav-link text-white mb-2" data-permission="products:manage" onclick="loadProducts()" data-bs-dismiss="offcanvas"><i class="bi bi-box-seam me-2"></i> Produk</a>
                         <a class="nav-link text-white mb-2" data-permission="catalog:preview" onclick="loadCatalog()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
@@ -413,6 +416,7 @@
                     <div class="dashboard-panel p-4" id="api_monitor_content"></div>
                 </div>
 
+                <section id="careAdmin" style="display:none"></section>
                 <div id="order_container">
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <button class="btn btn-outline-light" onclick="openOrderQueue('')">Semua transaksi</button>
@@ -1083,6 +1087,7 @@
     <script src="/web/js/finance.js?v=7"></script>
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
-    <script src="/web/js/dashboard.js?v=trial2"></script>
+    <script src="/web/js/dashboard.js?v=care1"></script>
+    <script defer src="/web/js/care.js?v=1"></script>
 </body>
 </html>

@@ -109,6 +109,7 @@ except Exception:
     APP_TIMEZONE = timezone(timedelta(hours=7), name="WIB")
 
 PERMISSIONS = {
+    "care:manage": "Menangani percakapan LIXAFA Care",
     "orders:view": "Melihat transaksi dan statistik",
     "orders:manage": "Melakukan retry, update status, dan refund order",
     "products:manage": "Mengelola produk dan sinkronisasi provider",
@@ -2167,7 +2168,7 @@ async def _require_admin(token: Optional[str] = Header(None, alias="token")) -> 
         raise HTTPException(status_code=401, detail="Token admin diperlukan")
 
     payload = decode_access_token(token)
-    if not payload:
+    if not payload or payload.get("customer_id") or payload.get("role") == "customer":
         raise HTTPException(status_code=401, detail="Token admin tidak valid")
 
     admin_id = payload.get("admin_id")

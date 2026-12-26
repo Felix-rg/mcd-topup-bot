@@ -21,7 +21,8 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services import catalog_automation, media
-from app.routes import topup_routes, trial
+from app.services.care import install as install_care
+from app.routes import topup_routes, trial, care
 from app.routes.admin_routes import router as admin_router
 
 logger = logging.getLogger(__name__)
@@ -33,6 +34,8 @@ ORDER_PATHS = {"/topup", "/api/postpaid/inquiry", "/api/pln/inquiry", "/api/cust
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await initialize_database_runtime()
+    if settings.allows_automatic_schema_bootstrap:
+        await install_care()
     engine_task = asyncio.create_task(auto_engine_loop())
     app.state.engine_task = engine_task
     catalog_task = asyncio.create_task(catalog_automation.scheduler())
@@ -63,6 +66,8 @@ app = FastAPI(
 
 RateRule = Tuple[str, str, int, int]
 RATE_LIMIT_RULES: tuple[RateRule, ...] = (
+    ("POST", "/api/care", 60, 60),
+    ("POST", "/admin/api/care", 120, 60),
     ("GET", "/uji/api/payment/fees", 60, 60),
     ("GET", "/api/payment/fees", 60, 60),
     ("POST", "/uji/topup", 15, 60),
@@ -135,6 +140,10 @@ async def rate_limit_middleware(request: Request, call_next):
 @app.middleware("http")
 async def storefront_guard(request: Request, call_next):
     path = request.url.path.rstrip("/")
+    if request.method in ("POST", "PUT") and path in ("/api/care", "/admin/api/care", "/admin/api/care/live/config", "/admin/api/care/trial/config"):
+        size = request.headers.get("content-length", "")
+        if not re.fullmatch(r"[0-9]{1,7}", size) or int(size) > 1450000:
+            return JSONResponse({"detail": "Pesan terlalu besar. Maksimal gambar 1 MB."}, status_code=413)
     if connections.state.get("trial") and path in ("/api/payment/channels","/api/payment/fees","/api/payment/quote","/api/customer/wallet/sync-open-payment","/check-nickname","/api/promos/quote"):
         return JSONResponse({"detail":"Mode uji aktif. Muat ulang beranda."}, status_code=409)
     if request.method == "POST" and path in ORDER_PATHS and not settings.checkout_for(_client_ip(request)):
@@ -227,6 +236,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(care.router)
 app.include_router(trial.router)
 app.include_router(topup_routes.router)
 app.include_router(admin_router)

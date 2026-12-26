@@ -422,6 +422,7 @@ async def checkout(body: dict, request: Request):
             expires=time.monotonic() + 900,
             _key=key,
             _epoch=epoch,
+            _care="guest:"+sha256(request.headers.get("x-care-guest","").encode()).hexdigest(),
         )
         if key:
             if not owner(request) or request.headers.get(
