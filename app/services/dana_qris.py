@@ -53,9 +53,10 @@ def fee(amount):
     return settings.dana_fee_flat + ceildiv(settings.dana_fee_bps * amount, 10000)
 
 
-def signed_headers(path, raw):
+def signed_headers(path, raw, *, account=None):
+    account = settings if account is None else account
     timestamp = datetime.now(WIB).isoformat(timespec="seconds")
-    pem = settings.dana_private_key.get_secret_value().replace("\\n", "\n")
+    pem = account.dana_private_key.get_secret_value().replace("\\n", "\n")
     key = serialization.load_pem_private_key(pem.encode(), password=None)
     if not isinstance(key, rsa.RSAPrivateKey) or key.key_size < 2048:
         raise ValueError("Kunci merchant DANA tidak valid")
@@ -63,9 +64,9 @@ def signed_headers(path, raw):
     signature = key.sign(message, padding.PKCS1v15(), hashes.SHA256())
     return {
         "Content-Type": "application/json",
-        "X-PARTNER-ID": settings.dana_partner_id,
+        "X-PARTNER-ID": account.dana_partner_id,
         "X-EXTERNAL-ID": uuid4().hex,
-        "CHANNEL-ID": settings.dana_channel_id,
+        "CHANNEL-ID": account.dana_channel_id,
         "X-TIMESTAMP": timestamp,
         "X-SIGNATURE": base64.b64encode(signature).decode(),
     }
@@ -116,13 +117,17 @@ def render(value, amount):
 async def invoice(**args):
     if not enabled():
         raise RuntimeError("DANA QRIS nonaktif")
+    return await _invoice(settings, request, args)
+
+
+async def _invoice(account, send, args):
     oid = args["order_id"]
     amount = args["amount"]
-    data = await request(
+    data = await send(
         GENERATE,
         {
-            "merchantId": settings.dana_merchant_id,
-            "storeId": settings.dana_store_id,
+            "merchantId": account.dana_merchant_id,
+            "storeId": account.dana_store_id,
             "partnerReferenceNo": oid,
             "amount": {"value": f"{amount}.00", "currency": "IDR"},
             "validityPeriod": datetime.fromtimestamp(
@@ -164,23 +169,27 @@ async def invoice(**args):
 
 
 async def query(oid, ref, amount):
+    return await _query(settings, request, oid, ref, amount)
+
+
+async def _query(account, send, oid, ref, amount):
     body = {
         "originalPartnerReferenceNo": oid,
-        "merchantId": settings.dana_merchant_id,
+        "merchantId": account.dana_merchant_id,
         "serviceCode": "47",
         "amount": {"currency": "IDR", "value": f"{amount}.00"},
         "additionalInfo": {},
     }
     if ref and ref != oid:
         body["originalReferenceNo"] = ref
-    data = await request(QUERY, body)
+    data = await send(QUERY, body)
     value = data.get("transAmount") or {}
     if (
         data.get("responseCode") != "2005500"
         or data.get("originalPartnerReferenceNo") != oid
         or data.get("serviceCode") != "47"
-        or data.get("merchantId", settings.dana_merchant_id)
-        != settings.dana_merchant_id
+        or data.get("merchantId", account.dana_merchant_id)
+        != account.dana_merchant_id
         or (ref and ref != oid and data.get("originalReferenceNo") != ref)
     ):
         return {}

@@ -5372,6 +5372,8 @@ function credentialRow(key, label, existing) {
 }
 function profileInputs(adapter, profile, kind) {
     if (adapter === "custom") return `
+        ${kind==="payment" ? `<label class="d-block my-2"><input type="checkbox" data-sandbox ${profile?"disabled":""} ${profile?.sandbox?"checked":""}> Khusus sandbox</label>
+        <small>Untuk uji tagihan, gunakan URL dan kunci uji. Atur Buat tagihan dan Status pesanan, simpan lalu buka Uji pembayaran. Mode profil tidak dapat diubah.</small>` : ""}
         <p class="small text-warning mt-2">Atur koneksi baca dan simulasi di Visual API Builder. Checkout belum terhubung.</p>
         <label class="d-block">URL API (opsional)<input type="url" class="form-control" data-url placeholder="https://api.contoh.id" value="${escapeHtml(profile?.url)}"></label>
         <small>Jangan masukkan token di URL atau nama kolom.</small>
@@ -5387,7 +5389,7 @@ function profileManager(config, password, blocked) {
         const edits = !p?.active;
         const connected = p && adapter !== "custom";
         const title = kind === "payment" ? "Tambah payment gateway" : "Tambah pemasok";
-        const state = p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : Object.keys(p?.plans||{}).length ? "API dikonfigurasi · tanpa checkout" : "Belum diatur";
+        const state = p?.sandbox ? "Sandbox" : p?.active ? "Sedang dipakai" : connected ? "Tersimpan" : Object.keys(p?.plans||{}).length ? "API dikonfigurasi · tanpa checkout" : "Belum diatur";
         return `<details name="lf-provider-profile" class="border rounded p-3 my-2">
           <summary class="fw-bold">${p ? escapeHtml(p.name)+" · "+state : "+ "+title}</summary>
           <form method="post" autocomplete="off" data-kind="${kind}" data-id="${p?.id || ""}" data-revision="${config.revision}" onsubmit="return submitProfile(event)">
@@ -5430,6 +5432,7 @@ window.submitProfile = async function(event) {
         name:f.querySelector("[data-name]").value.trim(), adapter:f.querySelector("[data-adapter]").value,
         url:f.querySelector("[data-url]")?.value.trim() || "", password:pass.value};
     if (["create_profile","edit_profile"].includes(action)) {
+        payload.sandbox = !!f.querySelector("[data-sandbox]")?.checked;
         const entries = Array.from(f.querySelectorAll("[data-credential]"),r=>[r.querySelector("[data-key]").value.trim(),r.querySelector("[data-value]").value]);
         try { payload.plans = apiBuilder.collect(f); }
         catch (err) { out.textContent = err.message; return false; }
@@ -5469,8 +5472,9 @@ function providerSetup(data) {
       <p>${blocked ? "Checkout terbuka. Jeda pesanan baru sebelum mengganti akun." : config.paused ? "Checkout dijeda. Pesanan lama tetap diproses." : "Checkout ditutup oleh server."}</p>
       ${owner && config.checkout ? `<details><summary class="text-warning">${blocked ? "Jeda checkout" : "Lanjutkan checkout"}</summary>
         ${start("checkout")}${password}<button type="submit" value="${blocked ? "pause" : "resume"}" class="btn btn-warning mt-2">${blocked ? "Jeda pesanan baru" : "Buka kembali checkout"}</button>${result}</details>` : ""}
+      ${owner ? sandboxPanel(config) : ""}
       ${owner ? profileManager(config,password,blocked) : ""}
-      <h6 class="mt-4">Konektor bawaan dan akun server</h6>
+      <h6 class="mt-4">Akun produksi · jangan masukkan kunci sandbox</h6>
       ${entries.map(([id,name,type,state,fields])=>{
         const source = config.sources?.[id];
         const status = source === "off" ? "Dilepas" : !state?.configured ? "Belum lengkap" : state.enabled === false ? "Nonaktif" : "Terkonfigurasi";

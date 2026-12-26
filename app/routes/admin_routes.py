@@ -2247,6 +2247,9 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
     if _.get("role") == "owner":
         from app.services.provider_profiles import public_profiles
         provider_payload["connection_state"]["profiles"] = public_profiles(connections.state)
+        from app.services.payment_sandbox import public_state
+        provider_payload["connection_state"]["sandbox"] = public_state(connections.state)
+        provider_payload["connection_state"]["owner_origin"] = settings.app_base_url.rstrip("/")
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     try:
         backup_at = connections.receipt().read_text().strip()

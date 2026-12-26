@@ -3728,6 +3728,12 @@ async def validate_promo(
         "promos_applied": payload.get("promos_applied", []),
     }
 
+@router.post("/sandbox/tripay/callback")
+async def sandbox_callback(request: Request):
+    from app.services.payment_sandbox import callback
+    return await callback(request, settings)
+
+
 @router.post("/callback")
 async def tripay_callback(request: Request):
     raw_body = await request.body()

@@ -14,7 +14,7 @@ ACTIONS = ("create_profile", "edit_profile", "delete_profile", "use_profile", "t
 
 def public_profiles(state):
     return [
-        dict(id=key, name=p["name"], kind=p["kind"], adapter=p["adapter"], url=p["url"],
+        dict(id=key, sandbox=p.get("sandbox",False), name=p["name"], kind=p["kind"], adapter=p["adapter"], url=p["url"],
              keys=list(p["fields"]), plans=p.get("plans", {}), active=key in state.get("selected", {}).values())
         for key, p in state.get("profiles", {}).items()
     ]
@@ -50,6 +50,11 @@ def modify(snapshot, data):
         raise HTTPException(400, "Pilih konektor sesuai jenis layanan.")
     if not creating and (kind, adapter) != (old["kind"], old["adapter"]):
         raise HTTPException(409, "Buat profil baru untuk konektor berbeda.")
+    sandbox = data.get("sandbox",old.get("sandbox",False))
+    if type(sandbox) is not bool or (sandbox and (kind,adapter)!=("payment","custom")):
+        raise HTTPException(400,"Sandbox profil khusus gateway custom.")
+    if not creating and sandbox != old.get("sandbox",False):
+        raise HTTPException(409,"Buat profil terpisah untuk sandbox.")
     name, url = data.get("name"), data.get("url", "")
     if not isinstance(name, str) or not 1 <= len(name.strip()) <= 80 or not name.isprintable():
         raise HTTPException(400, "Isi nama profil, maksimal 80 karakter.")
@@ -58,6 +63,8 @@ def modify(snapshot, data):
         raise HTTPException(409, "Nama sudah dipakai. Tambahkan pembeda akun.")
     if not isinstance(url, str) or len(url) > 500 or (url and adapter != "custom"):
         raise HTTPException(400, "URL tidak sesuai konektor.")
+    if sandbox and (not url or (not creating and old["url"] != url)):
+        raise HTTPException(400,"Isi URL sandbox. Buat profil baru untuk mengganti alamat.")
     if url:
         try:
             parsed = urlsplit(url)
@@ -84,5 +91,5 @@ def modify(snapshot, data):
     plans = validate(data.get("plans", old.get("plans", {})), kind, values)
     if plans and (adapter != "custom" or not url):
         raise HTTPException(400, "Isi URL dasar HTTPS untuk menggunakan builder.")
-    profiles[key] = dict(plans=plans, name=name.strip(), kind=kind, adapter=adapter, url=url, fields=values)
+    profiles[key] = dict(sandbox=sandbox, plans=plans, name=name.strip(), kind=kind, adapter=adapter, url=url, fields=values)
     return key, profiles[key]

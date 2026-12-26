@@ -21,7 +21,7 @@ window.apiBuilder = (() => {
     <label>Header API<input class="form-control" data-header value="${esc(name)}" placeholder="X-Merchant-ID"></label>
     <label>Kredensial<select class="form-select" data-extra-ref><option value="${esc(key)}">${esc(key||"Pilih kunci")}</option></select></label>
     <button type="button" class="btn btn-sm btn-outline-danger" data-ab="drop-header">Hapus</button></div>`;
-  function editor(op, saved, base) {
+  function editor(op, saved, base, sandbox) {
     const [title, path, fields] = examples[op];
     const readable = ["catalog","fees","balance"].includes(op);
     const array = ["fees","catalog"].includes(op);
@@ -52,7 +52,7 @@ window.apiBuilder = (() => {
       <textarea aria-label="Contoh respons JSON" spellcheck="false" class="form-control" rows="5" data-example>${esc(text)}</textarea>
       ${Object.entries(plan.mapping).map(([k,v])=>`<label class="ab-map">${labels[k]}<input class="form-control" data-output="${k}" value="${esc(v)}"><select class="form-select" data-choices aria-label="Pilih jalur ${labels[k]}"><option value="">Pilih jalur…</option></select></label>`).join("")}
       <button class="btn btn-warning btn-sm" type="button" data-ab="preview">Simulasikan</button>
-      ${saved&&readable?'<button type="button" class="btn btn-outline-warning btn-sm" data-ab="read">Tes GET tersimpan</button>':""}
+      ${saved&&readable&&!sandbox?'<button type="button" class="btn btn-outline-warning btn-sm" data-ab="read">Tes GET tersimpan</button>':""}
       <pre aria-live="polite" hidden></pre>
     </details>`;
   }
@@ -60,7 +60,7 @@ window.apiBuilder = (() => {
     const ops = kind==="payment"?["fees","invoice","status"]:["catalog","balance","order","status"];
     return `<div class="ab-box"><h5>Visual API Builder</h5>
       <p>Pilih fungsi yang dibutuhkan. Simulasi memakai data contoh di browser. Centang fungsi yang ingin disimpan, lalu simpan profil di bawah. Hilangkan centang untuk menghapus konfigurasi.</p>
-      ${ops.map(op=>editor(op,profile?.plans?.[op],profile?.url)).join("")}
+      ${ops.map(op=>editor(op,profile?.plans?.[op],profile?.url,profile?.sandbox)).join("")}
       <small>Tes langsung memerlukan password owner dan URL baca yang diizinkan VPS. Hanya GET tanpa parameter untuk tarif, saldo atau katalog. Transaksi tetap simulasi.</small></div>`;
   }
   const get = (el,key)=>el.querySelector("[data-"+key+"]");

@@ -95,6 +95,9 @@ async def manage(request, admin):
     if not row or not await asyncio.to_thread(verify_password, data["password"], row[0][0]):
         raise HTTPException(403, "Password owner salah.")
     action, provider = data.get("action"), data.get("provider")
+    if action == "sandbox":
+        from app.services.payment_sandbox import run
+        return await run(data, settings, admin["id"])
     if action not in ("read_profile", "pause", "resume", "save", "remove", "test", *provider_profiles.ACTIONS):
         raise HTTPException(400, "Tindakan tidak tersedia.")
     async with vault.lock:
@@ -104,7 +107,7 @@ async def manage(request, admin):
         if action == "read_profile":
             key = data.get("id")
             profile = current.get("profiles", {}).get(key) if isinstance(key, str) else None
-            if not profile or profile["adapter"] != "custom":
+            if not profile or profile.get("sandbox") or profile["adapter"] != "custom":
                 raise HTTPException(404, "Profil tidak ditemukan.")
             try:
                 result = await asyncio.wait_for(api_builder.read(profile, data.get("operation")), timeout=12)
@@ -117,6 +120,8 @@ async def manage(request, admin):
         original_action = action
         if action in provider_profiles.ACTIONS:
             key, profile = provider_profiles.modify(new, data)
+            if profile.get("sandbox"):
+                new["sandbox"] = {k:v for k,v in current.get("sandbox",{}).items() if k != key}
             provider = profile["adapter"]
             action = {"use_profile": "save", "test_profile": "test", "detach_profile": "remove"}.get(action, "profile")
             message = "Profil dihapus." if original_action == "delete_profile" else "Profil tersimpan. Belum dipakai untuk transaksi."
