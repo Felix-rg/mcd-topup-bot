@@ -596,7 +596,7 @@ function ensurePermission(permission) {
 
 function setActiveMenu(menuId) {
     byId("stats_cards")?.classList.toggle("workspace-hidden", menuId !== "nav-orders");
-    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos"].includes(menuId));
+    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos","nav-reports"].includes(menuId));
     document.querySelectorAll(".sidebar .nav-link, .offcanvas .nav-link").forEach((el) => {
         el.classList.remove("active");
     });
@@ -4689,14 +4689,22 @@ window.loadReports = async function(openPricing = false) {
     if (!ensurePermission("finance:view")) return;
     hideWorkspace();
     setActiveMenu("nav-reports");
-    byId("page-title").innerText = "Laporan Finance";
+    byId("page-title").innerText = "Keuangan";
     byId("report_container").style.display = "block";
     window.financeLab?.(byId("finance_lab"), currentAdmin?.role === "owner", openPricing === true);
-    const content = byId("report_content");
-    content.innerHTML = `<div class="text-center p-5"><div class="spinner-border text-warning"></div><br>Memuat laporan...</div>`;
+    const old = byId("lf-old");
+    old.open=false;
+    old.hidden=true;
+    old.ontoggle=()=>{if(old.open)loadDateReport();};
+};
 
+window.loadDateReport = async function() {
+    if (!ensurePermission("finance:view")) return;
+    const content = byId("report_content");
     const dateFrom = byId("report_date_from")?.value || "";
     const dateTo = byId("report_date_to")?.value || "";
+    if(dateFrom && dateTo && dateFrom>dateTo)return officeInfo("Tanggal mulai harus sebelum atau sama dengan tanggal akhir.");
+    content.textContent="Memuat laporan…";
     const params = new URLSearchParams();
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
@@ -4739,7 +4747,7 @@ window.loadReports = async function(openPricing = false) {
                         <input type="date" id="report_date_to" class="form-control" value="${escapeHtml(dateTo)}">
                     </div>
                     <div class="col-md-6 d-flex gap-2 justify-content-md-end">
-                        <button class="btn btn-outline-primary" onclick="loadReports()"><i class="bi bi-funnel"></i> Terapkan</button>
+                        <button class="btn btn-outline-primary" onclick="loadDateReport()"><i class="bi bi-funnel"></i> Terapkan</button>
                         <button class="btn btn-success" onclick="downloadReportCsv()"><i class="bi bi-download"></i> Export CSV</button>
                     </div>
                 </div>

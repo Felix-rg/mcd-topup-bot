@@ -1,0 +1,46 @@
+#finance_lab{--gold:#f6ce78;--line:#38352f;color:#f5f3ed;min-width:0;container-type:inline-size;isolation:isolate}
+#finance_lab [hidden],#lf-old[hidden]{display:none!important}
+#finance_lab :is(.lf-bar,nav,#lf-month,.lf-steps,.lf-next){display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#finance_lab .lf-bar{justify-content:space-between;margin:0 0 18px}
+#finance_lab button:not(.btn){background:#211f1c;color:#e7e2d7;border:1px solid #484238;padding:10px 14px;border-radius:10px;font-size:14px;font-weight:600;line-height:1.4}
+#finance_lab button:not(.btn):hover{border-color:var(--gold)}
+#finance_lab button[aria-pressed=true],#finance_lab button[data-next]{color:#211701;background:var(--gold);border-color:var(--gold)}
+#finance_lab button:focus-visible{outline:2px solid white;outline-offset:3px}
+#finance_lab #lf-month label{margin:0;font-size:13px;color:#c9c2b4}
+#lf-month input{padding:9px;background:#161614;border:1px solid #484238;color:#fff;color-scheme:dark;border-radius:9px}
+#finance_lab .lf-metrics,#finance_lab .lf-columns{display:grid;gap:12px;margin-bottom:14px;grid-template-columns:repeat(4,minmax(0,1fr))}
+#finance_lab .lf-columns{grid-template-columns:1.12fr 1fr}
+#finance_lab :is(article,#lf-pricing,#lf-config,#lf-filter),#finance_lab [data-pane] details:not(td details):not(fieldset details),#lf-old{background:#181817;border:1px solid #393630!important;border-radius:15px;padding:18px!important;min-width:0;overflow-wrap:anywhere;margin:0 0 12px}
+#finance_lab .lf-metrics article,#finance_lab .lf-columns article{margin:0;padding:clamp(12px,2cqw,22px)!important}
+#finance_lab .lf-metrics article:nth-child(2){background:linear-gradient(120deg,#352a16,#201e18);border-color:#755c2b!important}
+#finance_lab .lf-metrics strong{display:block;font-size:clamp(19px,2.5cqw,30px);line-height:1.25;margin:10px 0;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#finance_lab .lf-metrics article:nth-child(2) strong,#finance_lab summary,#lf-old summary{color:#f6ce78}
+#finance_lab :is(p,small,.lf-metrics span){color:#c9c6bd;font-size:14px;line-height:1.55}
+#finance_lab h3{font-size:18px;margin:0 0 16px;font-weight:650}
+#finance_lab :is(.lf-columns article:first-child,[data-pane=home]>details)>div{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line);font-size:14px}
+#finance_lab .lf-columns article:first-child>div:last-child{border:0;color:var(--gold);font-weight:700}
+#finance_lab .lf-steps{margin-bottom:14px}
+#finance_lab .lf-next{justify-content:space-between;margin-top:12px}
+#finance_lab [data-next]{margin-left:auto}
+#finance_lab summary,#lf-old summary{font-weight:600;cursor:pointer}
+#finance_lab details[open]>summary,#lf-old[open]>summary{margin-bottom:14px}
+#finance_lab td details{max-width:190px;white-space:normal;overflow-wrap:anywhere}
+#finance_lab .table-responsive{max-width:100%;overflow:auto}
+#finance_lab .table{font-size:14px;min-width:fit-content}
+#finance_lab .table :is(td,th){padding:11px;white-space:nowrap}
+#finance_lab .table td details summary{font-size:13px}
+#finance_lab :is(#lf-config,#lf-settle,#lf-filter) label{display:block;min-width:0}
+#finance_lab button.btn{white-space:normal}
+@container(max-width:800px){
+ #finance_lab .lf-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #finance_lab .lf-columns{grid-template-columns:1fr}
+ #finance_lab .lf-metrics small{font-size:12px}
+ #finance_lab :is(.lf-steps,nav){display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+ #finance_lab :is(nav,.lf-steps)>button:nth-child(5){grid-column:1/-1}
+ #finance_lab :is(nav,.lf-steps)>button{padding:10px 4px;font-size:13px}
+ #finance_lab input,#finance_lab select{max-width:100%}
+ #finance_lab #lf-month label{display:grid;gap:3px;flex:1}
+ #finance_lab #lf-month{width:100%;align-items:end}
+ #finance_lab #lf-config{padding:12px!important}
+ #finance_lab #lf-config fieldset{min-width:0;padding:10px}
+}

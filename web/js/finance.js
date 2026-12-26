@@ -18,7 +18,7 @@ window.financeLab = function (root, owner, openPricing=false) {
     rows
       .map(
         (row) =>
-          "<tr>" + row.map((t) => "<td>" + esc(t) + "</td>").join("") + "</tr>",
+          "<tr>" + row.map((t,i) => "<td>" + (["SKU","ID"].includes(titles[i]) && String(t).length>16 ? "<details><summary>Lihat kode</summary>"+esc(t)+"</details>" : esc(t)) + "</td>").join("") + "</tr>",
       )
       .join("") +
     "</tbody></table></div>" +
@@ -237,9 +237,11 @@ window.financeLab = function (root, owner, openPricing=false) {
       };
     }catch{panel.textContent="Status harga Digiflazz belum terbaca. Muat ulang laporan.";}
   }
-  let request = 0;
+  let request = 0, view=openPricing && owner ? "settings" : "home", dirty=false;
+  const old=document.getElementById("lf-old");
   async function load(query = "") {
     const n = ++request;
+    if(old)old.hidden=true;
     root.innerHTML = "<p>Memuat keuangan…</p>";
     try {
       const d = await api(endpoint + "overview?" + query);
@@ -279,20 +281,52 @@ window.financeLab = function (root, owner, openPricing=false) {
         x.revision,
         x.estimate ? "Ya" : "Tidak",
       ]);
-      root.innerHTML = `<h4>Harga dan keuangan</h4>
-                ${owner && cur === d.period ? '<section id="lf-pricing" class="border rounded p-3 my-3">Membaca aturan harga…</section>' : ""}
-                ${owner && cur === d.period ? section("Atur harga dan biaya · 5 langkah · revisi " + d.revision, setup(d.policy)) : ""}
-                ${form("filter", field("period", "Bulan pesanan (WIB)", d.period, "month") + field("search", "Cari SKU atau nama", params.get("search") || "", "text") + field("market", "Harga pesaing (opsional)", params.get("market")) + field("sample", "Contoh tagihan", params.get("sample") || 10000) + field("cash", "Kas bebas setelah kewajiban", params.get("cash")), "Hitung ulang")}
-                <h3>${rp(t.profit)} <small class="fs-6">estimasi sebelum pajak · ${fmt(t.margin)}%</small></h3>
-                <p>${t.success} sukses dari ${t.attempts} pesanan. Biaya tetap ${rp(t.fixed)} untuk ${fmt(d.volume)} pesanan atau ${rp(d.overhead)} per pesanan.</p>
-                <p class="text-danger">${t.risk} pesanan merugi · ${t.open} pembayaran belum selesai · ${t.estimated} estimasi · ${t.missing} data biaya tidak lengkap</p>
-                ${table(["Penjualan setelah diskon", "Modal", "Biaya merchant", "Biaya tetap", "Proyeksi akhir bulan", "Titik impas"], [[rp(t.sales), rp(t.cost), rp(t.fees), rp(t.fixed), rp(t.projection), t.breakeven == null ? "—" : fmt(t.breakeven) + " pesanan"]])}
+      const unsettled=d.ledger.filter(x=>x.settlement==="Belum cair");
+      const canEdit=owner && cur===d.period;
+      const menus={home:"Ringkasan",orders:"Transaksi",cash:"Pencairan",tools:"Simulasi",...(owner?{settings:"Atur harga & biaya"}:{})};
+      const card=(label,value,hint)=>`<article><span>${label}</span><strong>${esc(value)}</strong><small>${esc(hint)}</small></article>`;
+      const line=(label,value)=>`<div><span>${label}</span><b>${esc(value)}</b></div>`;
+      const issues=[[t.open,"pesanan sudah dibayar, belum selesai"],[t.risk,"pesanan merugi"],[t.missing,"pesanan dengan biaya belum lengkap"],[t.estimated,"pesanan memakai estimasi biaya"]].filter(([count])=>count);
+      root.innerHTML=`<div class="lf-bar">
+          <nav aria-label="Menu keuangan">${Object.entries(menus).map(([key,title])=>`<button type="button" data-view="${key}">${title}</button>`).join("")}</nav>
+          <form id="lf-month"><label>Bulan (WIB) <input required type="month" name="period" value="${esc(d.period)}"></label><button>Tampilkan</button></form>
+        </div>
+        <section data-pane="home">
+          <div class="lf-metrics">
+            ${card("Penjualan",rp(t.sales),"Setelah diskon")}
+            ${card("Estimasi laba",rp(t.profit),t.margin==null?"Sebelum pajak":"Margin "+fmt(t.margin)+"% · sebelum pajak")}
+            ${card("Pesanan sukses",fmt(t.success),"Dari "+fmt(t.attempts)+" pesanan")}
+            ${card("Belum dicocokkan",rp(t.pending),"Penerimaan dari pembayaran eksternal")}
+          </div>
+          <div class="lf-columns"><article><h3>Perhitungan laba</h3>
+            ${line("Penjualan bersih",rp(t.sales))}${line("Modal produk",rp(t.cost))}
+            ${line("Biaya pembayaran",rp(t.fees))}${line("Biaya operasional",rp(t.fixed))}
+            ${line("Laba sebelum pajak",rp(t.profit))}
+          </article><article><h3>${issues.length?"Perlu diperiksa":"Status bulan ini"}</h3>
+            ${issues.length?issues.map(([count,msg])=>`<p><b>${fmt(count)}</b> ${msg}</p>`).join(""):`<p>${t.attempts?"Tidak ada kendala yang tercatat.":"Belum ada pesanan bulan ini. Biaya operasional tetap dihitung."}</p>`}
+            <button data-view="orders">Lihat transaksi</button> <button data-view="cash">Cek pencairan</button>
+          </article></div>
+          <details><summary>Target dan proyeksi</summary>
+            ${line("Perkiraan akhir bulan",rp(t.projection))}${line("Titik impas",t.breakeven==null?"Belum cukup data":fmt(t.breakeven)+" pesanan")}
+            ${line("Volume acuan",fmt(d.volume)+" pesanan")}${line("Operasional per pesanan",rp(d.overhead))}
+          </details>
+          <div id="lf-trend"></div>
+        </section>
+        <section data-pane="settings" hidden>
+          ${canEdit?setup(d.policy)+'<section id="lf-pricing">Memuat harga Digiflazz…</section>':owner?'<p>Pengaturan hanya tersedia pada bulan berjalan.</p><button data-current>Buka bulan ini</button>':""}
+        </section>
+        <section data-pane="tools" hidden>
+          <h3>Bandingkan harga dan biaya</h3><p>Simulasi ini tidak mengubah harga toko atau memindahkan uang.</p>
+          ${form("filter", field("search","Nama atau kode produk",params.get("search")||"","text")+field("market","Harga pesaing (Rp)",params.get("market"))+field("sample","Contoh tagihan (Rp)",params.get("sample")||10000)+field("cash","Kas bebas (Rp)",params.get("cash")),'Hitung simulasi')}
+          <div id="lf-tools"></div>
+        </section>
+        <section data-pane="cash" hidden>
                 ${section(
                   "Kas dan pencairan",
                   table(
                     [
                       "Dana cocok",
-                      "Belum cair",
+                      "Belum dicocokkan",
                       "Penjualan internal",
                       "Refund produk",
                       "Diskon",
@@ -314,10 +348,13 @@ window.financeLab = function (root, owner, openPricing=false) {
                         : "belum tersedia",
                     ) +
                     "</p>" +
-                    (owner
+                    (owner && !unsettled.length ? "<p>Tidak ada pesanan yang perlu dicocokkan bulan ini.</p>" : owner
                       ? form(
                           "settle",
-                          field("order_id", "ID pesanan", "", "text") +
+                          `<label class="col-12">Pilih pesanan<select name="order_id" required class="form-select">
+                            <option value="">Tanggal · metode · tagihan · akhir nomor pesanan</option>
+                            ${unsettled.map(x=>`<option value="${esc(x.id)}">${esc(x.day)} · ${esc(x.method)} · ${rp(x.price)} · …${esc(String(x.id).slice(-8))}</option>`).join("")}
+                          </select></label><output class="col-12" data-payment></output>` +
                             field(
                               "bank_ref",
                               "Referensi bank unik",
@@ -330,7 +367,10 @@ window.financeLab = function (root, owner, openPricing=false) {
                         )
                       : ""),
                 )}
-                ${section("Buku transaksi dan ekspor", "<button type='button' class='btn btn-outline-secondary mb-2' data-csv>Unduh CSV</button> <button type='button' class='btn btn-outline-secondary mb-2' data-xlsx>Unduh Excel</button><p>100 terbaru. Ekspor memuat seluruh pesanan yang dibayar atau dikembalikan.</p>" + table(headers, ledger.slice(0, 100)))}
+        </section><section data-pane="orders" hidden>
+                ${section("Buku transaksi dan ekspor", "<button type='button' class='btn btn-outline-secondary mb-2' data-csv>Unduh CSV</button> <button type='button' class='btn btn-outline-secondary mb-2' data-xlsx>Unduh Excel</button><p>100 terbaru. Ekspor memuat seluruh pesanan yang dibayar atau dikembalikan.</p>" + table(["Tanggal","Metode","Tagihan","Status","Pencairan","ID"],d.ledger.slice(0,100).map(x=>[
+                    x.day,x.method,rp(x.price),({SUCCESS:"Berhasil",PROCESSING:"Diproses",FAILED:"Gagal",PENDING_PROVIDER:"Menunggu pemasok",Refund:"Dana dikembalikan"})[x.status]||x.status,x.settlement==="Belum cair"?"Belum dicocokkan":x.settlement,x.id])))}
+        </section><div id="lf-extras" hidden>
                 ${section(
                   "Simulasi biaya pembayaran",
                   table(
@@ -347,16 +387,14 @@ window.financeLab = function (root, owner, openPricing=false) {
                   "<p>50 produk aktif pertama dari katalog saat ini. Gunakan pencarian untuk membandingkan satu SKU dengan harga pesaing.</p>" +
                     table(
                       [
-                        "SKU",
-                        "Nama",
+                        "Produk",
                         "Modal",
                         "Sekarang",
                         "Usulan",
-                        "Sisa",
+                        "Estimasi laba",
                         "Evaluasi",
                       ],
                       d.recommendations.map((r) => [
-                        r.sku,
                         r.name,
                         rp(r.cost),
                         rp(r.current),
@@ -415,21 +453,81 @@ window.financeLab = function (root, owner, openPricing=false) {
                     ),
                 )}
 
-                <h5 class="mt-5">Laporan transaksi lama sebelum biaya operasional</h5>`;
-      const panel=find("#lf-pricing");
-      if(panel){
-        void showPricing(panel,d.policy);
-        if(openPricing){
-          find("#lf-config").closest("details").open=true;
-          panel.scrollIntoView({block:"start"});
-          openPricing=false;
-        }
+        </div>`;
+      const settle=find("#lf-settle");
+      if(settle){
+        const pick=settle.elements.order_id;
+        settle.elements.bank_ref.required=true;
+        pick.onchange=()=>{
+          const item=unsettled.find(x=>String(x.id)===pick.value);
+          settle.elements.received.value="";
+          settle.elements.fee.value="";
+          settle.elements.received.required=settle.elements.fee.required=true;
+          find("[data-payment]").textContent=item?"Nomor lengkap "+item.id+" · Tagihan "+rp(item.price)+" · Perkiraan masuk "+rp(item.net)+". Isi dana dan biaya sesuai bukti bank.":"";
+        };
       }
+      const [fees,prices,trendPanel,allocation,history]=root.querySelectorAll("#lf-extras > details");
+      find("#lf-tools").append(prices,fees,allocation);
+      find("#lf-trend").append(trendPanel);
+      find('[data-pane="orders"]').append(history);
+      find("#lf-extras").remove();
+      for(const pane of ["orders","cash"])find('[data-pane="'+pane+'"] details').open=true;
+      prices.open=true;
+      function navigate(key){
+        view=Object.hasOwn(menus,key)?key:"home";
+        root.querySelectorAll("[data-pane]").forEach(el=>el.hidden=el.dataset.pane!==view);
+        root.querySelectorAll("nav [data-view]").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.view===view)));
+        if(old)old.hidden=view!=="orders";
+      }
+      navigate(view);
+      const panel=find("#lf-pricing");
+      let step=0;
+      const config=find("#lf-config");
+      if(panel){
+        const advanced=document.createElement("details");
+        advanced.innerHTML="<summary>Status harga Digiflazz dan aturan lama</summary>";
+        panel.replaceWith(advanced);
+        advanced.append(panel);
+        void showPricing(panel,d.policy);
+        const steps=[...config.querySelectorAll("fieldset")];
+        const titles=["Operasional","Pembayaran","Harga jual","Pembagian laba","Penerapan"];
+        config.insertAdjacentHTML("afterbegin",`<div class="lf-steps">${titles.map((title,i)=>`<button type="button" data-step="${i}">${i+1}. ${title}</button>`).join("")}</div>`);
+        config.insertAdjacentHTML("beforeend",'<div class="lf-next"><button type="button" data-back>Kembali</button><button type="button" data-next>Lanjut</button></div>');
+        function selectStep(i){
+          step=i;
+          steps.forEach((el,index)=>el.hidden=index!==i);
+          config.querySelectorAll("[data-step]").forEach((el,index)=>el.setAttribute("aria-pressed",String(index===i)));
+          find("[data-back]").hidden=i===0;
+          find("[data-next]").hidden=i===steps.length-1;
+          find('#lf-config [type="submit"]').hidden=i!==steps.length-1;
+          find("#lf-preview").hidden=i!==steps.length-1;
+        }
+        config.addEventListener("click",e=>{
+          if(e.target.hasAttribute("data-step"))selectStep(Number(e.target.dataset.step));
+          if(e.target.hasAttribute("data-back"))selectStep(Math.max(0,step-1));
+          if(e.target.hasAttribute("data-next")){
+            const bad=steps[step].querySelector(":invalid");
+            if(bad){bad.reportValidity();return;}
+            selectStep(Math.min(steps.length-1,step+1));
+          }
+        });
+        config.addEventListener("invalid",e=>{
+          const bad=config.querySelector("input:invalid, select:invalid");
+          if(bad===e.target){
+            const index=steps.indexOf(bad.closest("fieldset"));
+            if(index>=0)selectStep(index);
+            const box=bad.closest("details");if(box)box.open=true;
+          }
+        },true);
+        selectStep(0);
+      }
+      dirty=false;
       updateGuide();
       refreshRates();
       let offers = [];
-      let approvedPreview = "", editVersion = 0;
+      let approvedPreview = "", editVersion = 0, configDirty=false;
       function invalidate() {
+        dirty=configDirty=true;
         editVersion++;
         approvedPreview = "";
         const panel = find("#lf-preview");
@@ -439,12 +537,15 @@ window.financeLab = function (root, owner, openPricing=false) {
         }
       }
       root.oninput = e => {
+        if(e.target.closest("#lf-settle, #lf-legacy"))dirty=true;
         if (!e.target.closest("#lf-config")) return;
         invalidate(); updateGuide();
         if (e.target.closest('[data-row="rates"]')) refreshRates();
       };
       root.onclick = async (e) => {
         const a = e.target.dataset;
+        if(a.view){navigate(a.view);return;}
+        if("current" in a)return load();
         if ("connect" in a) {
           if (await officeConfirm("Buka API & Pemasok? Perubahan yang belum disimpan akan hilang.")) window.loadApiMonitor();
           return;
@@ -555,7 +656,11 @@ window.financeLab = function (root, owner, openPricing=false) {
         const f = e.target,
           data = new FormData(f),
           val = (k) => Number(data.get(k));
+        if(f.id==="lf-config" && step!==4){find("[data-next]").click();return;}
+        if(dirty && f.id!=="lf-config" && f.id!=="lf-settle" && !await officeConfirm("Ada isian belum disimpan. Muat ulang dan buang perubahan?"))return;
+        if(f.id==="lf-month")return load(new URLSearchParams(data).toString());
         if (f.id === "lf-filter") {
+          data.set("period",d.period);
           const params = new URLSearchParams(data);
           for (const key of ["period", "cash", "market", "sample"]) {
             if (!params.get(key)) params.delete(key);
@@ -566,9 +671,10 @@ window.financeLab = function (root, owner, openPricing=false) {
         submit.disabled = true;
         try {
           if (f.id === "lf-settle") {
+            if(configDirty && !await officeConfirm("Pengaturan harga belum disimpan. Lanjutkan pencocokan dan buang perubahan harga?"))return;
             if (
               !await officeConfirm(
-                "Catat dana masuk? Referensi hanya dapat digunakan sekali.",
+                "Cocokkan "+rp(val("received"))+" untuk pesanan "+data.get("order_id")+" dengan referensi "+data.get("bank_ref")+"? Referensi hanya bisa dipakai sekali.",
               )
             )
               return;
@@ -625,7 +731,7 @@ window.financeLab = function (root, owner, openPricing=false) {
                 <p>${esc(p.pricing_rate)} · ${rp(result.overhead)} operasional per pesanan · ${fmt(result.volume)} pesanan/bulan</p>
                 <p>${same} tetap · ${change} berubah · ${review} perlu dicek. Perkiraan berdasarkan modal produk otomatis aktif saat ini, maksimal 50 contoh. Stok, pemasok dan aturan katalog bisa mengubah hasil.</p>
                 <p>${p.publish ? "Harga di luar batas bisa disembunyikan setelah pengambilan berikutnya." : "Smart Pricing mati. Usulan di bawah hanya simulasi."}</p>
-                ${table(["Produk","Sekarang","Usulan","Modal","Biaya bayar","Cadangan","Sisa","Status"],
+                ${table(["Produk","Sekarang","Usulan","Modal","Biaya bayar","Cadangan","Estimasi laba","Status"],
                   result.samples.map(r => [r.name,rp(r.current),rp(r.price),rp(r.cost),rp(r.fee),rp(r.reserve),rp(r.profit),r.review ? "Periksa" : "Sesuai"]))}
               </div>`;
               approvedPreview = signature;
