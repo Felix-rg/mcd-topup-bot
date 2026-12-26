@@ -17,10 +17,18 @@ Perintah migrasi membuat backup dan menguji pemulihannya sebelum menambah tabel 
 
 - Owner membuka **LIXAFA Care** dari dashboard. Di **Akun Admin**, beri izin **Menangani percakapan LIXAFA Care** ke staf pilihan. Izin melihat detail transaksi penuh diatur terpisah.
 - Pilih **Toko asli** atau **Mode uji**. Pilihan ini hanya memindahkan kotak masuk dan pengaturan yang dilihat. Mode transaksi toko tidak ikut berubah.
-- Di **Atur bot**, owner dapat mengubah nama, sambutan, jam layanan WIB, pesan di luar jam kerja, balasan cepat dan aturan kata kunci. Jam awal 08.00–21.00 WIB. Jam buka dan tutup yang sama berarti 24 jam. Urutan aturan menentukan jawaban jika ada beberapa kecocokan.
-- Bot membaca status pesanan setelah pelanggan membuktikan akses. Bot tidak mengubah transaksi, mengirim produk atau mengembalikan dana. Pertanyaan yang tidak cocok dan permintaan bantuan admin masuk antrean.
+- Di **Atur bot**, owner dapat mengubah nama, sambutan, jam layanan WIB, pesan di luar jam kerja, balasan cepat dan aturan kata kunci. Jam awal 08.00–21.00 WIB. Jam buka dan tutup yang sama berarti 24 jam. Bot mengutamakan kondisi transaksi dan permintaan admin. Untuk pencocokan kata kunci biasa, aturan pertama yang cocok akan dipakai.
+- Bot membaca status pesanan setelah pelanggan membuktikan akses. Bot tidak mengubah transaksi, mengirim produk atau mengembalikan dana. Jika belum memahami pertanyaan, bot meminta penjelasan satu kali sebelum meneruskan ke admin. Pelanggan bisa langsung tekan **Hubungi admin** kapan saja saat bot menangani chat.
 - Pilih **Menunggu admin**, buka chat dan klik **Ambil alih**. Bot berhenti menjawab. Centang **Internal** untuk menulis catatan yang hanya terbaca staf. Buka **Detail** untuk mengatur prioritas atau mengalihkan ke staf lain. Gunakan **Selesai** setelah masalah teratasi. Pelanggan bisa memberi nilai atau membuka kembali chat.
 - Statistik menghitung rata-rata waktu dari awal percakapan hingga balasan pertama staf. Daftar memuat maksimal 500 chat dengan antrean dan percakapan yang ditangani di bagian atas. Pencarian bekerja pada daftar yang dimuat.
+
+## Bantuan dari sisi pelanggan
+
+Pelanggan dapat membuka **Bantuan** lalu memilih **Cek pesanan**, **Hubungi admin**, atau langsung menulis pesan. Ikon jam membuka riwayat. Di komputer, Enter mengirim dan Shift+Enter menambah baris. Di HP, gunakan tombol kirim. Ketuk ikon klip untuk melihat pratinjau gambar sebelum dikirim.
+
+Bot berjalan di server dengan aturan lokal. Bot membaca maksimal empat pesan terakhir yang terlihat pelanggan untuk menafsirkan jawaban pendek. Pemilihan pesanan bisa menghubungkan chat umum yang masih ditangani bot ke satu pesanan terverifikasi. Untuk pesanan lain, kembali ke menu bantuan. Jika sudah ada percakapan aktif untuk pesanan itu, lanjutkan dari riwayat.
+
+Coba ketik “udh bayar tp dm blm msk”. Bot akan meminta pelanggan memilih pesanan. Kalau sistem mencatat produk sudah terkirim dan pelanggan melaporkan belum menerimanya, percakapan masuk antrean admin untuk pemeriksaan. Jika belum ada konfirmasi pembayaran, bot membedakan laporan saldo terpotong dan saldo belum terpotong.
 
 ## Uji sebelum rilis
 

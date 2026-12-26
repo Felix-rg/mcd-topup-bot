@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+import re
 import time
 from datetime import UTC, datetime, timedelta, timezone
 
@@ -161,54 +162,500 @@ async def config(db, scope):
     return json.loads(raw) if raw else DEFAULTS
 
 
-def bot(message, cfg, order):
-    msg = message.casefold().strip()
+def normalize(message):
+    # Compare whole words. Keep the original text intact for staff.
+    words = re.findall(r"[a-z0-9]+", message.casefold())
+    aliases = {
+        "gak": "tidak",
+        "ga": "tidak",
+        "g": "tidak",
+        "ngga": "tidak",
+        "enggak": "tidak",
+        "nggak": "tidak",
+        "gk": "tidak",
+        "blm": "belum",
+        "belom": "belum",
+        "blom": "belum",
+        "udh": "sudah",
+        "sdh": "sudah",
+        "udah": "sudah",
+        "dah": "sudah",
+        "uda": "sudah",
+        "byr": "bayar",
+        "msk": "masuk",
+        "masuk2": "masuk",
+        "masuknya": "masuk",
+        "sampe": "sampai",
+        "nyampe": "sampai",
+        "kepotong": "terpotong",
+        "kepotongnya": "terpotong",
+        "kepotong2": "terpotong",
+        "dm": "diamond",
+        "tpi": "tapi",
+        "tp": "tapi",
+        "trus": "terus",
+        "brp": "berapa",
+        "gmn": "gimana",
+        "gmna": "gimana",
+        "topup": "top up",
+        "topap": "top up",
+        "promonya": "promo",
+        "vocer": "voucher",
+        "voucer": "voucher",
+        "adminnya": "admin",
+        "pembayarannya": "pembayaran",
+        "pesanannya": "pesanan",
+        "qrisnya": "qris",
+        "orderan": "order",
+        "min": "admin",
+        "haloo": "halo",
+        "hallo": "halo",
+        "saldonya": "saldo",
+        "masi": "masih",
+        "samsek": "sama sekali",
+        "slh": "salah",
+        "masok": "masuk",
+        "dahh": "sudah",
+        "trf": "transfer",
+        "tf": "transfer",
+        "tdk": "tidak",
+        "gaada": "tidak ada",
+        "nggk": "tidak",
+        "kaga": "tidak",
+        "kagak": "tidak",
+        "bayarnya": "bayar",
+        "bayarr": "bayar",
+        "transaksinya": "transaksi",
+        "diskonnya": "diskon",
+        "vouchernya": "voucher",
+    }
+    cleaned = [re.sub(r"(.)\1{2,}", r"\1", w) for w in words]
+    return " ".join(aliases.get(w, w) for w in cleaned)
+
+
+def matches(msg, terms):
+    return any(f" {term} " in f" {msg} " for term in terms if term)
+
+
+def order_answer(order, missing, debited):
+    pay, status = order["payment_status"], order["topup_status"]
+    if pay == "REFUNDED":
+        return (
+            "Pengembalian dana sudah tercatat. Kalau dananya belum masuk, pilih Hubungi admin.",
+            "reply",
+        )
+    if pay in ("CANCELED", "CANCELLED", "EXPIRED"):
+        if debited:
+            return (
+                "Tagihannya sudah ditutup, tapi kamu bilang saldo terpotong. Jangan bayar lagi. Aku teruskan ke admin untuk dicocokkan.",
+                "queue",
+            )
+        return (
+            "Tagihan ini sudah ditutup. Jangan bayar tagihan lama. Saldo kamu sempat terpotong?",
+            "debit",
+        )
+    if pay == "FAILED" or status == "FAILED":
+        return (
+            "Transaksi ini tercatat gagal. Jangan ulangi pembayaran dulu, aku teruskan ke admin untuk diperiksa.",
+            "queue",
+        )
+    if pay == "UNPAID":
+        if debited:
+            return (
+                "Kamu bilang sudah bayar, tapi konfirmasinya belum masuk ke LIXAFA. Jangan bayar lagi. Aku teruskan ke admin untuk dicocokkan.",
+                "queue",
+            )
+        return (
+            "Pembayaran belum terkonfirmasi. Kalau saldo sudah terpotong, jangan bayar lagi. Saldo kamu sudah terpotong?",
+            "debit",
+        )
+    if pay == "PAID" and status == "SUCCESS":
+        if missing:
+            return (
+                "Pesanan tercatat berhasil, tapi kamu belum menerimanya. Aku teruskan ke admin beserta riwayat chat ini. Tidak perlu top up ulang.",
+                "queue",
+            )
+        return (
+            "Pesanan tercatat berhasil. Coba cek saldo di akun tujuan. Kalau belum masuk, bilang saja di sini.",
+            "reply",
+        )
+    if pay == "PAID":
+        return (
+            "Pembayaran sudah diterima. Pengiriman masih diproses, jadi kamu nggak perlu bayar lagi. Pilih Cek ulang untuk melihat perkembangan.",
+            "reply",
+        )
+    return "Status pesanan belum jelas. Aku teruskan ke admin untuk diperiksa.", "queue"
+
+
+def bot(message, cfg, order, recent=()):
+    msg = normalize(message)
+    previous = normalize(recent[0]["body"]) if recent else ""
     if order and order.get("refund_status") == "PAYMENT_RECEIVED_AFTER_CANCEL":
         return (
-            "Pembayaran setelah pembatalan terdeteksi. Admin perlu memeriksa dana masuk. Jangan bayar lagi.",
+            "Ada pembayaran setelah pembatalan. Jangan bayar lagi. Aku teruskan ke admin untuk diperiksa.",
             "queue",
         )
-    if msg in ("admin", "hubungi admin", "cs") or "bicara dengan admin" in msg:
+    if msg in ("admin", "cs", "hubungi admin", "customer service") or matches(
+        msg,
+        (
+            "ke admin",
+            "ke cs",
+            "hubungi cs",
+            "hubungi admin",
+            "bicara dengan admin",
+            "ngobrol sama admin",
+            "mau admin",
+            "minta admin",
+            "butuh admin",
+            "orang asli",
+            "cs manusia",
+            "petugas",
+            "agen manusia",
+        ),
+    ):
         return (
-            "Pesanmu masuk antrean admin. Kamu bisa menambahkan detail di sini.",
+            "Aku teruskan ke admin. Kamu bisa lanjut cerita di sini, riwayat chat ini ikut terbaca.",
             "queue",
         )
-    if order and msg == "cek status pesanan":
-        pay = order["payment_status"]
-        status = order["topup_status"]
-        if pay in ("CANCELED", "CANCELLED", "EXPIRED"):
-            return (
-                "Tagihan dibatalkan atau kedaluwarsa. Jangan bayar tagihan lama.",
-                "reply",
-            )
-        if pay == "REFUNDED":
-            return (
-                "Pengembalian dana tercatat di toko. Hubungi admin bila ada kendala.",
-                "reply",
-            )
-        if pay == "UNPAID":
-            return (
-                "Pembayaran belum terkonfirmasi. Jika sudah membayar, jangan bayar lagi.",
-                "reply",
-            )
-        if pay == "FAILED" or status == "FAILED":
-            return "Transaksi gagal. Admin akan membantu memeriksa.", "queue"
-        if pay == "PAID" and status == "SUCCESS":
-            return (
-                "Pesanan tercatat berhasil. Jika produk belum diterima, pilih Hubungi admin.",
-                "reply",
-            )
-        if pay == "PAID":
-            return "Pembayaran diterima. Pengiriman belum selesai.", "reply"
-        return "Status belum dapat dipastikan. Admin akan memeriksa.", "queue"
+
+    # Carry the complaint through the order picker, including short replies.
+    last = [normalize(r["body"]) for r in recent if r["kind"] == "user"]
+    checking = msg in (
+        "cek status pesanan",
+        "cek ulang",
+        "masih sama",
+        "terus gimana",
+        "sekarang gimana",
+        "gimana lagi",
+        "gimana sekarang",
+    )
+    context = (
+        " ".join(reversed(last[:2])) + " " + msg
+        if checking or msg in ("iya", "ya", "sudah", "belum")
+        else msg
+    )
+    missing = matches(
+        context,
+        (
+            "belum masuk",
+            "tidak masuk",
+            "belum sampai",
+            "belum diterima",
+            "belum dapat",
+            "belum terkredit",
+            "belum terkirim",
+            "tidak sampai",
+            "belum nambah",
+        ),
+    )
+    debited = matches(
+        context,
+        (
+            "sudah bayar",
+            "sudah dibayar",
+            "sudah transfer",
+            "terpotong",
+            "sudah aku bayar",
+            "sudah saya bayar",
+            "sudah gue bayar",
+            "sudah gua bayar",
+            "sudah kebayar",
+            "saldo berkurang",
+        ),
+    )
+    if matches(context, ("belum terpotong", "tidak terpotong", "belum pernah bayar")):
+        debited = False
+    if (
+        order
+        and order["payment_status"] == "UNPAID"
+        and matches(msg, ("belum terpotong", "tidak terpotong"))
+        and not matches(msg, ("sudah bayar", "sudah transfer", "refund"))
+    ):
+        return (
+            "Pembayaran belum terkonfirmasi. Cek riwayat di aplikasi pembayaran dan masa berlaku tagihan dulu. Kalau statusnya masih diproses, jangan bayar lagi.",
+            "reply",
+        )
+    if (
+        recent
+        and recent[0]["kind"] == "debit"
+        and msg in ("belum", "tidak", "belum terpotong", "tidak terpotong")
+    ):
+        return (
+            "Oke, cek masa berlaku tagihan dan statusnya sebelum melanjutkan pembayaran. Kalau ada yang meragukan, pilih Hubungi admin.",
+            "reply",
+        )
+    if (
+        recent
+        and recent[0]["kind"] == "debit"
+        and msg
+        in (
+            "iya",
+            "sudah",
+            "ya",
+            "iya sudah",
+            "sudah terpotong",
+        )
+    ):
+        debited = True
+    if (
+        msg in ("belum", "masih belum", "masih sama")
+        and "tercatat berhasil" in previous
+    ):
+        missing = True
+    if matches(
+        msg,
+        (
+            "refund",
+            "pengembalian dana",
+            "uang kembali",
+            "uang balik",
+            "bayar dua kali",
+            "salah id",
+            "salah tujuan",
+            "salah nomor",
+            "salah server",
+            "bayar dobel",
+            "bayar 2 kali",
+            "terpotong dua kali",
+            "terpotong 2 kali",
+            "salah input",
+            "salah kirim",
+            "dibayar dua kali",
+            "dua kali bayar",
+        ),
+    ):
+        return (
+            "Aku teruskan ke admin untuk dicek. Kalau ada pesanan terkait, sertakan nomor pesanannya. Jangan kirim PIN, OTP, atau kata sandi.",
+            "queue",
+        )
+    if msg in (
+        "halo",
+        "hai",
+        "hi",
+        "pagi",
+        "siang",
+        "sore",
+        "malam",
+        "permisi",
+        "halo admin",
+        "halo kak",
+        "halo bang",
+        "hai kak",
+        "halo lixafa",
+        "hai admin",
+        "p",
+        "assalamualaikum",
+        "tes",
+        "test",
+    ):
+        return (
+            "Halo! Mau cek pesanan, cari promo, atau ada kendala saat bayar? Ceritain aja di sini.",
+            "reply",
+        )
+    if matches(
+        msg,
+        (
+            "jam layanan",
+            "jam buka",
+            "admin online",
+            "admin ada",
+            "admin buka",
+            "admin tutup",
+            "jam kerja",
+            "admin jam",
+        ),
+    ):
+        start, end = cfg["start"], cfg["end"]
+        return (
+            "Jadwal admin 24 jam."
+            if start == end
+            else f"Jam layanan admin {start:02}.00–{end:02}.00 WIB."
+        ) + " Kamu tetap bisa kirim pesan kapan saja.", "reply"
+    if msg in (
+        "makasih",
+        "makasih ya",
+        "terima kasih",
+        "thanks",
+        "oke",
+        "sip",
+        "sudah masuk",
+        "sudah beres",
+        "sudah berhasil",
+    ):
+        return (
+            "Sama-sama! Kalau sudah beres, kamu bisa pilih Selesai. Kalau masih ada kendala, lanjut di sini aja.",
+            "reply",
+        )
+
     for rule in cfg["rules"]:
-        if msg == rule["title"].casefold() or any(
-            k.strip().casefold() in msg for k in rule["keys"].split(",") if k.strip()
+        if msg == normalize(rule["title"]) and not (
+            order and rule["action"] == "order"
         ):
             return rule["reply"], rule["action"]
+    if order and (missing or debited or checking) and not matches(msg, ("masih sama",)):
+        return order_answer(order, missing, debited)
+    if matches(msg, ("promo", "voucher", "diskon")) and not (missing or debited):
+        promo = next((r for r in cfg["rules"] if r["action"] == "promo"), None)
+        if promo:
+            if matches(
+                msg, ("gagal", "tidak bisa", "invalid", "ditolak", "tidak berlaku")
+            ):
+                return (
+                    "Cek masa berlaku, produk, minimal belanja dan syarat akun di detail promo. Kalau masih ditolak, kirim teks kesalahannya ke admin.",
+                    "promo",
+                )
+            return promo["reply"], "promo"
+    if (
+        (matches(msg, ("qris", "qr")) or (recent and recent[0]["kind"] == "qr"))
+        and matches(
+            msg,
+            (
+                "tidak muncul",
+                "tidak ada",
+                "hilang",
+                "kosong",
+                "tidak keluar",
+                "tidak tampil",
+            ),
+        )
+        and not debited
+    ):
+        return (
+            "Buka lagi tagihan dari Cek pesanan dan periksa apakah masih berlaku. Kalau kode QR tetap kosong, pilih Hubungi admin. Jangan buat tagihan kedua dulu.",
+            "reply",
+        )
+    if (
+        matches(
+            msg,
+            (
+                "cara bayar",
+                "gimana bayar",
+                "bayar gimana",
+                "bayarnya gimana",
+                "cara pembayaran",
+            ),
+        )
+        and not debited
+    ):
+        return (
+            "Pilih metode di checkout, lalu periksa total dan ikuti petunjuk di tagihan. Kamu pakai QRIS atau transfer bank?",
+            "method",
+        )
+    if matches(msg, ("qris", "qr", "kode qr")) and not debited and not missing:
+        return (
+            "Buka tagihan QRIS dan cek nominalnya sebelum memindai kode. Kalau saldo sudah terpotong, jangan bayar ulang.",
+            "qr",
+        )
+    if (
+        matches(msg, ("transfer bank", "virtual account", "va", "transfer"))
+        and recent
+        and recent[0]["kind"] == "method"
+    ):
+        return (
+            "Gunakan nomor tujuan dan nominal yang tertera di tagihan. Periksa juga batas waktu bayarnya.",
+            "reply",
+        )
+    status = (
+        checking
+        or missing
+        or debited
+        or matches(
+            msg,
+            (
+                "status",
+                "cek pesanan",
+                "cek order",
+                "pesanan saya",
+                "pesanan gue",
+                "order saya",
+                "pending",
+                "diproses",
+                "berapa lama",
+                "belum berhasil",
+                "kapan masuk",
+                "transaksi gagal",
+                "pembayaran gagal",
+                "belum diproses",
+                "masih belum",
+                "kok lama",
+            ),
+        )
+    )
+    if (
+        order
+        and matches(
+            msg, ("masih sama", "kok lama", "lama banget", "dari tadi", "masih pending")
+        )
+        and "masih diproses" in previous
+    ):
+        return (
+            "Pengirimanmu masih diproses dan kamu sudah menunggu. Aku teruskan ke admin agar bisa diperiksa lebih lanjut.",
+            "queue",
+        )
+    if order and (
+        status
+        or msg in ("belum", "gimana", "terus", "sudah", "iya", "ya")
+        or matches(msg, ("kendala pembayaran", "bayar", "pembayaran"))
+    ):
+        return order_answer(order, missing, debited)
+    if status:
+        if debited and missing:
+            return (
+                "Sudah bayar tapi produknya belum masuk, ya? Jangan bayar lagi. Pilih pesanan di bawah supaya aku bisa cek pembayaran dan pengirimannya.",
+                "order",
+            )
+        if debited:
+            return (
+                "Jangan bayar ulang dulu. Pilih pesanan yang kamu bayar supaya aku bisa cek apakah pembayarannya sudah tercatat.",
+                "order",
+            )
+        return (
+            "Pilih pesanan yang mau dicek. Aku bisa lihat status pembayaran dan pengirimannya dari sini.",
+            "order",
+        )
+    if matches(
+        msg,
+        (
+            "berapa biaya",
+            "biaya admin",
+            "biaya pembayaran",
+            "biaya layanan",
+            "kena biaya",
+            "admin fee",
+        ),
+    ):
+        return (
+            "Biaya bisa berbeda tiap metode. Pilih nominal dulu, lalu bandingkan biaya di pilihan pembayaran dan cek total di ringkasan sebelum konfirmasi.",
+            "reply",
+        )
+    for rule in cfg["rules"]:
+        if matches(msg, (normalize(k) for k in rule["keys"].split(","))):
+            return rule["reply"], rule["action"]
+    if matches(
+        msg,
+        (
+            "gimana top up",
+            "gimana cara top up",
+            "top up gimana",
+            "cara isi pulsa",
+            "beli diamond",
+            "cara pesan",
+        ),
+    ):
+        return (
+            "Pilih game atau operator di beranda, isi tujuan, lalu pilih nominal. Periksa tujuan dan total di checkout sebelum bayar.",
+            "reply",
+        )
+    if (recent and recent[0]["kind"] == "clarify") or matches(
+        msg, ("masih bingung", "tidak membantu", "tidak paham", "tidak bisa juga")
+    ):
+        return (
+            "Aku teruskan ke admin supaya bisa dicek lebih lanjut. Kamu nggak perlu cerita dari awal lagi.",
+            "queue",
+        )
     return (
-        "Aku belum menemukan jawaban yang sesuai. Pesanmu diteruskan ke admin.",
-        "queue",
+        "Biar aku nggak salah nangkep, kendalanya di pembayaran, produk yang belum masuk, atau promo?",
+        "clarify",
     )
 
 

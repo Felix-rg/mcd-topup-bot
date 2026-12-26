@@ -25,6 +25,21 @@
         archive: "Arsip"
     };
     const btn = (act, title, value = "", cls = "") => `<button type="button" data-act="${act}" data-val="${esc(value)}" class="${cls}">${esc(title)}</button>`;
+    const shapes = {
+        back:"M15 5l-7 7 7 7", exit:"M6 6l12 12M6 18L18 6", next:"M9 6l6 6-6 6",
+        order:"M5 3h14v18l-4-2-3 2-3-2-4 2zM9 8h6M9 12h4",
+        support:"M3 14v-3a9 9 0 0 1 18 0v5a4 4 0 0 1-4 4h-4M3 11h4v6H5a2 2 0 0 1-2-2zM21 11h-4v6h4",
+        history:"M3 6v5h5M3 11a9 9 0 1 1 2 7M12 7v5l3 2",
+        help:"M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17h.01M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+        wallet:"M3 6h17v14H3zM3 6l13-3v3M20 11h-6v4h6", promo:"M3 3h9l9 9-9 9-9-9zM8 8h.01",
+        attach:"M8 13l7-7a3 3 0 0 1 4 4l-9 9a5 5 0 0 1-7-7l9-9M7 15l9-9",
+        send:"M3 3l18 9-18 9 3-9zM6 12h15", menu:"M3 6h18M3 12h18M3 18h18",
+        down:"M6 9l6 6 6-6", detail:"M12 11v5M12 7h.01M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0",
+        bolt:"M13 2L4 14h7l-1 8 10-13h-8z"
+    };
+    const icon = key => `<svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${shapes[key]}"/></svg>`;
+    const tool = (key, label) => `<button type="button" class="lc-icon" data-act="${key}" title="${label}" aria-label="${label}">${icon(key)}</button>`;
+    let historyOpen=false, previousId="";
     const choices = (list, selected) => Object.entries(list).map(([key, label]) => `<option value="${esc(key)}" ${selected===key?"selected":""}>${esc(label)}</option>`).join("");
     let scope = staff ? "live" : trialStore ? "trial" : "live";
     let id = "",
@@ -55,6 +70,7 @@
             event.preventDefault();
             const open = () => {
                 root.showModal();
+                fitPanel();
                 select("", trigger.dataset.careOpen || "");
             };
             const modal = trigger.closest(".modal");
@@ -75,7 +91,7 @@
             ws?.close();
             watch = "";
             notify(0);
-            $("compose").reset();
+            resetComposer();
             $("list").textContent = "";
             $("log").textContent = "";
         });
@@ -87,16 +103,17 @@
             setActiveMenu("nav-care");
             byId("page-title").innerText = "LIXAFA Care";
             root.style.display = "flex";
+            fitPanel();
             select("");
         };
     }
     root.classList.add("lc");
     root.innerHTML = `
 <div class="lc-head">
- ${staff?"":btn("back","‹","","lc-back")}
- <img src="/web/lixafa.webp" width="34" height="34" alt="">
- <div><strong id="lc-name">LIXAFA Care</strong><small id="lc-status">Menghubungkan…</small></div>
- ${staff?`<select aria-label="Antrean" id="lc-scope"><option value="live">Toko asli</option><option value="trial">Mode uji</option></select>${btn("sound","Suara mati")}${btn("stats","Statistik")}${btn("settings","Atur bot")}`:btn("exit","×","","lc-close")}
+ ${staff?`<button class="lc-icon lc-menu" type="button" aria-label="Menu admin" data-bs-toggle="offcanvas" data-bs-target="#mobileSidebar">${icon("menu")}</button>`:tool("back","Kembali")}
+ <img src="/web/lixafa.webp" width="32" height="32" alt="">
+ <div class="lc-title"><strong id="lc-name">LIXAFA Care</strong><small id="lc-status">Menghubungkan…</small></div>
+ ${staff?`<select aria-label="Antrean" id="lc-scope"><option value="live">Toko asli</option><option value="trial">Mode uji</option></select><div class="lc-options">${btn("sound","Suara mati")}${btn("stats","Statistik")}${btn("settings","Atur bot")}</div>`:tool("history","Riwayat chat")+tool("exit","Tutup")}
 </div>
 <div id="lc-error" role="alert"></div>
 <section id="lc-extra" hidden></section>
@@ -107,15 +124,18 @@
  </aside>
  <main class="lc-chat">
   <div id="lc-context"></div>
-  <div id="lc-log" role="log" aria-label="Percakapan"></div>
+  <div class="lc-scroll"><div id="lc-log" role="log" aria-label="Percakapan"></div>
+    <button type="button" id="lc-jump" data-act="jump" hidden>Pesan terbaru ${icon("down")}</button>
+  </div>
   <div id="lc-actions"></div>
   <form id="lc-compose">
     <div id="lc-tools"></div>
+    <div id="lc-preview" hidden><img alt="Lampiran"><span></span>${tool("exit","Hapus lampiran").replace('data-act="exit"','data-act="clear"')}</div>
     <div class="lc-send">
      <input type="file" accept="image/jpeg,image/png,image/webp" id="lc-file" hidden>
-     <button type="button" data-act="attach" aria-label="Lampirkan gambar">＋</button>
+     ${tool("attach","Lampirkan gambar")}
      <textarea id="lc-input" rows="1" maxlength="1500" aria-label="Pesan" placeholder="Tulis pesan…"></textarea>
-     <button class="lc-gold" type="submit">Kirim</button>
+     <button class="lc-gold" type="submit" aria-label="Kirim" title="Kirim">${icon("send")}</button>
     </div>
     <small id="lc-hint">Jangan kirim PIN, OTP, kata sandi atau data kartu.</small>
   </form>
@@ -172,9 +192,15 @@
 
     function home() {
         const c = state.config;
-        return `<div class="lc-intro"><small>${scope==="trial"?"MODE UJI · DATA TERPISAH":"ASISTEN OTOMATIS"}</small><h2>${esc(c.welcome)}</h2>
- <p>${state.outside?"Admin sedang di luar jam layanan. Pesan tetap bisa dikirim.":"Pilih topik atau tulis pertanyaanmu."}</p></div>
- <div class="lc-topics">${btn("order","Cek status pesanan")}${c.rules.map(x=>btn("ask",x,x)).join("")}${btn("ask","Hubungi admin","Hubungi admin","lc-gold")}</div>`;
+        const row = (act, label, glyph, value="") => `<button type="button" data-act="${act}" data-val="${esc(value)}">${icon(glyph)}<span>${esc(label)}</span>${icon("next")}</button>`;
+        return `<div class="lc-intro"><h2>${esc(c.welcome)}</h2>
+ <p>${state.outside?"Admin sedang di luar jam layanan. Kamu tetap bisa kirim pesan.":"Pilih topik atau langsung tulis pertanyaanmu."}</p></div>
+ <div class="lc-shortcuts">
+ <button type="button" data-act="order">${icon("order")}Cek pesanan</button>
+ <button type="button" data-act="ask" data-val="Hubungi admin">${icon("support")}Hubungi admin</button></div>
+ ${c.rules.length?'<h3>Topik bantuan</h3>':""}
+ <div class="lc-topics">${c.rules.map(x=>row("ask",x,/bayar/i.test(x)?"wallet":/promo/i.test(x)?"promo":/top up/i.test(x)?"bolt":/masuk/i.test(x)?"order":"help",x)).join("")}</div>
+ ${state.threads.length?`<div class="lc-topics lc-recent">${row("history","Riwayat chat ("+state.threads.length+")","history")}</div>`:""}`;
     }
 
     function render() {
@@ -183,9 +209,12 @@
         const transfer = $("transfer")?.value;
         $("name").textContent = staff ? "Kotak masuk" : c.name;
         $("status").textContent = (scope === "trial" ? "Mode uji · " : "") + (t ? states[t.stage] + (t.agent ? " · " + t.agent : "") : staff ? state.threads.filter(i => i.stage === "queue").length + " menunggu admin" : "Asisten otomatis");
-        root.classList.toggle("lc-open", !!t);
-        $("inbox").hidden = !staff && !!t;
-        $("compose").hidden = staff && !t || !!t && ["done", "archive"].includes(t.stage);
+        root.classList.toggle("lc-open", !!t || historyOpen);
+        root.classList.toggle("lc-history", historyOpen);
+        if (historyOpen) $("status").textContent = scope==="trial"?"Mode uji · Riwayat":"Riwayat chat";
+        if(!staff) root.querySelector(".lc-head [data-act=history]").classList.toggle("lc-unread",state.threads.some(x=>x.unread));
+        $("inbox").hidden = !staff && !historyOpen;
+        $("compose").hidden = historyOpen || staff && !t || !!t && ["done", "archive"].includes(t.stage);
         renderList();
         if (staff) {
             root.querySelector('[data-act=settings]').hidden = !state.owner;
@@ -195,36 +224,53 @@
             $("context").innerHTML = "";
             $("actions").innerHTML = "";
             $("tools").innerHTML = "";
+            if(historyOpen)return;
             if (!orderId) $("log").innerHTML = staff ? '<div class="lc-intro"><h2>Pilih percakapan</h2><p>Gunakan filter Menunggu admin untuk mulai melayani.</p></div>' : home();
             return;
         }
         const closed = ["done", "archive"].includes(t.stage),
             mine = state.me === t.agent;
-        const controls = staff ? `${btn("back","‹ Antrean")}${!closed&&!mine?btn("claim","Ambil alih","","lc-gold"):""}${btn("detail","Detail")}` : "";
+        const controls = staff ? `${tool("back","Antrean")}${!closed&&!mine?btn("claim","Ambil alih","","lc-gold"):""}${tool("detail","Detail")}` : "";
         $("context").innerHTML = `<div class="lc-row">${controls}<strong>${esc(staff?t.label:t.topic)}</strong>${closed?btn("reopen","Buka lagi"):btn("close","Selesai")}</div>` +
             (t.oid ? `<small>${esc(t.oid)}${!staff&&state.order?" · "+esc(state.order.product)+" · Rp"+Number(state.order.amount).toLocaleString("id-ID"):""}</small>` : "");
         const log = $("log"),
             stick = log.scrollHeight - log.clientHeight - log.scrollTop < 70;
+        const first = log.dataset.thread !== id;
+        const last = first ? 0 : Number(log.lastElementChild?.dataset.seq || 0);
         const messages = state.messages.map(m => {
             const own = staff ? m.kind === "staff" : m.kind === "user";
             const read = (staff ? t.user_seen : t.staff_seen) >= m.seq;
-            return `<div class="lc-msg ${own?"lc-own":""} lc-${esc(m.kind)}">
-    <small>${esc(m.kind==="note"?"Catatan internal · "+m.author:m.author)}</small>
+            return `<div data-seq="${m.seq}" class="lc-msg ${!first&&m.seq>last?"lc-fresh":""} ${own?"lc-own":""} lc-${esc(m.kind)}">
+    <small>${esc(m.kind==="note"?"Catatan internal · "+m.author:own?"Kamu":m.author)}</small>
     <div>${esc(m.body)}</div>${m.attached?btn("picture","Lihat gambar",m.seq):""}
-    ${!staff&&!closed&&m.kind==="order"?btn("order","Pilih pesanan"):""}
+    ${!staff&&!closed&&!t.oid&&m.kind==="order"&&t.stage==="bot"&&m===state.messages.at(-1)?btn("order","Pilih pesanan"):""}
     ${!staff&&m.kind==="promo"&&scope==="live"?'<a href="/promo/latest">Lihat promo →</a>':""}
     <small>${clock(m.sent)}${own?(read?" · Dibaca":" · Terkirim"):""}</small></div>`;
         }).join("");
-        if (log.dataset.content !== messages) {
-            const first = log.dataset.thread !== id;
+        const markup = messages.replaceAll("lc-fresh ", "");
+        if (log.dataset.content !== markup) {
             log.innerHTML = messages;
-            log.dataset.content = messages;
+            log.dataset.content = markup;
             log.dataset.thread = id;
-            if (first || stick) log.scrollTop = log.scrollHeight;
+            if (first || stick) requestAnimationFrame(()=>{if(state?.current?.id===t.id)toBottom();});
+            else if(state.messages.at(-1)?.seq>last) $("jump").hidden=false;
         }
         $("actions").innerHTML = closed ? (t.rating ? "Penilaian " + t.rating + "/5" : staff ? "" : 'Nilai layanan ' + [1, 2, 3, 4, 5].map(n => btn("rate", n + "★", n)).join("")) :
             !staff && t.stage === "bot" ? btn("ask", "Hubungi admin", "Hubungi admin") + (t.oid ? btn("ask", "Cek ulang", "Cek status pesanan") : btn("order", "Cek pesanan")) : "";
-        if (!staff) return;
+        if (!staff) {
+            if (!closed && t.stage==="bot") {
+                const kind=state.messages.at(-1)?.kind;
+                const hints={
+                    debit:["Sudah","Belum"],
+                    method:["QRIS","Transfer bank"],
+                    clarify:["Kendala pembayaran","Produk belum masuk","Promo dan voucher"]
+                }[kind];
+                if(kind==="order"||hints){
+                    $("actions").innerHTML=(hints||[]).map(v=>btn("ask",v,v)).join("")+btn("ask","Hubungi admin","Hubungi admin");
+                }
+            }
+            return;
+        }
         const o = state.order;
         $("detail").innerHTML = `<h3>Detail percakapan</h3><b>${esc(t.label)}</b><p>${esc(t.topic)}</p>
  ${o?`<b>${esc(o.product)}</b><p>Rp${Number(o.amount).toLocaleString("id-ID")}<br>Bayar · ${esc(o.payment_status)}<br>Produk · ${esc(o.topup_status)}</p>${scope==="live"&&hasPermission("orders:view")?btn("transaction","Buka transaksi",t.oid):""}`:"<p>Tanpa pesanan terverifikasi</p>"}
@@ -246,7 +292,11 @@
         $("input").placeholder = note ? "Catatan khusus admin…" : "Tulis pesan…";
         $("compose").classList.toggle("lc-private", !!note);
         root.querySelector('[data-act=attach]').hidden = !!note;
-        $("compose").querySelector('[type=submit]').textContent = note ? "Catat" : "Kirim";
+        const submit=$("compose").querySelector('[type=submit]');
+        submit.innerHTML = note ? "Catat" : icon("send");
+        submit.title = note ? "Catat" : "Kirim";
+        submit.setAttribute("aria-label", submit.title);
+        if(note) clearFile();
     }
 
     function notify(n) {
@@ -289,9 +339,14 @@
             if (run === serial && active) err(e);
         }
     }
-    async function select(next, oid = "") {
+    async function select(next, oid = "", history = false) {
         if (busy) return;
         flow++;
+        historyOpen=history;
+        previousId="";
+        $("jump").hidden=true;
+        $("inbox").scrollTop=0;
+        root.classList.remove("lc-editing");
         state = null;
         id = next;
         seen = 0;
@@ -305,7 +360,7 @@
         }
         $("layout").hidden = false;
         $("extra").hidden = true;
-        $("compose").reset();
+        resetComposer();
         $("tools").dataset.mode = "";
         $("hint").textContent = "Jangan kirim PIN, OTP, kata sandi atau data kartu.";
         $("log").dataset.content = "";
@@ -323,6 +378,8 @@
         if (busy || !state) return;
         const run = flow;
         busy = true;
+        root.classList.add("lc-busy");
+        $("input").readOnly=true;
         serial++;
         err("");
         try {
@@ -337,11 +394,11 @@
             id = result.id;
             state = null;
             orderId = "";
-            $("compose").reset();
+            resetComposer();
             $("tools").dataset.mode = "";
             $("hint").textContent = "Jangan kirim PIN, OTP, kata sandi atau data kartu.";
             await refresh();
-            $("log").scrollTop = $("log").scrollHeight;
+            toBottom();
         } catch (e) {
             if (run !== flow) return;
             if (orderId && !staff) {
@@ -353,11 +410,13 @@
             await refresh();
         } finally {
             busy = false;
+            root.classList.remove("lc-busy");
+            $("input").readOnly=false;
         }
     }
     async function startOrder(oid) {
         if (!oid.trim()) return err("Pilih atau isi ID pesanan.");
-        id = "";
+        id = previousId;
         orderId = oid.trim();
         seen = 0;
         await act("send", "Cek status pesanan", {
@@ -367,8 +426,10 @@
     async function pick() {
         const run = ++flow;
         serial++;
+        if(orderId!=="picker" && !orderId) previousId=state.current?.oid?"":id;
         id = "";
         orderId = "picker";
+        $("jump").hidden=true;
         seen = 0;
         root.classList.add("lc-open");
         $("status").textContent = "Cek status pesanan";
@@ -386,6 +447,7 @@
 
     function extra(settings) {
         editing = true;
+        root.classList.add("lc-editing");
         serial++;
         $("extra").hidden = false;
         $("layout").hidden = true;
@@ -426,8 +488,83 @@
             }
         };
     }
-    $("file").onchange = () => {
-        $("hint").textContent = $("file").files[0]?.name || "Gambar belum dipilih.";
+    const log=$("log"), field=$("input"), fileInput=$("file");
+    let previewURL="",frame=0, followLatest=true;
+    function nearEnd(){
+        return log.scrollHeight-log.clientHeight-log.scrollTop < 60;
+    }
+    function toBottom(){
+        scrollGesture=0;
+        followLatest=true;
+        log.scrollTop=log.scrollHeight;
+        $("jump").hidden=true;
+    }
+    function fitPanel(){
+        if(!visible())return;
+        const viewport=window.visualViewport;
+        const stick=id && followLatest;
+        root.style.setProperty("--lc-height",Math.floor(viewport?.height || innerHeight)+"px");
+        root.style.setProperty("--lc-top",Math.round(viewport?.offsetTop || 0)+"px");
+        root.classList.toggle("lc-short",(viewport?.height || innerHeight)<500);
+        if(stick)toBottom();
+    }
+    function updateViewport(){
+        cancelAnimationFrame(frame);
+        frame=requestAnimationFrame(fitPanel);
+    }
+    window.visualViewport?.addEventListener("resize",updateViewport);
+    window.visualViewport?.addEventListener("scroll",updateViewport);
+    window.addEventListener("resize",updateViewport);
+    let scrollGesture=0;
+    for(const type of ["wheel","touchmove","pointerdown","keydown"]){
+        log.addEventListener(type,()=>{scrollGesture=performance.now()+1000;},{passive:true});
+    }
+    log.addEventListener("scroll",()=>{
+        if(nearEnd() || performance.now()<scrollGesture)followLatest=nearEnd();
+        if(followLatest)$("jump").hidden=true;
+    });
+    if(window.ResizeObserver) new ResizeObserver(()=>{
+        if(id && followLatest && visible())toBottom();
+    }).observe(log);
+    function expand(){
+        const stick=id && nearEnd();
+        field.style.height="auto";
+        field.style.height=(field.scrollHeight+2)+"px";
+        if(stick)toBottom();
+    }
+    field.addEventListener("input",expand);
+    field.addEventListener("keydown",e=>{
+        if(e.key==="Enter"&&!e.shiftKey&&!e.isComposing && matchMedia("(pointer:fine)").matches){
+            e.preventDefault();
+            if(!busy)$("compose").requestSubmit();
+        }
+    });
+    function clearFile(){
+        if(previewURL)URL.revokeObjectURL(previewURL);
+        previewURL="";
+        fileInput.value="";
+        $("preview").hidden=true;
+        $("preview").querySelector("img").removeAttribute("src");
+        $("preview").querySelector("span").textContent="";
+    }
+    function resetComposer(){
+        $("compose").reset();
+        field.style.height="";
+        clearFile();
+    }
+    fileInput.onchange=()=>{
+        const file=fileInput.files[0];
+        if(!file)return clearFile();
+        if(file.size>1048576 || !["image/png","image/webp","image/jpeg"].includes(file.type)){
+            clearFile();
+            return err("Pilih JPG, PNG atau WebP maksimal 1 MB.");
+        }
+        err("");
+        if(previewURL)URL.revokeObjectURL(previewURL);
+        previewURL=URL.createObjectURL(file);
+        $("preview").querySelector("img").src=previewURL;
+        $("preview").querySelector("span").textContent=file.name;
+        $("preview").hidden=false;
     };
     $("compose").onsubmit = async e => {
         e.preventDefault();
@@ -439,7 +576,7 @@
         const reader = new FileReader(),
             run = flow;
         reader.onload = () => {
-            if (run === flow) act("send", body, {
+            if (run === flow && file===fileInput.files[0] && !$("note")?.checked) act("send", body, {
                 image: reader.result.split(",")[1]
             });
         };
@@ -460,7 +597,11 @@
         }
         if (state && e.target === $("filter")) renderList();
         if (e.target === $("note")) noteMode();
-        if (e.target === $("quick")) $("input").value = e.target.value;
+        if (e.target === $("quick")) {
+            $("input").value=e.target.value;
+            expand();
+            $("input").focus();
+        }
     });
     if (staff) $("find").oninput = () => {
         if (state) renderList();
@@ -478,7 +619,10 @@
         try {
             switch (a) {
                 case "back":
-                    return select("");
+                    return select(orderId==="picker"?previousId:"");
+                case "jump":return toBottom();
+                case "history":return select("","",true);
+                case "clear":return clearFile();
                 case "select":
                     return select(v);
                 case "order":
@@ -541,6 +685,7 @@
         }
     });
     if (!staff) root.addEventListener("close", () => {
+        clearFile();
         orderId = "";
     });
     document.addEventListener("visibilitychange", () => {

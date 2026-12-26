@@ -187,7 +187,7 @@ dialog.lc:not([open]) {
     gap: 10px
 }
 
-.lc-head div {
+.lc-head .lc-title {
     flex: 1;
     min-width: 108px
 }
@@ -201,19 +201,6 @@ dialog.lc:not([open]) {
 .lc a,
 .lc-thread span {
     color: var(--lc-accent)
-}
-
-.lc .lc-close,
-.lc .lc-back {
-    border: none;
-    background: none;
-    font-size: 25px;
-    line-height: 1;
-    padding: 6px
-}
-
-.lc:not(.lc-open) .lc-back {
-    display: none
 }
 
 #lc-error:not(:empty) {
@@ -305,10 +292,6 @@ dialog #lc-inbox {
     flex-direction: column
 }
 
-dialog:not(.lc-open) .lc-chat {
-    flex: none
-}
-
 #lc-context:not(:empty),
 #lc-actions:not(:empty),
 #lc-compose {
@@ -331,19 +314,6 @@ dialog:not(.lc-open) .lc-chat {
     scrollbar-width: thin
 }
 
-dialog:not(.lc-open) #lc-log {
-    overflow: visible;
-    flex: none
-}
-
-dialog:not(.lc-open) .lc-intro {
-    background: radial-gradient(ellipse at 100% 0%, #372d19, transparent 80%), #171615;
-    border-radius: 17px;
-    padding: 17px 14px 9px;
-    margin-bottom: 14px;
-    border: 1px solid #e5bb6520
-}
-
 .lc-intro {
     padding: 6px 2px 10px
 }
@@ -352,22 +322,6 @@ dialog:not(.lc-open) .lc-intro {
     letter-spacing: 1.6px;
     font-weight: bold;
     font-size: 10px
-}
-
-.lc-topics {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 8px
-}
-
-.lc-topics button {
-    text-align: left;
-    min-height: 50px
-}
-
-.lc-topics button:last-child {
-    grid-column: 1/-1;
-    text-align: center
 }
 
 .lc-msg {
@@ -426,18 +380,6 @@ dialog:not(.lc-open) .lc-intro {
 
 .lc-send {
     flex-wrap: nowrap
-}
-
-#lc-compose textarea {
-    resize: none;
-    flex: 1;
-    font-size: 16px;
-    min-height: 44px
-}
-
-#lc-compose small {
-    font-size: 11px;
-    padding-top: 5px
 }
 
 #lc-tools select {
@@ -510,83 +452,153 @@ dialog:not(.lc-open) .lc-intro {
     }
 }
 
-@media(max-width:850px) {
-    #careAdmin .lc-grid {
-        display: flex;
-        flex-direction: column
-    }
-
-    #careAdmin #lc-inbox {
-        width: 100%
-    }
-
-    #careAdmin {
-        height: clamp(520px, 76dvh, 910px)
-    }
-
-    #careAdmin.lc-open #lc-inbox,
-    #careAdmin:not(.lc-open) .lc-chat {
-        display: none
-    }
-
-    #careAdmin .lc-head {
-        padding: 9px;
-        gap: 5px
-    }
-
-    #careAdmin .lc-head button {
-        padding: 6px 9px
-    }
-
-    #careAdmin .lc-head div {
-        min-width: 120px
-    }
-
-    #careAdmin .lc-head img {
-        display: none
-    }
+@media(min-width:1221px) {#careAdmin [data-act=detail]{display:none}}
+/* The log scrolls independently of the composer and the page. */
+.lc-scroll {flex:1;min-height:0;position:relative;display:flex;flex-direction:column}
+.lc-grid {overflow:hidden;grid-template-rows:minmax(0,1fr)}
+#lc-log,#lc-extra,#lc-inbox,#lc-detail {overscroll-behavior:contain;scrollbar-width:thin}
+#lc-log {min-height:0}
+.lc-chat {background:radial-gradient(ellipse at 95% 0%,#2b21144a,transparent 50%),#0d0d10}
+.lc-head {padding:12px 14px;gap:8px;flex-wrap:nowrap}
+.lc .lc-icon {display:inline-grid;place-items:center;border:none;background:none;width:42px;height:42px;flex:none;border-radius:50%;padding:0;color:#e7e2d8;position:relative}
+.lc .lc-icon:hover {background:#ffffff10}
+.lc-head .lc-title {min-width:0}
+.lc-title>* {display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lc-title small {font-size:11px}
+.lc .lc-unread:after {content:"";width:8px;height:8px;position:absolute;right:6px;top:6px;background:#ffd277;border-radius:50%}
+dialog.lc:not(.lc-open) .lc-head [data-act=back],
+dialog.lc.lc-open .lc-head [data-act=history],
+dialog.lc.lc-history .lc-chat,.lc .lc-menu {display:none}
+dialog.lc.lc-history #lc-inbox {overflow:auto;flex:1}
+dialog.lc .lc-intro {padding:8px 3px 12px}
+dialog.lc .lc-intro h2 {font-size:clamp(21px,6vw,26px);line-height:1.25;letter-spacing:-.8px;max-width:19ch;text-wrap:balance}
+dialog.lc .lc-intro p {line-height:1.5;max-width:42ch;margin-top:10px}
+.lc-shortcuts {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:22px}
+.lc-shortcuts button {display:flex;align-items:flex-start;justify-content:center;flex-direction:column;text-align:left;gap:12px;min-height:90px;background:linear-gradient(140deg,#2d2b28,#1b1b1d);border-radius:18px;padding:14px;font-weight:600}
+.lc-shortcuts svg {width:24px;height:24px;color:#ffda86}
+.lc-shortcuts button:first-child {background:var(--lx-fill);color:#251b0a}
+.lc-shortcuts button:first-child svg {color:inherit}
+.lc-topics:not(:empty) {background:#19191c;border:var(--lc-line);border-radius:18px;overflow:hidden;padding:0 13px}
+.lc-topics button {display:flex;align-items:center;gap:13px;color:#efedf1;width:100%;padding:13px 1px;text-align:left;background:none;border:0;border-radius:0;min-height:51px}
+.lc-topics button+button {border-top:var(--lc-line)}
+.lc-topics button span {flex:1}
+.lc-topics svg {color:#f4c96f;flex:none}
+.lc-topics svg:last-child {color:#979490;width:16px}
+.lc-recent {margin-top:14px}
+#lc-compose {background:#161618;flex:none}
+#lc-compose .lc-send {background:#222225;align-items:flex-end;border:1px solid #ffffff12;border-radius:24px;padding:3px;gap:2px}
+#lc-compose .lc-send:focus-within {border-color:#e5b96299}
+#lc-compose textarea {background:none;border:none;outline:none;resize:none;font:inherit;font-size:16px;min-height:42px;max-height:min(125px,22dvh);padding:10px 2px;line-height:22px;flex:1}
+#lc-compose [type=submit] {min-width:42px;height:42px;display:grid;place-items:center;padding:0 10px;border-radius:25px}
+#lc-compose small {text-align:center;color:#afaeb3;font-size:10px;padding-top:6px}
+#lc-compose.lc-private {background:#36202a}
+#lc-preview {display:flex;gap:10px;align-items:center;padding-bottom:8px}
+#lc-preview img {height:46px;width:46px;border-radius:10px;object-fit:cover}
+#lc-preview span {flex:1;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+#lc-actions {max-height:20dvh;overflow:auto}
+#lc-actions button {border-radius:22px;min-height:38px;font-size:12px;color:var(--lc-accent)}
+#lc-jump {position:absolute;bottom:10px;left:50%;transform:translateX(-50%);border-radius:22px;box-shadow:0 4px 20px #0008;background:#393224;color:#ffd782;white-space:nowrap}
+#lc-context:not(:empty) {background:#161618;border-top:none;border-bottom:var(--lc-line);padding:7px 12px}
+#lc-context strong,#lc-context small {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#lc-context small {font-size:11px}
+#lc-error:not(:empty) {max-height:20%;overflow:auto}
+#lc-error:empty {display:none}
+.lc .lc-row {gap:6px}
+.lc .lc-row button {font-size:12px;padding:8px 10px}
+.lc-options {display:flex;flex:none;gap:5px}
+.lc .lc-options button {font-size:12px;padding:8px 10px}
+#lc-tools label {display:flex;align-items:center;gap:6px;font-size:13px}
+#lc-tools input {accent-color:#ffca66;height:17px;width:17px}
+#lc-tools .lc-row {justify-content:space-between}
+#lc-detail select {margin:5px 0 0}
+.lc .lc-thread {padding:14px;border-radius:16px;background:#1a1a1d}
+.lc .lc-thread.lc-selected {background:#33291c;border-color:#bd8b3c}
+.lc-thread span {display:inline-block;margin:6px 0 4px;font-weight:600}
+.lc-thread small {line-height:1.5}
+.lc-thread strong {font-size:14px}
+.lc-thread i {float:right;margin:5px}
+.lc-msg {font-size:14px;line-height:1.6}
+.lc-msg.lc-own {background:linear-gradient(110deg,#43341f,#362c1d);border:1px solid #f5c87320}
+.lc .lc-msg small:last-child {opacity:.86}
+.lc-busy [type=submit] {opacity:.6;cursor:progress}
+.lc-busy [type=submit]>* {display:none}
+.lc-busy [type=submit]:after {content:"…"}
+.lc button {touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+@media(max-width:1050px){
+    #careAdmin .lc-head {flex-wrap:wrap}
+    #careAdmin .lc-options {width:100%}
+    #careAdmin .lc-options button {flex:1}
 }
-
-@media(min-width:1221px) {
-    #careAdmin [data-act=detail] {
-        display: none
+@media(max-width:850px){
+    #careAdmin.lc-open:not(.lc-editing) .lc-head {display:none}
+    #careAdmin.lc-open:not(.lc-editing),#careAdmin.lc-editing {
+        position:fixed;inset:var(--lc-top,0px) 0 auto;height:var(--lc-height,100dvh);
+        padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);border:0;border-radius:0;z-index:1035
     }
+    #careAdmin .lc-grid {display:flex;flex-direction:column}
+    #careAdmin.lc-open #lc-inbox,#careAdmin:not(.lc-open) .lc-chat {display:none}
+    #careAdmin .lc-head img {display:none}
+    #careAdmin .lc-head {padding:10px}
+    #careAdmin .lc-chat #lc-context .lc-row {flex-wrap:nowrap}
+    #careAdmin #lc-context {padding-inline:5px}
+    #careAdmin .lc-row .lc-icon {width:36px;padding:5px}
+    #careAdmin #lc-context small {padding-inline:8px}
+    #careAdmin:not(.lc-editing) #lc-context strong {font-size:13px}
+    .lc input:not([type=checkbox]),.lc select,.lc textarea {font-size:16px}
+    #lc-extra {margin:0 auto}
+    #lc-extra label {flex:1}
+    body:has(#careAdmin:is(.lc-open,.lc-editing):not([style*="none"])) {overflow:hidden}
 }
-
-@media(max-width:600px) {
+@media(max-width:767px){
+    #careAdmin:not([style*="none"]) {
+        position:fixed;inset:var(--lc-top,0px) 0 auto;height:var(--lc-height,100dvh);
+        border:none;border-radius:0;z-index:1035;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
+    }
+    #careAdmin .lc-menu {display:grid}
+    #careAdmin .lc-title {flex:1}
+    body:has(#careAdmin:not([style*="none"])) {overflow:hidden}
+    #careAdmin .lc-head {gap:5px}
+    #careAdmin #lc-scope {width:118px;padding:7px}
+    #careAdmin .lc-options button {padding:6px 2px}
+}
+@media(max-width:600px),(max-height:500px) and (max-width:950px) {
     dialog.lc {
-        inset: 0;
-        width: 100vw;
-        height: 100dvh;
-        border: none;
-        border-radius: 0;
-        padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
+        inset:var(--lc-top,0px) 0 auto;width:100%;height:var(--lc-height,100dvh);
+        border:none;border-radius:0;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)
     }
-
-    .lc-launch {
-        padding: 12px
-    }
-
-    .lc-launch span {
-        display: none
-    }
-
-    .lc input,
-    .lc select,
-    .lc textarea {
-        font-size: 16px
-    }
+    .lc-launch {padding:12px}
+    .lc-launch span {display:none}
+    dialog.lc .lc-head {gap:6px;padding:9px 10px}
+    dialog.lc.lc-open .lc-head img {display:none}
+}
+.lc-short #lc-hint,.lc-short #lc-context small {display:none}
+.lc-short #lc-compose,.lc-short #lc-actions:not(:empty),.lc-short .lc-head,.lc-short #lc-context:not(:empty) {padding-block:3px}
+.lc-short #lc-tools:not(:empty){margin-bottom:3px}
+.lc-short #lc-tools select {padding-block:3px;min-height:32px}
+.lc-short #lc-compose textarea {max-height:64px}
+.lc-short #lc-log {padding-block:9px}
+.lc-short #lc-actions {flex-wrap:nowrap;overflow-x:auto}
+.lc-short #lc-actions button {white-space:nowrap;flex:none}
+.lc .lc-head .lc-title {min-width:0}
+.lc #lc-actions button {padding-inline:10px}
+#careAdmin .lc-head .lc-options button {white-space:nowrap}
+@media(min-width:851px) {
+    #careAdmin {height:clamp(380px,calc(100dvh - 162px),1100px)}
+}
+@media(max-width:850px) {
+    #careAdmin .lc-options {flex:0 0 100%}
+    #careAdmin.lc-editing .lc-options {display:none}
+    #careAdmin .lc-head .lc-title {flex:1}
+}
+@media(max-width:365px) {
+    #careAdmin .lc-head .lc-title strong {font-size:13px}
+    #careAdmin .lc-head .lc-title small {font-size:10px}
+    #careAdmin #lc-scope {width:110px}
 }
 
 @media(prefers-reduced-motion:no-preference) {
-    @keyframes careIn {
-        from {
-            opacity: 0;
-            transform: translateY(12px)
-        }
-    }
-
-    dialog.lc[open] {
-        animation: careIn .22s ease-out
-    }
+    @keyframes careIn {from {opacity:0;transform:translateY(8px)}}
+    dialog.lc[open],.lc-fresh,.lc-shortcuts,.lc-topics,.lc-photo[open],#lc-extra:not([hidden]),.lc-show-detail #lc-detail {animation:careIn .21s ease-out}
+    .lc button {transition:background-color .16s,border-color .16s,transform .16s}
+    .lc button:active:not(#lc-jump) {transform:scale(.965)}
 }

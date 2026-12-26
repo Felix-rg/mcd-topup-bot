@@ -375,6 +375,11 @@ async def change(scope, principal, label, p, req, agent=None):
         stage = data["stage"]
         assigned = data["agent"]
         closed = stage in ("done", "archive")
+        if p.id and p.oid:
+            if agent or action != "send" or stage != "bot" or data["oid"]:
+                raise HTTPException(409, "Pilih pesanan dari percakapan baru.")
+            await order_info(db, scope, p.oid, req, principal)
+            data.update(oid=p.oid, topic="Pesanan")
         if agent and p.rev != data["rev"]:
             raise HTTPException(409, "Ada pesan baru. Periksa lalu ulangi.")
         if (
@@ -434,9 +439,22 @@ async def change(scope, principal, label, p, req, agent=None):
                 )
             append("user", label, msg, image)
             if stage == "bot":
-                order = await order_info(db, scope, row["oid"])
+                order = await order_info(db, scope, data["oid"])
+                recent = (
+                    (
+                        await db.execute(
+                            text("""
+                    SELECT body, kind FROM care_messages
+                    WHERE thread=:tid AND kind<>'note' ORDER BY seq DESC LIMIT 4
+                """),
+                            {"tid": tid},
+                        )
+                    )
+                    .mappings()
+                    .all()
+                )
                 answer, route = (
-                    care.bot(msg, cfg, order)
+                    care.bot(msg, cfg, order, recent)
                     if not image
                     else ("Gambar diterima. Admin akan memeriksa.", "queue")
                 )
@@ -490,7 +508,7 @@ async def change(scope, principal, label, p, req, agent=None):
         else:
             raise HTTPException(409, "Tindakan tidak tersedia.")
         changed = await db.execute(
-            text("""UPDATE care_threads SET agent=:agent,stage=:stage,priority=:priority,
+            text("""UPDATE care_threads SET oid=:oid,topic=:topic,agent=:agent,stage=:stage,priority=:priority,
           rating=:rating,updated=:now,first_reply=:first_reply,rev=:rev,last_staff=:last_staff,last_user=:last_user
           WHERE id=:id AND rev=:old"""),
             dict(data, now=now, old=row["rev"]),

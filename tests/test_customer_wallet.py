@@ -178,6 +178,105 @@ class CustomerWalletTests(unittest.TestCase):
             len(self.client.get(self.desk, headers=self.staff).json()["threads"]), 1
         )
 
+    def test_care_order_picker_keeps_context_and_checks_owner(self):
+        from app import database
+
+        self._care()
+        asyncio.run(
+            database.db_execute("""INSERT INTO topup (id,phone,nominal,amount,payment_status,topup_status)
+            VALUES ('checked','08123456789','ff',12500,'PAID','SUCCESS')""")
+        )
+        question = "min udh bayar tp dm blm msk"
+        tid = self.client.post(
+            self.shop, headers=self.guest, json={"body": question}
+        ).json()["id"]
+        url = self.shop + "&id=" + tid
+        chat = self.client.get(url, headers=self.guest).json()
+        self.assertEqual(chat["messages"][-1]["kind"], "order")
+        body = {"oid": "checked", "id": tid, "body": "Cek status pesanan"}
+        self.assertEqual(
+            self.client.post(self.shop, headers=self.guest, json=body).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get(url, headers=self.guest).json()["current"]["oid"], ""
+        )
+        headers = {
+            **self.guest,
+            "x-order-access-token": self.topup_routes._order_access_token("checked"),
+        }
+        self.assertEqual(
+            self.client.post(self.shop, json=body, headers=headers).json()["id"], tid
+        )
+        chat = self.client.get(url, headers=self.guest).json()
+        self.assertEqual(chat["current"]["oid"], "checked")
+        self.assertEqual(chat["current"]["stage"], "queue")
+        self.assertEqual(chat["messages"][0]["body"], question)
+        self.assertIn("tercatat berhasil", chat["messages"][-1]["body"])
+        self.assertEqual(
+            self.client.post(self.shop, json=body, headers=headers).status_code, 409
+        )
+
+    def test_care_bot_follows_up_and_preserves_custom_rules(self):
+        from app.services import care
+
+        def ask(msg, prev=None, order=None):
+            recent = [{"kind": prev[1], "body": prev[0]}] if prev else []
+            return care.bot(msg, care.DEFAULTS, order, recent)
+
+        self.assertEqual(ask("halooo min!")[1], "reply")
+        self.assertEqual(ask("mau bicara dengan admin dong")[1], "queue")
+        self.assertEqual(ask("gmn cara topup?")[1], "reply")
+        self.assertEqual(ask("voucher gak bisa dipakai")[1], "promo")
+        self.assertEqual(ask("saldo kepotong 2 kali")[1], "queue")
+        self.assertEqual(ask("salah id nih")[1], "queue")
+        self.assertEqual(ask("belum bayar")[1], "order")
+        method = ask("gmn cara bayar?")
+        self.assertEqual(method[1], "method")
+        self.assertIn("nomor tujuan", ask("transfer", method)[0])
+        qr = ask("QRIS", method)
+        self.assertIn("QR", ask("kok ga muncul?", qr)[0])
+        unknown = ask("zzz")
+        self.assertEqual(unknown[1], "clarify")
+        self.assertEqual(ask("zzz", unknown)[1], "queue")
+        cfg = {
+            **care.DEFAULTS,
+            "rules": [
+                {
+                    "title": "Bantuan lain",
+                    "keys": "tukar poin",
+                    "reply": "aturan owner",
+                    "action": "reply",
+                }
+            ],
+        }
+        self.assertEqual(
+            care.bot("mau tukar poin", cfg, None), ("aturan owner", "reply")
+        )
+        unpaid = {"payment_status": "UNPAID", "topup_status": "PENDING"}
+        status = ask("cek pesanan", order=unpaid)
+        self.assertEqual(status[1], "debit")
+        self.assertEqual(ask("udah", status, unpaid)[1], "queue")
+        self.assertEqual(ask("belum", status, unpaid)[1], "reply")
+        negative = ask("saldo belum terpotong", order=unpaid)
+        self.assertEqual(negative[1], "reply")
+        self.assertIn("belum terkonfirmasi", negative[0])
+        self.assertNotIn("?",negative[0])
+        self.assertEqual(ask("sudah bayar tapi status masih belum bayar",order=unpaid)[1],"queue")
+        self.assertEqual(
+            ask(
+                "halo",
+                order={**unpaid, "refund_status": "PAYMENT_RECEIVED_AFTER_CANCEL"},
+            )[1],
+            "queue",
+        )
+        self.assertEqual(
+            ask(
+                "masih blm masuk",
+                order={"payment_status": "PAID", "topup_status": "SUCCESS"},
+            )[1],
+            "queue",
+        )
+
     def test_care_legacy_import_and_member_identity(self):
         from app import database
         from app.services.care import install
