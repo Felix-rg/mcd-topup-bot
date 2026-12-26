@@ -1619,7 +1619,13 @@ function formatPaymentExpiry(value) {
 }
 
 function refreshPaymentTimers() {
-    document.querySelectorAll("[data-payment-deadline]").forEach(node => {
+    const timers = document.querySelectorAll("[data-payment-deadline]");
+    if (!timers.length) {
+        window.clearInterval(paymentTimerId);
+        paymentTimerId = null;
+        return;
+    }
+    timers.forEach(node => {
         const seconds = Math.ceil((Number(node.dataset.paymentDeadline) - Date.now()) / 1000);
         const parts = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60];
         node.textContent = seconds > 0
@@ -1631,10 +1637,14 @@ function refreshPaymentTimers() {
         }
     });
 }
-window.setInterval(refreshPaymentTimers, 1000);
+let paymentTimerId = null;
 
 function paymentTimer(value) {
     const deadline = paymentDeadline(value);
+    if (deadline && paymentTimerId === null) {
+        paymentTimerId = window.setInterval(refreshPaymentTimers, 1000);
+        window.requestAnimationFrame(refreshPaymentTimers);
+    }
     return deadline ? `<div class="text-warning fw-bold mt-2" data-payment-deadline="${deadline}"></div>` : "";
 }
 
