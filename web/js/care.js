@@ -130,9 +130,9 @@
   <div id="lc-actions"></div>
   <form id="lc-compose">
     <div id="lc-tools"></div>
-    <div id="lc-preview" hidden><img alt="Lampiran"><span></span>${tool("exit","Hapus lampiran").replace('data-act="exit"','data-act="clear"')}</div>
+    <div id="lc-preview" hidden><img alt="Lampiran"><span role="status"></span>${tool("exit","Hapus lampiran").replace('data-act="exit"','data-act="clear"')}</div>
     <div class="lc-send">
-     <input type="file" accept="image/jpeg,image/png,image/webp" id="lc-file" hidden>
+     <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" id="lc-file" hidden>
      ${tool("attach","Lampirkan gambar")}
      <textarea id="lc-input" rows="1" maxlength="1500" aria-label="Pesan" placeholder="Tulis pesan…"></textarea>
      <button class="lc-gold" type="submit" aria-label="Kirim" title="Kirim">${icon("send")}</button>
@@ -263,11 +263,14 @@
                 const hints={
                     debit:["Sudah","Belum"],
                     method:["QRIS","Transfer bank"],
-                    clarify:["Kendala pembayaran","Produk belum masuk","Promo dan voucher"]
+                    clarify:["Kendala pembayaran","Produk belum masuk","Promo dan voucher"],
+                    guide:["Cara top up","Cara bayar","Cek pesanan","Promo dan voucher"]
                 }[kind];
                 if(kind==="order"||hints){
                     $("actions").innerHTML=(hints||[]).map(v=>btn("ask",v,v)).join("")+btn("ask","Hubungi admin","Hubungi admin");
                 }
+            } else if (t.stage==="queue" && !t.agent) {
+                $("actions").innerHTML=btn("resume_bot","Kembali ke bot");
             }
             return;
         }
@@ -443,7 +446,7 @@
         }));
         if (flow === run) $("orders").innerHTML = options.map(o => btn("verify", (o.product_name || "Pesanan") + " · " + o.id, o.id, "lc-thread")).join("");
     }
-    const ruleHTML = r => `<fieldset><label>Nama menu<input name="title" required maxlength="60" value="${esc(r.title)}"></label><label>Kata kunci, pisahkan dengan koma<input name="keys" maxlength="180" value="${esc(r.keys)}"></label><label>Jawaban<textarea name="reply" required maxlength="800">${esc(r.reply)}</textarea></label><label>Setelah menjawab<select name="action">${choices({reply:"Tunggu pertanyaan",queue:"Hubungkan ke admin",order:"Pilih pesanan",promo:"Lihat promo"},r.action)}</select></label>${btn("remove","Hapus aturan")}</fieldset>`;
+    const ruleHTML = r => `<fieldset><label>Nama menu<input name="title" required maxlength="60" value="${esc(r.title)}"></label><label>Kata kunci, pisahkan dengan koma<input name="keys" maxlength="180" value="${esc(r.keys)}"></label><label>Jawaban<textarea name="reply" required maxlength="800">${esc(r.reply)}</textarea></label><label>Setelah menjawab<select name="action">${choices({reply:"Tunggu pertanyaan",queue:"Tawarkan bantuan admin",order:"Pilih pesanan",promo:"Lihat promo"},r.action)}</select></label>${btn("remove","Hapus aturan")}</fieldset>`;
 
     function extra(settings) {
         editing = true;
@@ -461,7 +464,7 @@
  <div class="lc-row">${["start","end"].map((key,i)=>`<label>${i?"Tutup":"Buka"}<input name="${key}" type="number" min="0" max="23" required value="${c[key]}"></label>`).join("")}</div>
  <label>Pesan di luar jam kerja<textarea name="away" required maxlength="300">${esc(c.away)}</textarea></label>
  <label>Balasan cepat · satu per baris<textarea rows="5" name="quick">${esc(c.quick.join("\n"))}</textarea></label>
- <h3>Menu bantuan dan aturan bot</h3><p>Aturan pertama yang cocok akan dipakai. Pertanyaan lain masuk antrean admin.</p>
+ <h3>Menu bantuan dan aturan bot</h3><p>Aturan pertama yang cocok akan dipakai. Bot menunggu permintaan pelanggan sebelum meneruskan chat. Untuk aturan bantuan admin, tulis jawaban sebagai tawaran.</p>
  <div id="lc-rules">${c.rules.map(ruleHTML).join("")}</div>
  ${btn("add","＋ Tambah aturan")} <button class="lc-gold">Simpan pengaturan</button></form>` : `
  <h2>Statistik pelayanan</h2><div class="lc-metrics">${[["Percakapan",s.total],["Belum selesai",s.total-s.solved],["Selesai",s.solved||0],["Selesai tanpa balasan admin",s.automated||0],["Respons pertama",s.seconds==null?"—":Math.round(s.seconds)+" detik"],["Kepuasan",s.stars?Number(s.stars).toFixed(1)+"/5 · "+s.votes+" suara":"—"]].map(([k,v])=>`<div>${k}<h3>${v}</h3></div>`).join("")}</div>
@@ -489,7 +492,7 @@
         };
     }
     const log=$("log"), field=$("input"), fileInput=$("file");
-    let previewURL="",frame=0, followLatest=true;
+    let attachment=null, frame=0, followLatest=true;
     function nearEnd(){
         return log.scrollHeight-log.clientHeight-log.scrollTop < 60;
     }
@@ -539,9 +542,11 @@
             if(!busy)$("compose").requestSubmit();
         }
     });
+    const submitButton=$("compose").querySelector('[type=submit]');
     function clearFile(){
-        if(previewURL)URL.revokeObjectURL(previewURL);
-        previewURL="";
+        if(attachment?.url)URL.revokeObjectURL(attachment.url);
+        attachment=null;
+        submitButton.disabled=false;
         fileInput.value="";
         $("preview").hidden=true;
         $("preview").querySelector("img").removeAttribute("src");
@@ -552,35 +557,81 @@
         field.style.height="";
         clearFile();
     }
-    fileInput.onchange=()=>{
-        const file=fileInput.files[0];
-        if(!file)return clearFile();
-        if(file.size>1048576 || !["image/png","image/webp","image/jpeg"].includes(file.type)){
-            clearFile();
-            return err("Pilih JPG, PNG atau WebP maksimal 1 MB.");
+    // Leave room for base64, JSON and the caption in a 1 MiB request.
+    async function compressPhoto(file, job) {
+        const url=URL.createObjectURL(file);
+        const photo=new Image();
+        const canvas=document.createElement("canvas");
+        try {
+            photo.src=url;
+            await photo.decode();
+            const ctx=canvas.getContext("2d", {alpha:false});
+            // Match the server's pixel budget without shrinking long receipts to a narrow strip.
+            const aspect=Math.max(photo.naturalWidth,photo.naturalHeight)/Math.min(photo.naturalWidth,photo.naturalHeight);
+            const limit=aspect>=2 ? Math.min(4096,Math.floor(1440*Math.sqrt(aspect))) : 1440;
+            for(const edge of [limit, limit*0.78, limit*0.62]){
+                if(attachment!==job) return;
+                const ratio=Math.min(1, edge/Math.max(photo.naturalWidth,photo.naturalHeight));
+                canvas.width=Math.max(1, Math.round(photo.naturalWidth*ratio));
+                canvas.height=Math.max(1, Math.round(photo.naturalHeight*ratio));
+                ctx.fillStyle="#fff";
+                ctx.fillRect(0,0,canvas.width,canvas.height);
+                ctx.drawImage(photo,0,0,canvas.width,canvas.height);
+                for(const quality of [0.86,0.72,0.58]){
+                    if(attachment!==job) return;
+                    const blob=await new Promise(resolve=>canvas.toBlob(resolve,"image/jpeg",quality));
+                    if(blob && blob.size<=600000) return blob;
+                }
+            }
+            throw Error();
+        } finally {
+            URL.revokeObjectURL(url);
+            canvas.width=canvas.height=0;
         }
+    }
+    fileInput.onchange=async()=>{
+        const file=fileInput.files[0];
+        clearFile();
         err("");
-        if(previewURL)URL.revokeObjectURL(previewURL);
-        previewURL=URL.createObjectURL(file);
-        $("preview").querySelector("img").src=previewURL;
-        $("preview").querySelector("span").textContent=file.name;
-        $("preview").hidden=false;
-    };
-    $("compose").onsubmit = async e => {
-        e.preventDefault();
-        const body = $("input").value.trim(),
-            file = $("file").files[0];
-        if (staff && $("note")?.checked) return act("note", body);
-        if (!file) return act("send", body);
-        if (file.size > 1048576) return err("Pilih JPG, PNG atau WebP maksimal 1 MB.");
-        const reader = new FileReader(),
-            run = flow;
-        reader.onload = () => {
-            if (run === flow && file===fileInput.files[0] && !$("note")?.checked) act("send", body, {
-                image: reader.result.split(",")[1]
+        if(!file)return;
+        if(!["image/png","image/webp","image/jpeg","image/heic","image/heif"].includes(file.type)){
+            return err("Pilih foto JPG, PNG atau WebP.");
+        }
+        const job=attachment={};
+        const preview=$("preview"), img=preview.querySelector("img"), label=preview.querySelector("span");
+        submitButton.disabled=true;
+        img.hidden=true;
+        label.textContent="Mengompres foto…";
+        preview.hidden=false;
+        try {
+            const blob=await compressPhoto(file,job);
+            if(attachment!==job)return;
+            const data=await new Promise((resolve,reject)=>{
+                const reader=new FileReader();
+                reader.onload=()=>resolve(reader.result);
+                reader.onerror=reject;
+                reader.readAsDataURL(blob);
             });
-        };
-        reader.readAsDataURL(file);
+            if(attachment!==job)return;
+            job.image=data.split(",")[1];
+            img.src=URL.createObjectURL(blob);
+            job.url=img.src;
+            img.hidden=false;
+            const kb=n=>Math.ceil(n/1024)+" KB";
+            label.textContent="Foto siap · "+(blob.size<file.size ? kb(file.size)+" → " : "")+kb(blob.size);
+            submitButton.disabled=false;
+        } catch {
+            if(attachment!==job)return;
+            clearFile();
+            err("Foto belum bisa diproses di browser ini. Coba JPG, PNG atau WebP.");
+        }
+    };
+    $("compose").onsubmit = e => {
+        e.preventDefault();
+        const body=$("input").value.trim();
+        if (staff && $("note")?.checked) return act("note", body);
+        if (attachment && !attachment.image) return;
+        return act("send", body, attachment ? {image:attachment.image} : {});
     };
     root.addEventListener("change", e => {
         if (e.target === $("scope")) {

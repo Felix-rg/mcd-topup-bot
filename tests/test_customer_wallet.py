@@ -126,8 +126,57 @@ class CustomerWalletTests(unittest.TestCase):
             self.client.get(self.desk, headers=self.staff).json()["threads"][0][
                 "stage"
             ],
-            "queue",
+            "bot",
         )
+
+    def test_care_waits_for_consent_and_can_leave_unclaimed_queue(self):
+        self._care()
+        tid = ""
+
+        def post(**data):
+            return self.client.post(
+                self.shop, headers=self.guest, json={"id": tid, **data}
+            )
+
+        def view():
+            return self.client.get(self.shop + "&id=" + tid, headers=self.guest).json()
+
+        for message in (
+            "halo",
+            "boleh nanya dikit",
+            "ini kok aneh ya",
+            "zzz",
+            "zzz",
+            "min",
+            "masih bingung",
+            "gak mau ke admin",
+            "refund",
+            "iya",
+            "cara bayar",
+        ):
+            tid = post(body=message).json()["id"]
+            chat = view()
+            self.assertEqual(chat["current"]["stage"], "bot", message)
+            self.assertTrue(chat["messages"][-1]["body"])
+        self.assertEqual(chat["messages"][-1]["kind"], "method")
+        self.assertEqual(post(body="Hubungi admin").status_code, 200)
+        self.assertEqual(view()["current"]["stage"], "queue")
+        self.assertEqual(post(action="resume_bot").status_code, 200)
+        self.assertEqual(view()["current"]["stage"], "bot")
+        self.assertEqual(view()["messages"][0]["body"], "halo")
+        self.assertEqual(post(body="tolong sambungin ke cs dong").status_code, 200)
+        chat = view()["current"]
+        self.assertEqual(chat["stage"], "queue")
+        self.assertEqual(
+            self.client.post(
+                self.desk,
+                headers=self.staff,
+                json={"id": tid, "rev": chat["rev"], "action": "claim"},
+            ).status_code,
+            200,
+        )
+        self.assertEqual(post(action="resume_bot").status_code, 409)
+        self.assertEqual(view()["current"]["stage"], "active")
 
     def test_care_order_proof_and_trial_isolation(self):
         self._care()
@@ -209,7 +258,7 @@ class CustomerWalletTests(unittest.TestCase):
         )
         chat = self.client.get(url, headers=self.guest).json()
         self.assertEqual(chat["current"]["oid"], "checked")
-        self.assertEqual(chat["current"]["stage"], "queue")
+        self.assertEqual(chat["current"]["stage"], "bot")
         self.assertEqual(chat["messages"][0]["body"], question)
         self.assertIn("tercatat berhasil", chat["messages"][-1]["body"])
         self.assertEqual(
@@ -227,8 +276,8 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(ask("mau bicara dengan admin dong")[1], "queue")
         self.assertEqual(ask("gmn cara topup?")[1], "reply")
         self.assertEqual(ask("voucher gak bisa dipakai")[1], "promo")
-        self.assertEqual(ask("saldo kepotong 2 kali")[1], "queue")
-        self.assertEqual(ask("salah id nih")[1], "queue")
+        self.assertEqual(ask("saldo kepotong 2 kali")[1], "offer")
+        self.assertEqual(ask("salah id nih")[1], "offer")
         self.assertEqual(ask("belum bayar")[1], "order")
         method = ask("gmn cara bayar?")
         self.assertEqual(method[1], "method")
@@ -237,7 +286,7 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertIn("QR", ask("kok ga muncul?", qr)[0])
         unknown = ask("zzz")
         self.assertEqual(unknown[1], "clarify")
-        self.assertEqual(ask("zzz", unknown)[1], "queue")
+        self.assertEqual(ask("zzz", unknown)[1], "guide")
         cfg = {
             **care.DEFAULTS,
             "rules": [
@@ -252,29 +301,43 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(
             care.bot("mau tukar poin", cfg, None), ("aturan owner", "reply")
         )
+        cfg["rules"][0]["action"] = "queue"
+        for message in ("Bantuan lain", "mau tukar poin"):
+            self.assertEqual(care.bot(message, cfg, None)[1], "offer")
+        for message in (
+            "jangan hubungi admin",
+            "gak butuh admin",
+            "min",
+            "biaya admin berapa",
+            "kok dialihkan ke admin",
+            "admin online?",
+        ):
+            self.assertNotEqual(ask(message)[1], "queue")
         unpaid = {"payment_status": "UNPAID", "topup_status": "PENDING"}
         status = ask("cek pesanan", order=unpaid)
         self.assertEqual(status[1], "debit")
-        self.assertEqual(ask("udah", status, unpaid)[1], "queue")
+        self.assertEqual(ask("udah", status, unpaid)[1], "offer")
         self.assertEqual(ask("belum", status, unpaid)[1], "reply")
         negative = ask("saldo belum terpotong", order=unpaid)
         self.assertEqual(negative[1], "reply")
         self.assertIn("belum terkonfirmasi", negative[0])
-        self.assertNotIn("?",negative[0])
-        self.assertEqual(ask("sudah bayar tapi status masih belum bayar",order=unpaid)[1],"queue")
+        self.assertNotIn("?", negative[0])
+        self.assertEqual(
+            ask("sudah bayar tapi status masih belum bayar", order=unpaid)[1], "offer"
+        )
         self.assertEqual(
             ask(
                 "halo",
                 order={**unpaid, "refund_status": "PAYMENT_RECEIVED_AFTER_CANCEL"},
             )[1],
-            "queue",
+            "offer",
         )
         self.assertEqual(
             ask(
                 "masih blm masuk",
                 order={"payment_status": "PAID", "topup_status": "SUCCESS"},
             )[1],
-            "queue",
+            "offer",
         )
 
     def test_care_legacy_import_and_member_identity(self):
@@ -316,6 +379,33 @@ class CustomerWalletTests(unittest.TestCase):
             self.client.get(self.desk + "&id=" + item["id"], headers=self.staff).text,
         )
 
+    def test_care_recompresses_noisy_photo_after_server_reencoding(self):
+        import base64
+        import io
+
+        from PIL import Image
+
+        from app.services.care import clean_image
+
+        photo = Image.effect_noise((1440, 1440), 90).convert("RGB")
+        buf = io.BytesIO()
+        photo.save(buf, "JPEG", quality=42)
+        raw = base64.b64encode(buf.getvalue()).decode()
+        self.assertLess(len(raw), 1400000)
+        cleaned = clean_image(raw)
+        self.assertLessEqual(len(cleaned), 700000)
+        with Image.open(io.BytesIO(cleaned)) as result:
+            self.assertEqual(result.format, "JPEG")
+            self.assertLess(result.width, 1440)
+            result.verify()
+
+        receipt = io.BytesIO()
+        Image.new("RGB", (1080, 5400), "white").save(receipt, "PNG")
+        cleaned = clean_image(base64.b64encode(receipt.getvalue()).decode())
+        with Image.open(io.BytesIO(cleaned)) as result:
+            self.assertGreater(result.width, 600)
+            self.assertLessEqual(result.height, 4096)
+
     def test_care_attachments_and_conflicting_claim(self):
         import base64
         import io
@@ -336,6 +426,9 @@ class CustomerWalletTests(unittest.TestCase):
             json={"image": base64.b64encode(buf.getvalue()).decode()},
         )
         tid = response.json()["id"]
+        chat = self.client.get(self.shop + "&id=" + tid, headers=self.guest).json()
+        self.assertEqual(chat["current"]["stage"], "bot")
+        self.assertEqual(chat["messages"][-1]["kind"], "offer")
         path = f"/api/care/image/{tid}/1?scope=live"
         self.assertEqual(
             self.client.get(path, headers=self.guest).headers["content-type"],

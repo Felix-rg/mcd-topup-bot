@@ -53,7 +53,7 @@ DEFAULTS = {
         {
             "title": "Pengembalian dana",
             "keys": "refund, pengembalian",
-            "reply": "Admin akan memeriksa keluhanmu. Jangan kirim PIN, OTP atau kata sandi.",
+            "reply": "Pengembalian dana perlu diperiksa admin. Jangan kirim PIN, OTP atau kata sandi.",
             "action": "queue",
         },
     ],
@@ -145,12 +145,18 @@ def clean_image(raw):
             if img.width * img.height > 12500000 or getattr(img, "is_animated", False):
                 raise ValueError()
             img = ImageOps.exif_transpose(img).convert("RGB")
-            img.thumbnail((1440, 1440))
-            buf = io.BytesIO()
-            img.save(buf, "JPEG", quality=80)
-            if buf.tell() > 700000:
-                raise ValueError()
-            return buf.getvalue()
+            # Tall receipts need extra height. Keep the same total pixel budget.
+            ratio = max(img.size) / min(img.size)
+            edge = min(4096, int(1440 * ratio**0.5)) if ratio >= 2 else 1440
+            img.thumbnail((edge, edge))
+            # Re-encoding a noisy photo can increase its size even after client compression.
+            for quality in (80, 68, 55):
+                buf = io.BytesIO()
+                img.save(buf, "JPEG", quality=quality)
+                if buf.tell() <= 700000:
+                    return buf.getvalue()
+                img.thumbnail((edge * 7 // 9, edge * 7 // 9))
+            raise ValueError()
     except (ValueError, OSError, Image.DecompressionBombError, SyntaxError):
         raise HTTPException(400, "Gunakan gambar JPG, PNG atau WebP yang lebih kecil.")
 
@@ -237,6 +243,32 @@ def matches(msg, terms):
     return any(f" {term} " in f" {msg} " for term in terms if term)
 
 
+def offer_admin(reason):
+    return f"{reason} Kalau mau dibantu langsung, pilih Hubungi admin.", "offer"
+
+
+def rule_answer(rule):
+    # Keep existing settings compatible. A topic match is not consent to transfer.
+    if rule["action"] == "queue":
+        return offer_admin(rule["reply"])
+    return rule["reply"], rule["action"]
+
+
+def requests_admin(msg):
+    # Only direct requests. "min", "jangan hubungi admin" and questions about staff
+    # are common in casual Indonesian and should leave the conversation with the bot.
+    return bool(
+        re.fullmatch(
+            r"(?:(?:aku|saya|gue|gua|tolong|mau|ingin|bisa|boleh|minta) )*"
+            r"(?:hubungi|hubungin|(?:hubungkan|sambungkan|sambungin|teruskan|alihkan|oper|operin)"
+            r"(?: (?:aku|saya|gue|gua))? ke|(?:bicara|ngobrol|chat) (?:dengan|sama)|"
+            r"minta|butuh|mau) (?:admin|cs|customer service|petugas|orang asli)"
+            r"(?: dong| ya| sekarang| aja| kak| min| tolong)*",
+            msg,
+        )
+    )
+
+
 def order_answer(order, missing, debited):
     pay, status = order["payment_status"], order["topup_status"]
     if pay == "REFUNDED":
@@ -246,24 +278,21 @@ def order_answer(order, missing, debited):
         )
     if pay in ("CANCELED", "CANCELLED", "EXPIRED"):
         if debited:
-            return (
-                "Tagihannya sudah ditutup, tapi kamu bilang saldo terpotong. Jangan bayar lagi. Aku teruskan ke admin untuk dicocokkan.",
-                "queue",
+            return offer_admin(
+                "Tagihannya sudah ditutup, tapi kamu bilang saldo terpotong. Jangan bayar lagi. Admin perlu mencocokkan pembayaran ini."
             )
         return (
             "Tagihan ini sudah ditutup. Jangan bayar tagihan lama. Saldo kamu sempat terpotong?",
             "debit",
         )
     if pay == "FAILED" or status == "FAILED":
-        return (
-            "Transaksi ini tercatat gagal. Jangan ulangi pembayaran dulu, aku teruskan ke admin untuk diperiksa.",
-            "queue",
+        return offer_admin(
+            "Transaksi ini tercatat gagal. Jangan ulangi pembayaran dulu. Admin bisa memeriksa penyebabnya."
         )
     if pay == "UNPAID":
         if debited:
-            return (
-                "Kamu bilang sudah bayar, tapi konfirmasinya belum masuk ke LIXAFA. Jangan bayar lagi. Aku teruskan ke admin untuk dicocokkan.",
-                "queue",
+            return offer_admin(
+                "Kamu bilang sudah bayar, tapi konfirmasinya belum masuk ke LIXAFA. Jangan bayar lagi. Cek riwayat di aplikasi pembayaranmu."
             )
         return (
             "Pembayaran belum terkonfirmasi. Kalau saldo sudah terpotong, jangan bayar lagi. Saldo kamu sudah terpotong?",
@@ -271,9 +300,8 @@ def order_answer(order, missing, debited):
         )
     if pay == "PAID" and status == "SUCCESS":
         if missing:
-            return (
-                "Pesanan tercatat berhasil, tapi kamu belum menerimanya. Aku teruskan ke admin beserta riwayat chat ini. Tidak perlu top up ulang.",
-                "queue",
+            return offer_admin(
+                "Pesanan tercatat berhasil, tapi kamu belum menerimanya. Coba buka ulang game atau cek saldo di nomor tujuan. Tidak perlu top up ulang."
             )
         return (
             "Pesanan tercatat berhasil. Coba cek saldo di akun tujuan. Kalau belum masuk, bilang saja di sini.",
@@ -284,39 +312,37 @@ def order_answer(order, missing, debited):
             "Pembayaran sudah diterima. Pengiriman masih diproses, jadi kamu nggak perlu bayar lagi. Pilih Cek ulang untuk melihat perkembangan.",
             "reply",
         )
-    return "Status pesanan belum jelas. Aku teruskan ke admin untuk diperiksa.", "queue"
+    return offer_admin("Status pesanan belum jelas. Jangan bayar ulang dulu.")
 
 
 def bot(message, cfg, order, recent=()):
     msg = normalize(message)
     previous = normalize(recent[0]["body"]) if recent else ""
-    if order and order.get("refund_status") == "PAYMENT_RECEIVED_AFTER_CANCEL":
-        return (
-            "Ada pembayaran setelah pembatalan. Jangan bayar lagi. Aku teruskan ke admin untuk diperiksa.",
-            "queue",
-        )
-    if msg in ("admin", "cs", "hubungi admin", "customer service") or matches(
-        msg,
-        (
-            "ke admin",
-            "ke cs",
-            "hubungi cs",
-            "hubungi admin",
-            "bicara dengan admin",
-            "ngobrol sama admin",
-            "mau admin",
-            "minta admin",
-            "butuh admin",
-            "orang asli",
-            "cs manusia",
-            "petugas",
-            "agen manusia",
-        ),
-    ):
+    if requests_admin(msg):
         return (
             "Aku teruskan ke admin. Kamu bisa lanjut cerita di sini, riwayat chat ini ikut terbaca.",
             "queue",
         )
+    if order and order.get("refund_status") == "PAYMENT_RECEIVED_AFTER_CANCEL":
+        return offer_admin(
+            "Ada pembayaran setelah pembatalan. Jangan bayar lagi. Admin perlu memeriksa transaksi ini."
+        )
+    if msg in ("admin", "cs", "customer service", "petugas", "orang asli"):
+        return offer_admin("Aku asisten otomatis. Kamu bisa langsung tanya di sini.")
+    if re.fullmatch(
+        r"(?:(?:aku|gue|gua|saya|kak|admin) )?(?:boleh|mau) (?:nanya|tanya)"
+        r"(?: dikit| sedikit| dong| nih| kak| admin| dulu)*",
+        msg,
+    ):
+        return "Boleh, tanya aja. Lagi ada kendala apa?", "reply"
+    if msg in (
+        "lanjut dengan bot",
+        "bot aja",
+        "lanjut sama bot",
+        "jangan hubungi admin",
+        "tidak usah ke admin",
+    ):
+        return "Oke, kita lanjut di sini. Bagian mana yang mau kamu cek?", "clarify"
 
     # Carry the complaint through the order picker, including short replies.
     last = [normalize(r["body"]) for r in recent if r["kind"] == "user"]
@@ -424,9 +450,8 @@ def bot(message, cfg, order, recent=()):
             "dua kali bayar",
         ),
     ):
-        return (
-            "Aku teruskan ke admin untuk dicek. Kalau ada pesanan terkait, sertakan nomor pesanannya. Jangan kirim PIN, OTP, atau kata sandi.",
-            "queue",
+        return offer_admin(
+            "Masalah ini perlu diperiksa admin. Siapkan nomor pesanan dan jangan kirim PIN, OTP, atau kata sandi."
         )
     if msg in (
         "halo",
@@ -491,7 +516,7 @@ def bot(message, cfg, order, recent=()):
         if msg == normalize(rule["title"]) and not (
             order and rule["action"] == "order"
         ):
-            return rule["reply"], rule["action"]
+            return rule_answer(rule)
     if order and (missing or debited or checking) and not matches(msg, ("masih sama",)):
         return order_answer(order, missing, debited)
     if matches(msg, ("promo", "voucher", "diskon")) and not (missing or debited):
@@ -588,9 +613,8 @@ def bot(message, cfg, order, recent=()):
         )
         and "masih diproses" in previous
     ):
-        return (
-            "Pengirimanmu masih diproses dan kamu sudah menunggu. Aku teruskan ke admin agar bisa diperiksa lebih lanjut.",
-            "queue",
+        return offer_admin(
+            "Pengirimanmu masih diproses. Jangan top up ulang dulu. Kamu bisa cek lagi dari pesanan ini."
         )
     if order and (
         status
@@ -630,7 +654,7 @@ def bot(message, cfg, order, recent=()):
         )
     for rule in cfg["rules"]:
         if matches(msg, (normalize(k) for k in rule["keys"].split(","))):
-            return rule["reply"], rule["action"]
+            return rule_answer(rule)
     if matches(
         msg,
         (
@@ -646,12 +670,17 @@ def bot(message, cfg, order, recent=()):
             "Pilih game atau operator di beranda, isi tujuan, lalu pilih nominal. Periksa tujuan dan total di checkout sebelum bayar.",
             "reply",
         )
+    if recent and recent[0]["kind"] == "guide":
+        return (
+            "Coba ketik bagian yang bikin bingung, misalnya “cara bayar”, “cek pesanan”, atau “voucher ditolak”.",
+            "clarify",
+        )
     if (recent and recent[0]["kind"] == "clarify") or matches(
         msg, ("masih bingung", "tidak membantu", "tidak paham", "tidak bisa juga")
     ):
         return (
-            "Aku teruskan ke admin supaya bisa dicek lebih lanjut. Kamu nggak perlu cerita dari awal lagi.",
-            "queue",
+            "Kamu lagi di langkah mana? Bisa pilih topik di bawah atau tulis pesan error yang muncul.",
+            "guide",
         )
     return (
         "Biar aku nggak salah nangkep, kendalanya di pembayaran, produk yang belum masuk, atau promo?",

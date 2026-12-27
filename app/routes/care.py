@@ -103,6 +103,7 @@ class Action(BaseModel):
         "claim",
         "close",
         "reopen",
+        "resume_bot",
         "rate",
         "transfer",
         "note",
@@ -327,7 +328,7 @@ async def change(scope, principal, label, p, req, agent=None):
     msg = p.body.strip()
     who = agent["username"] if agent else label
     action = p.action
-    if not agent and action not in ("send", "close", "reopen", "rate"):
+    if not agent and action not in ("send", "close", "reopen", "rate", "resume_bot"):
         raise HTTPException(403, "Akses ditolak.")
     if action in ("send", "note") and not msg and not (action == "send" and p.image):
         raise HTTPException(400, "Pesan masih kosong.")
@@ -455,8 +456,10 @@ async def change(scope, principal, label, p, req, agent=None):
                 )
                 answer, route = (
                     care.bot(msg, cfg, order, recent)
-                    if not image
-                    else ("Gambar diterima. Admin akan memeriksa.", "queue")
+                    if msg
+                    else care.offer_admin(
+                        "Gambarnya sudah tersimpan. Aku belum bisa membaca foto. Bisa tulis kendalanya di sini?"
+                    )
                 )
                 if route == "queue":
                     data["stage"] = "queue"
@@ -499,9 +502,25 @@ async def change(scope, principal, label, p, req, agent=None):
         elif action == "archive" and agent:
             data.update(stage="archive")
             append("note", who, "Diarsipkan")
+        elif action == "resume_bot" and not agent:
+            if stage != "queue" or assigned:
+                raise HTTPException(
+                    409, "Chat sudah berubah. Periksa status percakapan."
+                )
+            data.update(stage="bot")
+            append(
+                "event",
+                "Care",
+                "Keluar dari antrean admin. Chat dilanjutkan dengan bot.",
+            )
         elif action == "reopen":
-            data.update(stage="queue", agent="", rating=None)
-            append("event", "Care", "Percakapan dibuka kembali. Menunggu admin.")
+            data.update(stage="queue" if agent else "bot", agent="", rating=None)
+            append(
+                "event",
+                "Care",
+                "Percakapan dibuka kembali. "
+                + ("Menunggu admin." if agent else "Lanjut dengan bot."),
+            )
         elif action == "rate" and not agent and p.rating and not data["rating"]:
             data["rating"] = p.rating
             append("event", "Care", "Terima kasih atas penilaianmu.")
