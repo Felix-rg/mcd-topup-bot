@@ -689,8 +689,8 @@
                         <div class="col-md-4 mb-3">
                             <label class="form-label fw-bold">Arahkan Tombol ke</label>
                             <select id="promo_cta_preset" class="form-select">
-                                <option value="products">Section produk</option>
-                                <option value="target">Target promo terpilih</option>
+                                <option value="products">Semua produk</option><option value="category">Kategori produk</option><option value="provider">Game atau operator</option><option value="sku">Produk dan nominal</option>
+                                <option value="target">Ikuti target utama langkah 2</option>
                                 <option value="latest">Halaman daftar promo</option>
                                 <option value="custom">URL manual</option>
                             </select>
@@ -840,7 +840,7 @@
                     <div class="row">
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Maksimal Penggunaan</label><select id="edit_promo_usage_mode" class="form-select"><option value="unlimited">Tidak dibatasi</option><option value="limited">Batasi jumlah pemakaian</option></select></div>
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Jumlah Maksimal</label><input type="number" id="edit_promo_usage_limit" class="form-control" min="0" disabled><small class="text-muted" id="edit_promo_usage_hint"></small></div>
-                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Arahkan Tombol ke</label><select id="edit_promo_cta_preset" class="form-select"><option value="products">Section produk</option><option value="target">Target promo terpilih</option><option value="latest">Halaman daftar promo</option><option value="custom">URL manual</option></select></div>
+                        <div class="col-md-4 mb-3"><label class="form-label fw-bold">Arahkan Tombol ke</label><select id="edit_promo_cta_preset" class="form-select"><option value="products">Semua produk</option><option value="category">Kategori produk</option><option value="provider">Game atau operator</option><option value="sku">Produk dan nominal</option><option value="target">Ikuti target utama langkah 2</option><option value="latest">Halaman daftar promo</option><option value="custom">URL manual</option></select></div>
                     </div>
                     <div class="row">
                         <div class="col-md-4 mb-3"><label class="form-label fw-bold">Anggaran diskon (Rp)</label><input type="number" id="edit_promo_budget_limit" class="form-control" min="0" placeholder="0 = tanpa batas"><small class="text-muted" id="edit_promo_budget_hint"></small></div>
@@ -1098,7 +1098,7 @@
     <script src="/web/js/finance.js?v=8"></script>
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
-    <script src="/web/js/dashboard.js?v=media1"></script>
+    <script src="/web/js/dashboard.js?v=promo2"></script>
     <script defer src="/web/js/care.js?v=3"></script>
 <script src="/web/js/provider-media.js?v=1"></script>
 </body>

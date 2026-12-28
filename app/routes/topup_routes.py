@@ -8,7 +8,7 @@ import hmac
 import logging
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -521,6 +521,10 @@ def _normalize_public_cta_url(value: Any, fallback: str = "/#promo", *, allow_ex
     # Protocol-relative URLs bypass a normal scheme check in browsers.
     if cleaned.startswith("//"):
         return fallback
+    if cleaned.startswith("game:") and cleaned[5:].strip():
+        return "/#produk-section?" + urlencode({"provider": cleaned[5:].strip()})
+    if cleaned == "#produk-section":
+        return "/#produk-section"
     if cleaned.startswith(("game:", "modal:", "#")):
         return cleaned if allow_external else fallback
     if cleaned in {"order", "/order"}:

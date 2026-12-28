@@ -1085,6 +1085,7 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertNotIn("Website Promo", promo_page.text)
         self.assertIn("PROMO MOBILE LEGENDS", promo_page.text)
         self.assertIn("PROMO LAUNCHING", promo_page.text)
+        self.assertIn('href="/#produk-section?provider=Free+Fire"', promo_page.text)
         self.assertIn('href="/p/promo-mobile-legends"', promo_page.text)
 
     def test_customer_wallet_order_support_and_notifications(self):

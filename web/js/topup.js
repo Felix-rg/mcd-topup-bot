@@ -1440,9 +1440,56 @@ function renderPromoCampaigns() {
     }).join("");
 }
 
+let waitingPromoLink = "";
+let catalogReady = false;
+
+function visitPromoCatalog(url) {
+    if (!/^\/#produk-section(?:\?|$)/.test(url)) return false;
+    if (!catalogReady) {
+        waitingPromoLink = url;
+        scrollToSection("produk-section");
+        return true;
+    }
+    const params = new URLSearchParams(url.split("?")[1] || "");
+    const sku = params.get("sku"), brand = params.get("provider"), category = params.get("category");
+    const same = (a,b) => String(a).toLowerCase() === String(b).toLowerCase();
+    const matches = [];
+    for (const c of productCategories) {
+        if (category && !same(c.name,category)) continue;
+        for (const p of c.providers) {
+            if (brand && !same(p.name,brand)) continue;
+            if (sku && !p.items.some(i=>same(i.sku,sku))) continue;
+            matches.push({name:p.name,category:c.name});
+        }
+    }
+    const search = document.getElementById("productSearchInput");
+    if (search) search.value = "";
+    if ((brand || sku) && matches.length===1) {
+        const match = matches[0];
+        openGameOrder(match.name,match.category);
+        if (!sku) return true;
+        const card = [...document.querySelectorAll("#nominal-grid [data-sku]")].find(el=>same(el.dataset.sku,sku));
+        if (card && !card.disabled) {
+            card.click();
+            return true;
+        }
+    }
+    if (brand && matches.length>1 && search) search.value=brand;
+    setCategoryFilter(matches[0] && category ? matches[0].category : "ALL");
+    scrollToSection("produk-section");
+    if ((sku || brand || category) && (!matches.length || sku)) {
+        const notice=document.createElement("p");
+        notice.className="text-warning";
+        notice.setAttribute("role","status");
+        notice.textContent="Produk promo belum tersedia. Silakan pilih produk lain di katalog.";
+        document.getElementById("game-list").prepend(notice);
+    }
+    return true;
+}
+
 window.handlePromoCta = function(rawUrl) {
     const ctaUrl = resolvePromoActionUrl(rawUrl);
-    if (!ctaUrl) return;
+    if (!ctaUrl || visitPromoCatalog(ctaUrl)) return;
 
     if (ctaUrl.startsWith("#")) {
         const sectionId = ctaUrl.slice(1);
@@ -1519,6 +1566,9 @@ async function loadProducts() {
         const credit = document.getElementById("media-credit");
         if (credit) credit.hidden = !products.some(p=>p.media_source==="IGDB");
         renderGameList();
+        catalogReady = true;
+        visitPromoCatalog(waitingPromoLink || "/" + window.location.hash);
+        waitingPromoLink = "";
     } catch (e) {
         console.error("Error load products:", e);
         if (container) {

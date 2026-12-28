@@ -1684,7 +1684,9 @@ function arrangePromoFields(prefix, panes, body) {
     group(3, "Batas harian, nomor HP, dan tujuan", "quota_daily max_per_customer_daily max_per_phone max_per_target");
     group(3, "Gabungan promo dan prioritas", "stackable exclusive priority max_promotions_per_order");
     move(grid(4), "status show_on_website customer_description");
-    group(4, "Gambar, tombol, dan posisi di website", "badge image_url cta_preset cta_text cta_url allow_external_cta display_order placements");
+    move(grid(4), "cta_preset cta_text cta_url allow_external_cta");
+    setupPromoDestination(prefix, grid(4));
+    group(4, "Gambar dan posisi di website", "badge image_url display_order placements");
     move(grid(4), "customer_preview review");
     group(4, "Simulasikan transaksi", "simulation_result");
     field("status").addEventListener("change", () => { field("active").checked = field("status").value === "active"; });
@@ -3596,21 +3598,116 @@ function updatePromoUsageLimitState(prefix) {
     if (!limited) input.value = "";
 }
 
-function updatePromoCtaFromPreset(prefix) {
-    const preset = byId(`${prefix}_cta_preset`)?.value || "products";
-    const urlInput = byId(`${prefix}_cta_url`);
-    if (!urlInput || preset === "custom") return;
-    if (preset === "products") {
-        urlInput.value = "/#produk-section";
-    } else if (preset === "latest") {
-        urlInput.value = "/promo/latest";
-    } else if (preset === "target") {
-        const scope = byId(`${prefix}_target_scope`)?.value || "all";
-        const target = byId(`${prefix}_target_value`)?.value || "";
-        if (scope === "provider" && target) urlInput.value = `game:${target}`;
-        else if (scope === "sku" && target) urlInput.value = "/#produk-section";
-        else urlInput.value = "/#produk-section";
+const catalogLink = (params={}) => {
+    const query = new URLSearchParams(params).toString();
+    return "/#produk-section" + (query ? "?" + query : "");
+};
+
+function setupPromoDestination(prefix, grid) {
+    const preset = byId(prefix+"_cta_preset");
+    const panel = document.createElement("div");
+    panel.className = "col-12";
+    panel.innerHTML = `<div class="border rounded-3 p-3">
+        <div id="${prefix}_choose" hidden>
+            <input class="form-control mb-2" type="search" placeholder="Cari game, operator atau nominal" aria-label="Cari tujuan tombol">
+            <select class="form-select mb-2" aria-label="Pilih tujuan tombol"></select>
+        </div>
+        <div class="d-flex gap-2 align-items-center flex-wrap">
+            <span class="flex-grow-1" role="status"></span>
+            <a class="btn btn-sm btn-outline-warning" target="_blank" rel="noopener" hidden>Coba tombol ↗</a>
+        </div><small class="d-block mt-1">Tujuan tombol tidak mengubah produk yang mendapat diskon.</small>
+    </div>`;
+    grid.append(panel);
+    const search = panel.querySelector("input"), select = panel.querySelector("select");
+    const input = byId(prefix+"_cta_url");
+    search.oninput = () => {
+        const term = search.value.toLowerCase().trim();
+        let found = 0;
+        for (const opt of select.options) {
+            opt.hidden = !!opt.value && !opt.text.toLowerCase().includes(term);
+            if (opt.value && !opt.hidden) found++;
+        }
+        select.options[0].text = found ? "Pilih dari "+found+" pilihan" : "Tidak ada tujuan yang cocok";
+    };
+    select.onchange = () => { input.value = select.value; updatePromoCtaFromPreset(prefix,true); };
+    preset.onchange = () => updatePromoCtaFromPreset(prefix);
+}
+
+function updatePromoCtaFromPreset(prefix, restore=false) {
+    const field = key => byId(prefix+"_"+key);
+    const preset = field("cta_preset")?.value;
+    const input = field("cta_url"), box = field("choose");
+    if (!input || !box) return;
+    const custom = preset==="custom";
+    for (const key of ["cta_url","allow_external_cta"]) promoFieldBlock(field(key)).hidden = !custom;
+    if (!custom) field("allow_external_cta").checked = false;
+    const picker = ["category","provider","sku"].includes(preset);
+    box.hidden = !picker;
+    let label = field("cta_preset").selectedOptions[0].text;
+    if (picker) {
+        const select = box.querySelector("select");
+        const saved = restore ? input.value : "";
+        const options = new Map();
+        for (const p of promoOptions?.skus || []) {
+            if (!p.active) continue;
+            const category = p.category, provider = p.provider;
+            const parts = [category];
+            let params = {category};
+            if (preset!=="category") {
+                parts.push(provider);
+                params.provider = provider;
+            }
+            if (preset==="sku") {
+                parts.push(p.name);
+                params = {sku:p.sku};
+            }
+            options.set(catalogLink(params), parts.join(" → "));
+        }
+        select.replaceChildren(new Option("Pilih tujuan",""));
+        for (const [url,text] of options) select.add(new Option(text,url));
+        if (preset==="provider" && saved && !options.has(saved)) {
+            const provider = new URLSearchParams(saved.split("?")[1]).get("provider");
+            if (provider && !new URLSearchParams(saved.split("?")[1]).has("category") &&
+                promoOptions?.skus?.some(p=>p.active && p.provider===provider)) {
+                options.set(saved,provider);
+                select.add(new Option(provider,saved));
+            }
+        }
+        if(saved && !options.has(saved)) select.add(new Option("Tujuan lama tidak tersedia",saved));
+        select.value = saved;
+        input.value = select.value;
+        box.querySelector("input").value="";
+        box.querySelector("input").oninput();
+        label = options.get(saved) || (saved ? "Tujuan lama tidak tersedia. Pilih ulang." : "Pilih tujuan di atas.");
+        if (saved && !options.has(saved)) input.value="";
+    } else if(preset==="target") {
+        const scope=field("target_scope").value, target=field("target_value").value;
+        input.value = scope==="all" ? catalogLink() :
+            target && ["sku","category","provider"].includes(scope) ? catalogLink({[scope]:target}) : "";
+        label = scope==="all" ? "Semua produk" : input.value ? field("target_value").selectedOptions[0].text : "Pilih satu target utama di langkah 2.";
+    } else if (!custom) input.value = preset==="latest" ? "/promo/latest" : catalogLink();
+    const link = box.parentElement.querySelector("a");
+    link.hidden = custom || !input.value;
+    if (!link.hidden) link.href=input.value;
+    box.parentElement.querySelector("span").textContent=custom ? "Isi tautan manual di atas." : label;
+}
+
+function restorePromoDestination(prefix, url) {
+    let preset = "custom";
+    if (url.startsWith("game:") && url.slice(5).trim()) {
+        url = catalogLink({provider:url.slice(5).trim()});
+        setPromoField(prefix,"cta_url",url);
     }
+    if (!url || url===catalogLink() || url==="#produk-section") preset="products";
+    else if (url==="/promo/latest") preset="latest";
+    else if (url.startsWith("/#produk-section?")) {
+        const params = new URLSearchParams(url.split("?")[1]);
+        if (params.has("sku")) preset="sku";
+        else if (params.has("provider")) preset="provider";
+        else if (params.has("category")) preset="category";
+    }
+    setPromoField(prefix,"cta_preset",preset);
+    updatePromoCtaFromPreset(prefix,true);
 }
 
 function promoDiscountText(prefix) {
@@ -3925,6 +4022,8 @@ function getPromoPayload(prefix = "promo", options = {}) {
     const targetScope = byId(`${prefix}_target_scope`).value;
     const allowExternalCta = !!byId(`${prefix}_allow_external_cta`)?.checked;
     const ctaValidation = validatePromoCtaUrl(byId(`${prefix}_cta_url`)?.value, allowExternalCta);
+    if (options.validate !== false && !ctaValidation.value && ["sku","provider","category","target"].includes(byId(prefix+"_cta_preset")?.value))
+        throw new Error("Pilih tujuan tombol promo di langkah 4.");
     if (!ctaValidation.valid && options.validate !== false) throw new Error(ctaValidation.reason);
     const customerDescription = optionalPromoText(byId(`${prefix}_customer_description`)?.value)
         ?? optionalPromoText(byId(`${prefix}_description`)?.value);
@@ -4184,7 +4283,7 @@ function fillPromoForm(prefix, source = {}) {
     setPromoField(prefix, "rule_type", data.rule_type || "content");
     setPromoField(prefix, "target_scope", data.target_scope || "all");
     setPromoField(prefix, "payment_method_search", "");
-    setPromoField(prefix, "cta_preset", isNew ? "products" : "custom");
+
     setPromoField(prefix, "starts_at", toDateTimeInput(data.starts_at));
     setPromoField(prefix, "ends_at", toDateTimeInput(data.ends_at));
     setPromoField(prefix, "stackable", data.stackable === false || Number(data.stackable) === 0 ? "0" : "1");
@@ -4216,6 +4315,7 @@ function fillPromoForm(prefix, source = {}) {
     setPromoCheckboxValues(`${prefix}_placements`, placements, defaults.placements);
     const result = byId(`${prefix}_simulation_result`);
     if (result) result.innerHTML = "";
+    restorePromoDestination(prefix, data.cta_url || "");
     setPromoWizardStep(prefix, 1);
     updatePromoConditionalFields(prefix);
     renderPromoReview(prefix);
@@ -6084,14 +6184,14 @@ document.addEventListener("DOMContentLoaded", async () => {
         byId(`${prefix}_target_scope`)?.addEventListener("change", () => {
             populatePromoTarget(prefix);
             populatePromoAdvancedTargets(prefix, [], selectedMultiValues(`${prefix}_target_exclusions`));
-            updatePromoCtaFromPreset(prefix);
+            if (byId(prefix+"_cta_preset").value==="target") updatePromoCtaFromPreset(prefix);
             updatePromoConditionalFields(prefix);
         });
-        byId(`${prefix}_target_value`)?.addEventListener("change", () => { updatePromoCtaFromPreset(prefix); renderPromoTargetImpact(prefix); });
+        byId(`${prefix}_target_value`)?.addEventListener("change", () => { if (byId(prefix+"_cta_preset").value==="target") updatePromoCtaFromPreset(prefix); renderPromoTargetImpact(prefix); });
         byId(`${prefix}_target_values`)?.addEventListener("change", () => renderPromoTargetImpact(prefix));
         byId(`${prefix}_target_exclusions`)?.addEventListener("change", () => renderPromoTargetImpact(prefix));
         byId(`${prefix}_usage_mode`)?.addEventListener("change", () => { updatePromoUsageLimitState(prefix); updatePromoConditionalFields(prefix); });
-        byId(`${prefix}_cta_preset`)?.addEventListener("change", () => updatePromoCtaFromPreset(prefix));
+
         byId(`${prefix}_image_file`)?.addEventListener("change", () => uploadPromoImage(prefix));
     });
 

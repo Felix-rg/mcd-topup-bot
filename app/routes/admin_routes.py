@@ -4718,7 +4718,7 @@ async def get_promo_options(_: Dict[str, Any] = Depends(_require_permission("pro
     skus: list[Dict[str, Any]] = []
     for sku, provider, name, category, active in rows:
         normalized_provider = normalized_provider_name(provider, name, category)
-        normalized_category = normalized_category_name(category, normalized_provider)
+        normalized_category = category if catalog_routing.delivery_kind(sku) else normalized_category_name(category, normalized_provider)
         if normalized_category:
             catalog_item = catalog_lookup.get(("category", str(category or normalized_category).casefold()), {})
             categories[normalized_category] = {
