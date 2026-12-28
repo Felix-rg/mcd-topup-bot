@@ -184,3 +184,13 @@ def test_channel_approval_is_scoped(source, brand, kind, label):
     assert not plan([dict(feed[0],seller_name="other")], policy, NOW, decisions=decisions)[1]
     with pytest.raises(ValidationError):
         Policy(channels=[dict(mapping,source="Pascabayar")])
+
+
+@pytest.mark.parametrize("name", ["MAGIC CHESS", "Magic Chess: Go Go", "Magic Chess GoGo", "MCGG"])
+def test_magic_chess_is_a_separate_game(name):
+    feed = [row("MC", 3000, brand=name, product_name=name+" 12 Diamond"),
+            row("ML", 3100, product_name="Mobile Legends 12 Diamond"),
+            row("VC", 2000, brand=name, product_name="Voucher 12 Diamond")]
+    items, choices, _ = plan(feed, Policy(), NOW)
+    assert {c["brand"] for c in choices.values()} == {"Magic Chess: Go Go", "Mobile Legends"}
+    assert items[2]["status"] == "excluded"

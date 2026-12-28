@@ -15,7 +15,14 @@ WIB = timezone(timedelta(hours=7))
 PREFIX = "lx-auto-"
 CATEGORY = {"game": "Games", "games": "Games", "pulsa": "Pulsa", "data": "Data", "paket data": "Data"}
 # Only known top-up units may be grouped. A matching price is never a mapping key.
+MAGIC_CHESS = "Magic Chess: Go Go"
+MAGIC_ALIASES = (
+    "magic chess", "magic chess: go go", "magic chess go go", "magic chess gogo",
+    "magic chess: gogo", "magic chess:go go", "magic chess:gogo", "magicchess",
+    "magicchess go go", "magicchess gogo", "magicchessgogo", "mcgg",
+)
 BRANDS = {
+    **{key: ("Games", MAGIC_CHESS, "Diamond") for key in MAGIC_ALIASES},
     "mobile legends": ("Games", "Mobile Legends", "Diamond"),
     "mobile legends bang bang": ("Games", "Mobile Legends", "Diamond"),
     "free fire": ("Games", "Free Fire", "Diamond"),
@@ -210,6 +217,10 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         sku, seller = clean(item["sku"]), clean(item["seller"])
         category = CATEGORY.get(clean(raw.get("category")))
         brand = BRANDS.get(clean(raw.get("brand")))
+        if category == "Games" and brand and brand[1] == MAGIC_CHESS:
+            if re.search(r"\b(voucher|redeem|gift card)\b", clean(f'{item["name"]} {raw.get("type")}')):
+                item["reason"] = item["reason"] or "Voucher bukan top up langsung Magic Chess"
+                continue
         if category == "Data" and brand and brand[0] == "Pulsa":
             brand = ("Data", brand[1], "Paket")
         rule = rules.get(category)
@@ -280,7 +291,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         n = None if custom or category == "Data" else exact_unit(item["name"], brand[1], brand[2])
         desc = clean(raw.get("desc"))
         # This exact buyer instruction describes the destination, not a different bundle.
-        if brand[1] == "Mobile Legends" and desc == "no pelanggan = gabungan antara user_id dan zone_id":
+        if brand[1] in {"Mobile Legends", MAGIC_CHESS} and desc == "no pelanggan = gabungan antara user_id dan zone_id":
             desc = ""
         if n and desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
             n = None

@@ -1974,7 +1974,8 @@ function openGameOrder(provider, category) {
     } else if (selectedProviderData?.category === "Data") {
         document.getElementById("game-title").innerText = "Paket Data · " + provider;
         inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
-    } else if (provider.toLowerCase().includes("mobile legends")) {
+    } else if (provider.toLowerCase().includes("mobile legends") ||
+               (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))) {
         inputContainer.innerHTML = `
             <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
             <div class="col-5"><label class="form-label-custom" for="zone_id">Zone ID</label><input type="text" inputmode="numeric" id="zone_id" class="form-control" placeholder="1234" autocomplete="off"></div>

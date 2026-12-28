@@ -273,6 +273,15 @@ async def run():
             await schedule(row("I", 17500))
             assert not await public()
             assert (await overview())["summary"]["review"] == 1
+            # Explicit filters from older dashboards must not silently opt into new games.
+            await change("policy", policy={"rules":[{"category":"Games","brands":["Mobile Legends"]}]})
+            await schedule(row("mc10", 2500, brand="MAGIC CHESS GO GO", product_name="Magic Chess 10 Diamond"))
+            assert not await public()
+            assert "Magic Chess: Go Go" in (await overview())["brands"]["Games"]
+            await change("policy", policy={"rules":[{"category":"Games","brands":["Magic Chess: Go Go"]}]})
+            await change("approve_new", key=feeds_key(await overview(), "mc10"))
+            game, = await public()
+            assert game["category"] == "Games" and game["provider"] == "Magic Chess: Go Go"
             # Data and airtime share a carrier but never a storefront SKU.
             await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
                                                       {"category":"Data","brands":["Telkomsel"]}]})
