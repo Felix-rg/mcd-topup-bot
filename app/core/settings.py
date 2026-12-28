@@ -83,7 +83,11 @@ class Settings(BaseSettings):
         if not self.checkout_allowed_ips:
             return True
         try:
-            return str(ip_address(address)) in self.checkout_allowed_ips.split(",")
+            client = ip_address(address)
+            # A shared ingress address cannot identify an individual tester.
+            if self.is_production and (not client.is_global or client.is_multicast):
+                return False
+            return str(client) in self.checkout_allowed_ips.split(",")
         except ValueError:
             return False
 

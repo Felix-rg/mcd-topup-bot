@@ -2241,7 +2241,7 @@ async def get_admin_roles(_: Dict[str, Any] = Depends(_require_permission("admin
 
 
 @router.get("/api/provider-status")
-async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("api:monitor"))) -> Dict[str, Any]:
+async def get_provider_status(request: Request, _: Dict[str, Any] = Depends(_require_permission("api:monitor"))) -> Dict[str, Any]:
     runtime_settings = await get_provider_runtime_settings()
     from app.services import dana_qris
     provider_payload = build_provider_admin_payload(runtime_settings)
@@ -2254,6 +2254,29 @@ async def get_provider_status(_: Dict[str, Any] = Depends(_require_permission("a
         provider_payload["connection_state"]["sandbox"] = public_state(connections.state)
         provider_payload["connection_state"]["trial"] = bool(connections.state.get("trial"))
         provider_payload["connection_state"]["owner_origin"] = settings.app_base_url.rstrip("/")
+        from ipaddress import ip_address
+        try:
+            client = ip_address(request.client.host if request.client else "")
+            public_address = client.is_global and not client.is_multicast
+        except ValueError:
+            public_address = False
+        last = await db_query("""
+            SELECT event_type, signature_valid, response_status, created_at
+            FROM webhook_events WHERE provider='tripay'
+            ORDER BY created_at DESC, id DESC LIMIT 1
+        """)
+        provider_payload["tripay_review"] = {
+            "public_address": public_address,
+            "live_endpoint": settings.is_production and
+                provider_payload["providers"]["tripay"]["base_url"].rstrip("/") == "https://tripay.co.id/api",
+            "development_key": runtime_settings.get("tripay_api_key", "").upper().startswith("DEV-"),
+            "last_event": {
+                "paid": last[0][0] == "PAID",
+                "signed": bool(last[0][1]),
+                "accepted": last[0][2] == "OK",
+                "time": _format_datetime(last[0][3]),
+            } if last else None,
+        }
     provider_payload["dana_status"] = {"configured": dana_qris.configured(), "enabled": dana_qris.enabled()}
     try:
         backup_at = connections.receipt().read_text().strip()

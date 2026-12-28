@@ -195,6 +195,10 @@ def test_vps_checkout_fails_closed_until_provider_setup():
         support_email="test@shop.example",
     )
     assert Settings(**production).accepts_orders
+    pilot = Settings(**production, checkout_allowed_ips="10.10.0.1,8.8.8.8")
+    assert not pilot.checkout_for("10.10.0.1")
+    assert pilot.checkout_for("8.8.8.8")
+    assert not pilot.checkout_for("8.8.4.4")
     for changes in (
         {"tripay_api_key": "DEV-fixture"}, {"digiflazz_transaction_status_enabled": False},
         {"app_base_url": "http://shop.example"}, {"tripay_base_url": "https://tripay.co.id/api-sandbox"},

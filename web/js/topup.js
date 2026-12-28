@@ -1808,22 +1808,20 @@ function getProviderData(provider) {
     return providerIndex[(provider || "").toLowerCase()] || null;
 }
 
-function getImageUrl(provider) {
-    const data = getProviderData(provider);
-    if (data) {
-        const candidate = data.logo_url || data.image_url;
-        const safeCandidate = safeMediaUrl(candidate);
-        if (safeCandidate) return safeCandidate;
-    }
-    return "";
+function productArtwork(data) {
+    const fallback = safeMediaUrl(data?.fallback_image_url) || "/web/art/digital.svg";
+    return {src: safeMediaUrl(data?.logo_url) || safeMediaUrl(data?.image_url) || fallback, fallback};
 }
 
-function formatShortCurrency(value) {
-    const number = Number(value || 0);
-    if (number >= 1000000) return `Rp ${(number / 1000000).toLocaleString("id-ID", { maximumFractionDigits: 1 })}jt`;
-    if (number >= 1000) return `Rp ${(number / 1000).toLocaleString("id-ID", { maximumFractionDigits: 0 })}rb`;
-    return formatCurrency(number);
-}
+// Broken uploads must not leave a blank cover or trigger an infinite retry.
+document.addEventListener("error", event => {
+    const image = event.target;
+    if (!image.matches?.("img[data-product-fallback]")) return;
+    const fallback = image.dataset.productFallback;
+    delete image.dataset.productFallback;
+    if (image.getAttribute("src") !== fallback) image.src = fallback;
+    else image.hidden = true;
+}, true);
 
 function providerMatchesSearch(provider, searchTerm) {
     if (!searchTerm) return true;
@@ -1860,7 +1858,7 @@ function renderCategoryFilters(categories) {
 }
 
 function renderProviderCard(provider) {
-    const heroImage = safeMediaUrl(provider.logo_url || provider.image_url || getImageUrl(provider.name)) || safeMediaUrl(getImageUrl(provider.name));
+    const art = productArtwork(provider);
     const badgeLabel = provider.promo_badge || (Number(provider.order_count || 0) > 0 ? "Popular" : "");
     const badge = badgeLabel ? `<span class="game-badge">${escapeHtml(badgeLabel)}</span>` : "";
     const minPrice = provider.min_price !== null && provider.min_price !== undefined ? Number(provider.min_price || 0) : 0;
@@ -1869,12 +1867,11 @@ function renderProviderCard(provider) {
     return `
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="game-card" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
-                ${heroImage ? `<img width="160" height="160" loading="lazy" decoding="async" src="${escapeHtml(heroImage)}" alt="">`
-                    : `<span class="provider-initials" aria-hidden="true">${escapeHtml((provider.name || "L").split(/\s+/).slice(0, 3).map(word => word[0]).join("").toUpperCase())}</span>`}
+                <img width="480" height="240" loading="lazy" decoding="async" src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" alt="">
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
                 <div class="game-card-meta">
-                    <span>${minPrice ? `Mulai ${formatShortCurrency(minPrice)}` : `${itemCount} item`}</span>
+                    <span>${minPrice ? `Mulai ${formatCurrency(minPrice)}` : "Lihat pilihan"}</span>
                     <span>${orderCount ? `${orderCount.toLocaleString("id-ID")} order` : `${itemCount} item`}</span>
                 </div>
             </button>
@@ -1970,11 +1967,11 @@ function openGameOrder(provider) {
     lastConfirmedQuoteKey = "";
     document.getElementById("game-title").innerText = provider;
     const providerImage = document.getElementById("game-image");
-    const image = getImageUrl(provider);
-    providerImage.onerror = () => { providerImage.hidden = true; };
-    providerImage.hidden = !image;
-    if (image) providerImage.src = image;
-    else providerImage.removeAttribute("src");
+    const art = productArtwork(getProviderData(provider));
+    providerImage.hidden = false;
+    providerImage.alt = provider;
+    providerImage.dataset.productFallback = art.fallback;
+    providerImage.src = art.src;
     const gameMeta = document.getElementById("game-meta");
     if (gameMeta) {
         gameMeta.innerText = selectedProviderData?.description || "";

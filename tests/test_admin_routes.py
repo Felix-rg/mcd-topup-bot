@@ -509,6 +509,9 @@ class AdminRoutesTests(unittest.TestCase):
         self.assertIn("metrics", payload)
         self.assertIn("recent_orders", payload)
         self.assertIn("configured", payload["providers"]["tripay"])
+        self.assertFalse(payload["tripay_review"]["public_address"])
+        self.assertFalse(payload["tripay_review"]["live_endpoint"])
+        self.assertNotIn("private_key", str(payload["tripay_review"]))
 
         rejected_secret_response = self.client.put(
             "/admin/api/provider-settings",

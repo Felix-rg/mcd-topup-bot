@@ -365,19 +365,15 @@
   }
   .game-card:hover { border-color: var(--gold); transform: translateY(-4px); box-shadow: 0 8px 25px rgba(193,155,50,0.2); }
   .game-card:hover::before { opacity: 0.05; }
-  .provider-initials {
-    display:grid; place-items:center; height:120px; color:#ffe9a0; font-size:36px; font-weight:800;
-    background:linear-gradient(128deg,#17150e 14%,#423418 14% 18%,#211c11 18% 74%,#372a10 74% 88%,#17150e 88%);
-  }
   #storeNotice { margin:16px 0; font-size:14px; line-height:1.55; color:#f8d778; }
   #storeSupport { color:var(--gold); overflow-wrap:anywhere; }
   [data-needs-checkout]:disabled { opacity:0.65; cursor:not-allowed; }
-  .game-card img { width: 100%; height: 120px; object-fit: cover; display: block; }
+  .game-card img { width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; display: block; }
   .game-title {
     padding: 12px 8px; font-weight: 700; font-size: 0.85rem;
     text-transform: uppercase; color: #FFF; position: relative; z-index: 1;
   }
-  .game-card-meta {
+  .game-card-meta { flex-wrap:wrap;
     display: flex; justify-content: space-between; gap: 8px;
     padding: 0 12px 12px; color: var(--muted); font-size: 11px;
     position: relative; z-index: 1;
@@ -1919,7 +1915,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=48"></script>
+<script defer src="/web/js/topup.js?v=49"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 
 <script>

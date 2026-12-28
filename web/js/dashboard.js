@@ -5407,6 +5407,41 @@ window.submitProfile = async function(event) {
     return false;
 };
 
+function tripayReview(data) {
+    const review = data.tripay_review;
+    if (!review) return "";
+    const state = data.connection_state || {};
+    const channels = data.provider_live?.tripay_channels;
+    const event = review.last_event;
+    const account = review.live_endpoint && !review.development_key && data.providers?.tripay?.configured;
+    const callback = data.callback_url === location.origin + "/callback" && location.protocol === "https:";
+    const last = !event ? "Belum ada notifikasi" : !event.signed ? "Tanda tangan tidak valid"
+        : !event.accepted ? "Perlu diperiksa" : event.paid ? "Notifikasi lunas diterima" : "Notifikasi diterima";
+    return `<section class="api-settings-card mb-3" aria-label="Pemeriksaan Tripay">
+      <h5>Tripay · Persiapan transaksi asli</h5>
+      <p class="small">Pemeriksaan ini tidak membuat tagihan. Cek persetujuan merchant di panel Tripay.</p>
+      <div class="row g-3">
+        <div class="col-md-6"><strong>1. Akun produksi</strong>
+          <p class="small">${!review.live_endpoint ? "Server belum memakai API produksi." : review.development_key ?
+            "Kunci sandbox terdeteksi. Pisahkan dari akun produksi." : !account ? "Lengkapi akun Tripay di bawah." :
+            channels?.verified ? Number(channels.count)+" metode aktif terbaca. Ini belum menguji pembayaran." : "Metode belum terbaca. Cek akun dan izin IP."}</p>
+        </div>
+        <div class="col-md-6"><strong>2. URL callback produksi</strong>
+          ${callback ? '<input class="form-control mt-2" readonly aria-label="URL callback produksi Tripay" onclick="this.select()" value="'+escapeHtml(data.callback_url)+'">' :
+            '<p class="small">Buka dashboard di alamat HTTPS resmi toko.</p>'}
+        </div>
+        <div class="col-md-6"><strong>3. Akses checkout</strong>
+          <p class="small">${state.trial ? "Simulasi aktif." : !state.checkout || state.paused ? "Transaksi asli ditutup." : data.checks?.limited ? "Pembatasan IP aktif." : "Terbuka untuk umum."}
+          ${review.public_address ? "Pastikan akses ditolak dari jaringan lain sebelum uji terbatas." :
+            "IP publik browser tidak terbaca. Jangan pakai IP perantara untuk membatasi penguji."}</p>
+        </div>
+        <div class="col-md-6"><strong>4. Callback terakhir</strong>
+          <p class="small">${last}${event ? " · "+escapeHtml(event.time) : ""}<br>Riwayat toko bisa berasal dari akun lama. Cocokkan pesanan di Transaksi.</p>
+        </div>
+      </div>
+    </section>`;
+}
+
 function providerSetup(data) {
     const config = data.connection_state || {};
     const owner = currentAdmin?.role === "owner" && config.enabled;
@@ -5551,6 +5586,7 @@ function renderApiMonitor(data) {
             </section>
           </div>
         </details>
+        ${tripayReview(data)}
         ${providerSetup(data)}
         ${renderMetricCards(metrics)}
         ${renderProviderLive(data)}

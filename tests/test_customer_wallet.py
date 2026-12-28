@@ -662,6 +662,23 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(orders.json()["orders"], [])
         self.assertEqual(tickets.json()["tickets"], [])
 
+    def test_empty_catalog_art_uses_local_cover_without_overwriting_uploads(self):
+        from app import database
+        for brand, art in [("Free Fire", "free-fire"), ("Mobile Legends", "mobile-legends")]:
+            asyncio.run(database.db_execute(
+                """INSERT INTO products (sku, provider, name, price, active, category)
+                   VALUES (:sku, :brand, :name, 3420, 1, 'Games')""",
+                {"sku": art, "brand": brand, "name": brand + " 12 Diamond"},
+            ))
+            def image():
+                return next(p["image_url"] for p in self.client.get("/api/products").json()["products"]
+                            if p["sku"] == art)
+            self.assertEqual(image(), f"/web/art/{art}.svg")
+            from pathlib import Path
+            self.assertTrue((Path(__file__).resolve().parents[1] / image().lstrip("/")).is_file())
+            asyncio.run(database.db_execute("UPDATE products SET image_url='/custom.webp' WHERE sku=:sku", {"sku": art}))
+            self.assertEqual(image(), "/custom.webp")
+
     def test_public_product_catalog_never_exposes_cost_price(self):
         from app import database as legacy_database
 

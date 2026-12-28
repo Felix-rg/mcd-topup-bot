@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 240" width="480" height="240">
+ <defs>
+  <radialGradient id="sky"><stop stop-color="#ff7024"/><stop offset=".55" stop-color="#7d160e"/><stop offset="1" stop-color="#100f19"/></radialGradient>
+  <linearGradient id="ice" x2=".8" y2="1"><stop stop-color="white"/><stop offset=".32" stop-color="#ffe780"/><stop offset=".57" stop-color="#ff7024"/><stop offset="1" stop-color="#7d160e"/></linearGradient>
+  <g id="gem" stroke-linejoin="round">
+   <path d="M-85-20l36-43h98l36 43L0 76Z" fill="url(#ice)" stroke="#fff" stroke-width="3"/>
+   <path d="M-85-20H85L0 76Z" fill="url(#ice)"/>
+   <path d="M-49-63l18 43L0-63l31 43 18-43M-31-20L0 76 31-20" fill="#fff" opacity=".65"/>
+   <path d="M-85-20L0 76-31-20ZM31-20L0 76 85-20Z" fill="#7d160e" opacity=".48"/>
+   <path d="M-85-20H85M-31-20L0 76 31-20" stroke="white" stroke-width="2" fill="none"/>
+  </g>
+  <path id="star" d="M0-15L3-3 12 0 3 3 0 15-3 3-12 0-3-3Z" fill="white"/>
+ </defs>
+ <path fill="url(#sky)" d="M0 0h480v240H0z"/>
+ <g fill="none" stroke="#ffe780" transform="rotate(-17 240 120)">
+  <ellipse cx="240" cy="120" rx="201" ry="67" opacity=".7"/>
+  <ellipse cx="240" cy="120" rx="218" ry="72" opacity=".35"/>
+  <path d="M0 144h189M306 95h174M0 154h90M380 85h100" opacity=".5"/>
+ </g>
+ <g transform="translate(233 111) rotate(-12)">
+  <use href="#gem" transform="translate(-91 14) scale(.48) rotate(-20)"/>
+  <use href="#gem" transform="translate(100 -20) scale(.42) rotate(30)"/>
+  <use href="#gem"/>
+ </g>
+ <use href="#star" x="131" y="61"/><use href="#star" x="360" y="166"/>
+ <use href="#star" transform="translate(316 47) scale(.7)"/><use href="#star" transform="translate(175 186) scale(.6)"/>
+</svg>

@@ -3556,6 +3556,14 @@ async def get_public_products():
     grouped_categories = []
     for category_name in sorted(categories.keys()):
         provider_map = categories[category_name]["providers"]
+        for brand, group in provider_map.items():
+            art = {"free fire": "free-fire", "mobile legends": "mobile-legends"}.get(brand.casefold(), "digital")
+            group["fallback_image_url"] = f"/web/art/{art}.svg"
+            if not group["image_url"] and not group["logo_url"]:
+                group["image_url"] = group["fallback_image_url"]
+            for item in group["items"]:
+                if not item["image_url"] and not item["logo_url"]:
+                    item["image_url"] = group["image_url"] or group["logo_url"]
         grouped_categories.append(
             {
                 "name": category_name,
