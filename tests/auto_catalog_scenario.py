@@ -282,6 +282,48 @@ async def run():
             await change("approve_new", key=feeds_key(await overview(), "mc10"))
             game, = await public()
             assert game["category"] == "Games" and game["provider"] == "Magic Chess: Go Go"
+            import io
+            import tempfile
+            from pathlib import Path
+            from PIL import Image
+            from app.services import media, provider_media
+            with tempfile.TemporaryDirectory() as directory, patch.object(media, "UPLOAD_ROOT", Path(directory)):
+                endpoint = "/admin/api/provider-media"
+                assert (await client.get(endpoint)).status_code == 401
+                async def game_media():
+                    listing = (await client.get(endpoint, headers=owner)).json()["items"]
+                    return next(v for v in listing if v["name"] == "Magic Chess: Go Go")
+                key = (await game_media())["id"]
+                async def edit(action, raw=None):
+                    return await client.post(endpoint+"/"+key, headers=owner, data={"action":action},
+                        files={"file":("cover.png",raw,"image/png")} if raw else None)
+                buf = io.BytesIO()
+                Image.new("RGB", (200,300), "green").save(buf, "PNG")
+                assert (await edit("upload", b"invalid")).status_code == 400
+                assert (await edit("upload", buf.getvalue())).status_code == 200
+                saved = await game_media()
+                assert saved["locked"] and saved["url"].endswith(".webp")
+                with Image.open(Path(directory)/"products"/Path(saved["url"]).name) as cover:
+                    assert cover.size == (960,480)
+                assert (await public())[0]["image_url"] == saved["url"]
+                await schedule(row("mc10", 2500, brand="MAGIC CHESS GO GO", product_name="Magic Chess 10 Diamond"),
+                               row("mc20", 4800, brand="MCGG", product_name="MCGG 20 Diamond"))
+                await change("approve_new", key=feeds_key(await overview(), "mc20"))
+                assert [g["image_url"] for g in await public()] == [saved["url"]]*2
+                assert (await edit("reset")).status_code == 409
+                assert (await edit("unlock")).status_code == 200
+                assert (await edit("reset")).status_code == 200
+                option = dict(name="Magic Chess: Go Go", code="co123")
+                with patch.object(provider_media, "search", AsyncMock(return_value=[option,option])) as lookup, \
+                     patch.object(provider_media, "download", AsyncMock(return_value=buf.getvalue())):
+                    assert (await edit("auto")).json()["result"] == "review"
+                    lookup.return_value = [option]
+                    assert (await edit("auto")).json()["result"] == "saved"
+                    assert (await edit("auto")).json()["result"] == "skipped"
+                    assert (await public())[0]["media_source"] == "IGDB"
+                    (Path(directory)/"products"/Path((await game_media())["url"]).name).unlink()
+                    assert (await game_media())["broken"]
+                    assert (await public())[0]["image_url"].startswith("/web/art/")
             # Data and airtime share a carrier but never a storefront SKU.
             await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
                                                       {"category":"Data","brands":["Telkomsel"]}]})

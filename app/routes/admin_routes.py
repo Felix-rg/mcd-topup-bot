@@ -16,6 +16,7 @@ from fastapi import APIRouter, Request, Body, Depends, File, Form, Header, HTTPE
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from app.services import provider_media
 from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.engine import (
@@ -2632,7 +2633,7 @@ async def delete_admin_account(
 
 @router.get("/api/site-settings")
 async def get_site_settings(_: Dict[str, Any] = Depends(_require_permission("settings:manage"))) -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%' AND key NOT LIKE 'cover:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
@@ -2694,6 +2695,25 @@ async def edit_information(
         raise HTTPException(status_code=422, detail="Isi halaman tidak boleh kosong.")
     await save_site_values({"info:" + slug: payload.body}, admin)
     return (await read_information())[slug]
+
+
+@router.get("/api/provider-media")
+async def list_media(_: dict = Depends(_require_permission("products:manage"))):
+    return dict(items=await provider_media.inventory(), igdb=provider_media.enabled())
+
+
+@router.post("/api/provider-media/{key}")
+async def edit_media(key: str, action: str = Form(...), query: str = Form("", max_length=100),
+                     code: str = Form("", max_length=80), file: Optional[UploadFile] = File(None),
+                     admin: dict = Depends(_require_permission("products:manage"))):
+    item = next((v for v in await provider_media.inventory() if v["id"] == key), None)
+    if not item:
+        raise HTTPException(404, "Provider tidak ditemukan. Muat ulang.")
+    if action == "search" and item["category"] == "Games":
+        return dict(options=await provider_media.search(query))
+    content = await file.read(MAX_BYTES+1) if file else None
+    result = await provider_media.save(item, admin["username"], action, query=query, code=code, content=content)
+    return dict(result=result)
 
 
 @router.post("/upload-image")

@@ -1,0 +1,28 @@
+#media_container{color:#f5f1e9;overflow-wrap:anywhere}
+#media_container :is(.pm-top,.pm-actions,.pm-tools){display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#media_container .pm-top{justify-content:space-between;background:linear-gradient(110deg,#2c2417,#151514);border:1px solid #53452b;border-radius:16px;padding:20px}
+#media_container .pm-top div{flex:1 1 300px}
+#media_container strong{font-size:1.15rem;color:#ffdb88}
+#media_container :is(p,small){color:#c6c2b9;font-size:.88rem;margin:6px 0 0}
+#media_container :is(input,button,select){border-radius:10px;background:#1a1a19;color:inherit;border:1px solid #46433b;font:inherit;font-size:.91rem;padding:10px 14px;max-width:100%;min-width:0}
+#media_container button:hover{border-color:#f7cc72}
+#media_container .pm-gold{background:#f4c765;color:#221702;font-weight:650}
+#media_container button:disabled{opacity:.45}
+#media_container .pm-tools{margin:18px 0 10px}
+#pm-q{flex:1 1 230px}
+#pm-note{font-size:.875rem;color:#eec981;margin-bottom:18px}
+#pm-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,265px),1fr));gap:16px;align-items:start}
+#pm-grid article{border-radius:16px;overflow:hidden;background:#161615;border:1px solid #38352f}
+#pm-grid .pm-art{background:radial-gradient(ellipse at bottom,#332918,#100f0e);position:relative;display:grid;place-items:center;aspect-ratio:2}
+#pm-grid .pm-art i{color:#957849;font-size:2.2rem}
+#pm-grid .pm-art img{width:100%;aspect-ratio:2;object-fit:cover}
+#pm-grid .pm-art span{position:absolute;top:10px;left:10px;border-radius:20px;background:#080807de;padding:4px 11px;font-size:.78rem;color:#ffe49b}
+#pm-grid .pm-body{padding:16px}
+#pm-grid h3{font-size:1.08rem;margin:0 0 4px}
+#pm-grid .pm-actions{margin-top:16px;gap:6px}
+#pm-grid button{font-size:.86rem;padding:9px 12px}
+#pm-grid [data-picker]:not(:empty){display:flex;flex-wrap:wrap;gap:6px;margin-top:14px}
+#pm-grid [data-picker] input{flex:1}
+#pm-grid [data-results]{flex:1 0 100%;display:grid;gap:6px;max-height:290px;overflow:auto}
+#pm-grid [data-results] button{display:flex;align-items:center;gap:12px;text-align:left}
+#pm-grid [data-results] img{width:42px}

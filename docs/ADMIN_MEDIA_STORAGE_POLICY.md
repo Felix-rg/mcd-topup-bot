@@ -64,3 +64,19 @@ Saat restore, pulihkan database dan media dari snapshot yang sama, lalu sampling
 - Rencanakan migrasi media legacy ke durable/object storage setelah staging stabil.
 - Tetapkan retensi, proses penghapusan terotorisasi, dan monitoring kapasitas storage.
 - Pastikan strategi backup/restore diuji di staging sebelum produksi.
+
+## Sampul provider
+
+Buka **Produk → Media Provider**. Satu gambar berlaku untuk semua nominal dengan kategori dan nama provider yang sama. Admin dengan izin kelola produk dapat mengunggah JPG, PNG atau WebP statis hingga 5 MB dan 16 megapiksel. Hasilnya WebP 960 × 480 di volume media. Gambar yang dipilih admin terkunci sampai admin membuka kunci. Pulihkan mengembalikan gambar per produk atau gambar bawaan. Cadangkan database dan volume media bersama.
+
+### Pencarian game opsional
+
+Pastikan persetujuan penggunaan komersial dan penyimpanan gambar mencakup toko ini sesuai [ketentuan IGDB](https://www.igdb.com/api). Setelah mendapat akses, gunakan kredensial aplikasi Twitch di server melalui `.env.store`. Jangan masukkan kredensial ke Git atau JavaScript.
+
+```dotenv
+IGDB_MEDIA_ENABLED=true
+IGDB_CLIENT_ID=
+IGDB_CLIENT_SECRET=
+```
+
+Jalankan `docker compose --env-file .env.vps up -d --force-recreate --no-deps --wait app`. Tanpa ketiga nilai tersebut, upload manual tetap berfungsi. Jika aktif, server mencari sampul game aktif yang kosong setiap 90 detik. Pencarian mengirim judul ke IGDB. Hasil yang ambigu tidak otomatis disimpan dan dicoba lagi setelah 24 jam. Gunakan **Isi sampul game kosong** untuk memeriksa sekarang dan **Cari IGDB** untuk memilih sendiri. Kategori lain menggunakan unggahan manual. Matikan pencarian dengan mengatur `IGDB_MEDIA_ENABLED=false` dan membuat ulang container aplikasi.

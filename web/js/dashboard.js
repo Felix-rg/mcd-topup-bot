@@ -598,7 +598,7 @@ function ensurePermission(permission) {
 
 function setActiveMenu(menuId) {
     byId("stats_cards")?.classList.toggle("workspace-hidden", menuId !== "nav-orders");
-    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos","nav-reports","nav-care"].includes(menuId));
+    document.querySelector(".admin-search-row")?.classList.toggle("workspace-hidden", ["nav-settings","nav-promos","nav-reports","nav-care","nav-media"].includes(menuId));
     document.querySelectorAll(".sidebar .nav-link, .offcanvas .nav-link").forEach((el) => {
         el.classList.remove("active");
     });
@@ -618,6 +618,7 @@ function hideWorkspace() {
         "careAdmin",
         "order_container",
         "product_container",
+        "media_container",
         "catalog_container",
         "promo_container",
         "admin_container",

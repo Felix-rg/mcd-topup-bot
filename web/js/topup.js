@@ -1516,6 +1516,8 @@ async function loadProducts() {
                 providerIndex[key] ??= provider;
             }
         }
+        const credit = document.getElementById("media-credit");
+        if (credit) credit.hidden = !products.some(p=>p.media_source==="IGDB");
         renderGameList();
     } catch (e) {
         console.error("Error load products:", e);

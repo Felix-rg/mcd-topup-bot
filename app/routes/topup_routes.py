@@ -3031,7 +3031,7 @@ async def public_site_settings(request: Request) -> Dict[str, Any]:
 
 
 async def get_public_site_settings() -> Dict[str, Any]:
-    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%'")
+    rows = await db_query("SELECT key, value FROM site_settings WHERE key NOT LIKE 'info:%' AND key NOT LIKE 'cover:%'")
     settings_map = {row[0]: row[1] for row in rows}
     return {
         "site_name": settings_map.get("site_name") or settings.app_name,
@@ -3415,6 +3415,8 @@ async def render_public_page(slug: str) -> HTMLResponse:
 
 @router.get("/api/products")
 async def get_public_products():
+    from app.services import provider_media
+    covers = await provider_media.stored()
     rows = await db_query(
         """
         SELECT
@@ -3573,6 +3575,10 @@ async def get_public_products():
     for category_name in sorted(categories.keys()):
         provider_map = categories[category_name]["providers"]
         for brand, group in provider_map.items():
+            cover = covers.get(provider_media.identity(category_name, brand), {})
+            if cover and provider_media.available(cover["url"]):
+                for entry in [group, *group["items"]]:
+                    entry.update(logo_url="", image_url=cover["url"], media_source=cover["source"])
             art = {"free fire": "free-fire", "mobile legends": "mobile-legends"}.get(brand.casefold(), "digital")
             group["fallback_image_url"] = f"/web/art/{art}.svg"
             if not group["image_url"] and not group["logo_url"]:

@@ -14,6 +14,7 @@
     <link rel="stylesheet" href="/web/css/finance.css?v=1">
 <link rel="stylesheet" href="/web/css/lixafa.css?v=1">
 <link rel="stylesheet" href="/web/css/care.css?v=2">
+<link rel="stylesheet" href="/web/css/provider-media.css?v=1">
 </head>
 <body class="admin-body">
     <nav class="navbar navbar-dark admin-topbar d-md-none sticky-top">
@@ -47,6 +48,7 @@
                     <a class="nav-link" data-permission="care:manage" id="nav-care" onclick="loadCare()"><i class="bi bi-chat-dots me-2"></i> LIXAFA Care <span data-care-count></span></a>
                     <a class="nav-link" data-permission="finance:view" onclick="loadReports()" id="nav-reports"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                     <a class="nav-link" data-permission="products:manage" onclick="loadProducts()" id="nav-products"><i class="bi bi-box-seam me-2"></i> Produk</a>
+                    <a class="nav-link" data-permission="products:manage" onclick="loadProviderMedia()" id="nav-media"><i class="bi bi-images me-2"></i> Media Provider</a>
                     <a class="nav-link" data-permission="catalog:preview" onclick="loadCatalog()" id="nav-catalog"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
                     <a class="nav-link" data-permission="promos:manage" onclick="loadPromos()" id="nav-promos"><i class="bi bi-badge-ad me-2"></i> Promo</a>
                     <a class="nav-link" data-permission="customers:manage" onclick="loadCustomers()" id="nav-customers"><i class="bi bi-person-lines-fill me-2"></i> Customer</a>
@@ -77,6 +79,7 @@
                         <a class="nav-link text-white mb-2" data-permission="care:manage" onclick="loadCare()" data-bs-dismiss="offcanvas"><i class="bi bi-chat-dots me-2"></i> LIXAFA Care <span data-care-count></span></a>
                         <a class="nav-link text-white mb-2" data-permission="finance:view" onclick="loadReports()" data-bs-dismiss="offcanvas"><i class="bi bi-bar-chart-line me-2"></i> Laporan</a>
                         <a class="nav-link text-white mb-2" data-permission="products:manage" onclick="loadProducts()" data-bs-dismiss="offcanvas"><i class="bi bi-box-seam me-2"></i> Produk</a>
+                        <a class="nav-link text-white mb-2" data-permission="products:manage" onclick="loadProviderMedia()" data-bs-dismiss="offcanvas"><i class="bi bi-images me-2"></i> Media Provider</a>
                         <a class="nav-link text-white mb-2" data-permission="catalog:preview" onclick="loadCatalog()" data-bs-dismiss="offcanvas"><i class="bi bi-diagram-2 me-2"></i> Katalog Digiflazz</a>
                         <a class="nav-link text-white mb-2" data-permission="promos:manage" onclick="loadPromos()" data-bs-dismiss="offcanvas"><i class="bi bi-badge-ad me-2"></i> Promo</a>
                         <a class="nav-link text-white mb-2" data-permission="customers:manage" onclick="loadCustomers()" data-bs-dismiss="offcanvas"><i class="bi bi-person-lines-fill me-2"></i> Customer</a>
@@ -155,6 +158,7 @@
                 <div id="product_actions" style="display:none">
                     <div class="px-toolbar">
                         <button id="px-source" onclick="loadCatalog()">Kelola Digiflazz</button>
+                        <button onclick="loadProviderMedia()">Media Provider</button>
                         <button onclick="showAddProductModal()">+ Produk manual</button>
                         <button data-permission="finance:view" onclick="loadReports(true)">Atur harga di Finance</button>
                     </div>
@@ -207,6 +211,7 @@
                 <div id="product_container" style="display: none;">
                     </div>
 
+                <section id="media_container" style="display:none"></section>
                 <div id="catalog_container" style="display: none;">
                     <section class="catalog-workspace catalog-loading-panel p-4" aria-label="Ruang kerja katalog">
                         <div class="text-center p-4 catalog-meta">Memuat status catalog provider...</div>
@@ -1093,7 +1098,8 @@
     <script src="/web/js/finance.js?v=8"></script>
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
-    <script src="/web/js/dashboard.js?v=categories2"></script>
+    <script src="/web/js/dashboard.js?v=media1"></script>
     <script defer src="/web/js/care.js?v=3"></script>
+<script src="/web/js/provider-media.js?v=1"></script>
 </body>
 </html>
