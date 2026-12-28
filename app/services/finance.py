@@ -75,7 +75,7 @@ class Rule(Model):
 
 class Policy(Model):
     pricing_rate: Name = "Tripay"
-    auto_categories: list[Literal["Games", "Pulsa"]] = Field(default_factory=list, max_length=2)
+    auto_categories: list[Literal["Games", "Pulsa", "Data"]] = Field(default_factory=list, max_length=3)
     guard: bool = False
     publish: bool = False
     volume: int = Field(default=1000, ge=1, le=10**8)

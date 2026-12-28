@@ -14,7 +14,8 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
 
     function rulePanel(category) {
         const rule = data.policy.rules.find(r => r.category === category);
-        return `<fieldset data-category="${category}"><legend><label><input name="${category}" type="checkbox" ${rule ? "checked" : ""}> ${category}</label></legend>
+        return `<fieldset data-category="${category}"><legend><label><input name="${category}" type="checkbox" ${rule ? "checked" : ""}> ${category==="Data"?"Paket Data":esc(category)}</label></legend>
+            ${category==="Data"?"<p>Hanya isi ulang langsung. Periksa tiap paket baru sebelum tayang.</p>":""}
             <div class="ca-tags">${data.brands[category].map(brand => `<label>
                 <input type="checkbox" name="${category}-brands" value="${esc(brand)}"
                     ${!rule?.brands.length || rule.brands.includes(brand) ? "checked" : ""}> ${esc(brand)}</label>`).join("")}</div>
@@ -29,7 +30,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     function exclusions(s) {
         const reasons=Object.entries(s.exclusions || {});
         if (!s.excluded) return "";
-        const help = reason => reason.includes("kategori") ? "Katalog otomatis mendukung Games dan Pulsa. Paket data dan TV tidak termasuk." :
+        const help = reason => reason.includes("belum didukung") ? "Belum dapat dijual otomatis. Tidak perlu mengganti pemasok." : reason.includes("Kategori") ? "Periksa pilihan di Atur kategori dan pemasok." :
           reason.includes("buyer") ? "Periksa status produk di akun buyer." :
           reason.includes("pemasok") ? "Cek status di Digiflazz atau pilih pemasok lain." :
           reason.includes("gangguan") ? "Tunggu jam gangguan berakhir." :
@@ -55,7 +56,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         return `<details class="ca-config"><summary>Atur kategori dan pemasok</summary>
             <form id="ca-rules">
 
-                <div class="ca-groups">${["Games","Pulsa"].map(rulePanel).join("")}</div>
+                <div class="ca-groups">${Object.keys(data.brands).map(rulePanel).join("")}</div>
                 <div class="ca-fields">
                     ${field("interval_minutes","Interval (menit)",p.interval_minutes,5,720)}
                     ${field("min_success","Sukses min. (%)",p.min_success,0,100)}
@@ -76,7 +77,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
         const controls = owner ? [
             item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
-            item.separate ? btn("separate","Jual terpisah") : "",
+            item.separate ? btn("separate",item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
             item.previous ? btn("approve_price","Setujui perubahan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
             item.status !== "blocked" ? btn("block","Blokir penawaran") : "",
@@ -142,6 +143,10 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
         ${exclusions(s)}
+        ${s.unmapped_total ? `<details class="ca-why"><summary>Belum didukung · ${Number(s.unmapped_total)} penawaran</summary>
+          <p>Diambil dari Digiflazz, belum bisa dijual otomatis. Maksimal 100 kelompok terbanyak.</p>
+          ${s.unmapped.map((v,i)=>`<button type="button" data-action="inspect-brand" data-row="${i}">${esc(v.category)} · ${esc(v.brand)} (${Number(v.count)})</button>`).join(" ")}
+        </details>` : ""}
         <div class="ca-guide">
             <strong>${!data.available ? "Akses harga belum aktif" : data.busy ? "Mengambil penawaran…" : !data.source_at || data.stale ? "Ambil harga terbaru untuk mulai" :
                 !s.selected && s.pending ? "Setujui produk atau aktifkan publikasi otomatis" :
@@ -177,7 +182,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
 
     function readPolicy(form) {
         const f = new FormData(form);
-        const rules = ["Games","Pulsa"].filter(c => f.has(c)).map(category => {
+        const rules = Object.keys(data.brands).filter(c => f.has(c)).map(category => {
             const brands = f.getAll(category+"-brands");
             if (!brands.length) throw new Error("Pilih merek untuk kategori "+category+".");
             return {...data.policy.rules.find(r=>r.category===category),category,brands};
@@ -265,6 +270,12 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             if (action !== "reload") root.querySelector("#ca-filter").scrollIntoView({block:"start"});
             return;
         }
+        if (action === "inspect-brand") {
+            q = data.summary.unmapped[button.dataset.row].brand.slice(0,150);
+            page = 1; status = "excluded";
+            void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
+            return;
+        }
         if (action === "pending" || action === "excluded") {
             q = ""; page = 1; status = action;
             void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
@@ -283,7 +294,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             sales_on:"Tayangkan "+data.summary.selected+" produk terpilih yang valid?"+(data.sync_enabled ? "" : " Sinkronisasi mati, harga harus diperbarui manual."),
             sales_off:"Sembunyikan semua produk Digiflazz? Pesanan yang belum terkirim bisa tertahan. Sinkronisasi dan produk manual tidak berubah.",
             approve_new:"Setujui "+item?.name+" dengan harga saat ini "+rupiah(item?.price)+"? Jika penjualan aktif, produk bisa langsung tayang. Harga dan pemasok bisa berubah mengikuti aturan.",
-            separate:"Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
+            separate:item?.category==="Data" ? "Terbitkan sesuai aturan toko? "+item.name+" · "+(item.raw.desc||"Tanpa deskripsi")+". Pastikan paket dikirim langsung ke nomor HP, kuota, wilayah dan masa aktif sesuai." : "Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
             block:"Keluarkan SKU "+item?.sku+" dari pilihan pemasok?",
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",
             approve_price:"Setujui perubahan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",

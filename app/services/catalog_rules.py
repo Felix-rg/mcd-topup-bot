@@ -13,7 +13,7 @@ from app.services.catalog_normalizer import normalize_digiflazz_prepaid_row, Rej
 
 WIB = timezone(timedelta(hours=7))
 PREFIX = "lx-auto-"
-CATEGORY = {"game": "Games", "games": "Games", "pulsa": "Pulsa"}
+CATEGORY = {"game": "Games", "games": "Games", "pulsa": "Pulsa", "data": "Data", "paket data": "Data"}
 # Only known top-up units may be grouped. A matching price is never a mapping key.
 BRANDS = {
     "mobile legends": ("Games", "Mobile Legends", "Diamond"),
@@ -32,7 +32,7 @@ def clean(value):
 
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
-    category: Literal["Games", "Pulsa"]
+    category: Literal["Games", "Pulsa", "Data"]
     brands: list[str] = Field(default_factory=list, max_length=50)
     percent: float = Field(default=5, ge=0, le=500)
     minimum: int = Field(default=1500, ge=1, le=10_000_000)
@@ -48,7 +48,7 @@ class Rule(BaseModel):
         result = []
         for name in values:
             brand = BRANDS.get(clean(name))
-            if not brand or brand[0] != info.data.get("category"):
+            if not brand or brand[0] != ("Pulsa" if info.data.get("category") == "Data" else info.data.get("category")):
                 raise ValueError("Merek belum didukung untuk kategori ini")
             if brand[1] not in result:
                 result.append(brand[1])
@@ -58,7 +58,7 @@ class Rule(BaseModel):
 class Policy(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     rules: list[Rule] = Field(default_factory=lambda: [Rule(category="Games"), Rule(category="Pulsa")],
-                              min_length=1, max_length=2)
+                              min_length=1, max_length=3)
     blocked: list[str] = Field(default_factory=list, max_length=250)
     preferred: list[str] = Field(default_factory=list, max_length=250)
     interval_minutes: int = Field(default=15, ge=5, le=720)
@@ -178,12 +178,17 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         sku, seller = clean(item["sku"]), clean(item["seller"])
         category = CATEGORY.get(clean(raw.get("category")))
         brand = BRANDS.get(clean(raw.get("brand")))
+        if category == "Data" and brand and brand[0] == "Pulsa":
+            brand = ("Data", brand[1], "Paket")
         rule = rules.get(category)
         decision = decisions.get(item["key"], {})
         if item["reason"]:
             continue
-        if not rule or not brand or category != brand[0] or (rule.brands and brand[1] not in rule.brands):
-            item["reason"] = "Di luar kategori atau merek pilihan"
+        if not category or not brand or category != brand[0]:
+            item.update(reason="Kategori atau merek belum didukung", unsupported=True)
+            continue
+        if not rule or (rule.brands and brand[1] not in rule.brands):
+            item["reason"] = "Kategori atau merek belum dipilih"
             continue
         item.update(category=category, brand=brand[1])
         if sku in manual:
@@ -217,16 +222,25 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             item["reason"] = "Gangguan berulang dalam 30 menit terakhir"
             continue
         product_type = clean(raw.get("type"))
-        n = exact_unit(item["name"], brand[1], brand[2])
+        # Quota alone never identifies validity, region or package restrictions.
+        if category == "Data" and (not item["name"] or re.search(
+                r"\b(voucher|kode|fisik|pascabayar)\b",
+                clean(f'{item["name"]} {product_type} {raw.get("desc")}')
+        )):
+            item["reason"] = "Paket ini bukan isi ulang data langsung"
+            continue
+        n = None if category == "Data" else exact_unit(item["name"], brand[1], brand[2])
         desc = clean(raw.get("desc"))
         # This exact buyer instruction describes the destination, not a different bundle.
         if brand[1] == "Mobile Legends" and desc == "no pelanggan = gabungan antara user_id dan zone_id":
             desc = ""
-        if desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
+        if n and desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
             n = None
         if not n or product_type not in {"umum", "reguler", "regular", "normal", "general", "prepaid"}:
             if decision.get("action") != "separate":
-                item.update(status="review", reason="Periksa nominal, varian dan deskripsi", separate=True)
+                reason = ("Pastikan isi ulang langsung, kuota, wilayah dan masa aktif"
+                          if category == "Data" else "Periksa nominal, varian dan deskripsi")
+                item.update(status="review", reason=reason, separate=True)
                 continue
             # Manual confirmation is tied to the full variant and seller, never an equivalent-by-price guess.
             group, title = ["single", item["key"]], item["name"]

@@ -135,7 +135,7 @@ window.financeLab = function (root, owner, openPricing=false) {
       <fieldset><legend>5 · Diskon dan penerapan</legend>
                   <label class="col-sm-6">Kategori harga otomatis<select name="scope" class="form-select">
               <option value="">Semua kategori Digiflazz</option>
-              ${["Games","Pulsa"].map(c => `<option ${p.auto_categories.length === 1 && p.auto_categories[0] === c ? "selected" : ""}>${c}</option>`).join("")}
+              ${["Games","Pulsa","Data"].map(c => `<option ${p.auto_categories.length === 1 && p.auto_categories[0] === c ? "selected" : ""}>${c}</option>`).join("")}
             </select></label>
             ${field("budget", "Batas diskon bulanan Rp (0 = tanpa batas)", p.budget)}
             ${field("max_change", "Batas perubahan harga (%)", p.max_change)}

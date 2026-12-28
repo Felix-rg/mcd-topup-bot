@@ -88,7 +88,7 @@ async def overview(status="", q="", page=1):
             source_at=_iso(state["source_at"]), next_fetch=_iso(state["next_fetch"]),
             busy=bool(state["fetch_id"] and stamp(state["lease_until"]) > now_utc()),
             error=state["last_error"], published=published if available() else 0, total=total, page=page,
-            brands={k: sorted({b for cat, b, _ in BRANDS.values() if cat == k}) for k in ("Games", "Pulsa")},
+            brands={k: sorted({b for cat, b, _ in BRANDS.values() if cat == ("Pulsa" if k == "Data" else k)}) for k in ("Games", "Pulsa", "Data")},
             items=[json.loads(row[0]) for row in rows],
         )
 
@@ -187,6 +187,10 @@ def _compute(rows, policy, now, decisions, old, manual, metrics, allowed, pricin
             choices.pop(sku).update(status="pending", reason="Menunggu persetujuan produk baru")
     counts = dict(Counter(i["status"] for i in items))
     counts["total"] = len(items)
+    waiting = Counter((i.get("category") or "Tanpa kategori", i.get("brand") or "Tanpa merek")
+                      for i in items if i.get("unsupported"))
+    counts["unmapped"] = [dict(category=c, brand=b, count=n) for (c, b), n in waiting.most_common(100)]
+    counts["unmapped_total"] = sum(waiting.values())
     counts["exclusions"] = dict(Counter(i["reason"] for i in items if i["status"] == "excluded"))
     counts["switched"] = sum(k in old and old[k]["source_sku"] != v["sku"] for k, v in choices.items())
     counts["repriced"] = sum(k in old and old[k]["price"] != v["price"] for k, v in choices.items())

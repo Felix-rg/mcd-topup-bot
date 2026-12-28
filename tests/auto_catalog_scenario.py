@@ -273,6 +273,18 @@ async def run():
             await schedule(row("I", 17500))
             assert not await public()
             assert (await overview())["summary"]["review"] == 1
+            # Data and airtime share a carrier but never a storefront SKU.
+            await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
+                                                      {"category":"Data","brands":["Telkomsel"]}]})
+            await schedule(row("net", 12000, category="Data", brand="Telkomsel", product_name="Internet 2GB"),
+                           row("stream", 10000, category="Voucher", brand="Vidio", product_name="Vidio 1 Bulan"))
+            discovery = await overview()
+            assert discovery["summary"]["unmapped"] == [{"category":"Voucher","brand":"Vidio","count":1}]
+            assert not await public()
+            await change("separate", key=feeds_key(discovery, "net"))
+            assert not await public()
+            await change("approve_new", key=feeds_key(await overview(), "net"))
+            assert [p["category"] for p in await public()] == ["Data"]
             await change("pause")
             assert not await visible_admin_skus()
             assert not await public()

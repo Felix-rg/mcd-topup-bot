@@ -1262,7 +1262,7 @@ function bindStorefrontInteractions() {
         const button = event.target.closest("[data-provider-name]");
         if (!button || !gameList.contains(button)) return;
         const providerName = button.dataset.providerName || "";
-        if (providerName) openGameOrder(providerName);
+        if (providerName) openGameOrder(providerName, button.dataset.productCategory);
     });
 
     const nominalGrid = document.getElementById("nominal-grid");
@@ -1507,35 +1507,14 @@ async function loadProducts() {
             products = Array.isArray(data.products) ? data.products : [];
             productCategories = Array.isArray(data.categories) ? data.categories : [];
         }
-        providerIndex = {};
-        if (productCategories.length > 0) {
-            productCategories.forEach(category => {
-                (category.providers || []).forEach(provider => {
-                    providerIndex[(provider.name || "").toLowerCase()] = provider;
-                });
-            });
-        } else {
-            const grouped = {};
-            products.forEach(product => {
-                const providerName = product.provider || "Lainnya";
-                if (!grouped[providerName]) {
-                    grouped[providerName] = {
-                        name: providerName,
-                        logo_url: product.logo_url || "",
-                        image_url: product.image_url || "",
-                        description: product.description || "",
-                        promo_title: product.promo_title || "",
-                        promo_text: product.promo_text || "",
-                        promo_badge: product.promo_badge || "",
-                        promo_url: product.promo_url || "",
-                        items: [],
-                    };
-                }
-                grouped[providerName].items.push(product);
-            });
-            Object.values(grouped).forEach(provider => {
-                providerIndex[provider.name.toLowerCase()] = provider;
-            });
+        if (!productCategories.length) productCategories = groupFlatCatalog(products);
+        providerIndex = Object.create(null);
+        for (const category of productCategories) {
+            for (const provider of category.providers || []) {
+                provider.category = category.name;
+                const key = (provider.name || "").toLowerCase();
+                providerIndex[key] ??= provider;
+            }
         }
         renderGameList();
     } catch (e) {
@@ -1851,7 +1830,7 @@ function renderCategoryFilters(categories) {
         ...categories.map((category) => {
             const categoryName = category.name || "";
             return `<button type="button" class="category-filter-btn ${activeCategoryFilter === categoryName ? "active" : ""}"
-                data-category="${escapeHtml(categoryName)}" aria-pressed="${activeCategoryFilter === categoryName ? "true" : "false"}">${escapeHtml(categoryName || "Kategori")}</button>`;
+                data-category="${escapeHtml(categoryName)}" aria-pressed="${activeCategoryFilter === categoryName ? "true" : "false"}">${escapeHtml(categoryName === "Data" ? "Paket Data" : categoryName || "Kategori")}</button>`;
         })
     ];
     container.innerHTML = buttons.join("");
@@ -1866,7 +1845,7 @@ function renderProviderCard(provider) {
     const itemCount = Number(provider.product_count || (provider.items || []).length || 0);
     return `
         <div class="col-6 col-md-4 col-lg-3">
-            <button type="button" class="game-card" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
+            <button type="button" class="game-card" data-product-category="${escapeHtml(provider.category || "")}" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
                 <img width="480" height="240" loading="lazy" decoding="async" src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" alt="">
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
@@ -1899,7 +1878,7 @@ function renderGameList() {
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <div>
                             <div class="text-uppercase small text-muted fw-bold">Kategori</div>
-                            <h5 class="mb-0 text-white">${escapeHtml(category.name || "Kategori")}</h5>
+                            <h5 class="mb-0 text-white">${escapeHtml(category.name === "Data" ? "Paket Data" : category.name || "Kategori")}</h5>
                         </div>
                         <span class="badge rounded-pill text-bg-dark border border-warning-subtle">${providers.length} provider</span>
                     </div>
@@ -1915,48 +1894,44 @@ function renderGameList() {
     }
 
     renderCategoryFilters([]);
-    const providerMap = {};
-    products.forEach((product) => {
-        const providerName = product.provider || "Lainnya";
-        if (!providerMap[providerName]) {
-            providerMap[providerName] = {
-                name: providerName,
-                logo_url: product.logo_url || "",
-                image_url: product.image_url || "",
-                description: product.description || "",
-                promo_badge: product.promo_badge || "",
-                product_count: 0,
-                order_count: 0,
-                min_price: null,
-                items: []
-            };
-        }
-        providerMap[providerName].product_count += 1;
-        providerMap[providerName].order_count += Number(product.order_count || 0);
-        providerMap[providerName].min_price = providerMap[providerName].min_price === null
-            ? Number(product.price || 0)
-            : Math.min(providerMap[providerName].min_price, Number(product.price || 0));
-        providerMap[providerName].items.push(product);
-    });
-    const providers = Object.values(providerMap).filter((provider) => providerMatchesSearch(provider, searchTerm));
-    if (!providers.length) {
-        container.innerHTML = products.length
-            ? '<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci lain.</div>'
-            : '<div class="empty-storefront">Katalog sedang disiapkan. Belum ada produk yang bisa dibeli.</div>';
-        return;
-    }
-    container.innerHTML = `
-        <div class="game-category-block">
-            <div class="row g-3">
-                ${providers.map(renderProviderCard).join("")}
-            </div>
-        </div>`;
+    container.innerHTML = '<div class="empty-storefront">Belum ada produk yang bisa dibeli.</div>';
 }
 
-function openGameOrder(provider) {
+function groupFlatCatalog(items) {
+    const groups = new Map();
+    for (const product of items) {
+        const category = product.category || "Lainnya";
+        const name = product.provider || "Lainnya";
+        if (!groups.has(category)) groups.set(category, new Map());
+        const brands = groups.get(category);
+        if (!brands.has(name)) brands.set(name, {
+            name, image_url:product.image_url, logo_url:product.logo_url, description:product.description,
+            promo_badge:product.promo_badge, promo_title:product.promo_title, promo_text:product.promo_text,
+            promo_url:product.promo_url, items:[], order_count:0, min_price:null
+        });
+        const provider = brands.get(name);
+        provider.items.push(product);
+        provider.order_count += Number(product.order_count || 0);
+        provider.min_price = Math.min(provider.min_price ?? Infinity, Number(product.price || 0));
+    }
+    return Array.from(groups, ([name, brands]) => ({name, providers:[...brands.values()]}));
+}
+
+function openGameOrder(provider, category) {
+    if (!category && productCategories.filter(c => c.providers?.some(p =>
+        p.name.toLowerCase() === provider.toLowerCase())).length > 1) {
+        const search = document.getElementById("productSearchInput");
+        if (search) search.value = provider;
+        setCategoryFilter("ALL");
+        scrollToSection("produk-section");
+        return;
+    }
     invalidatePaymentQuote();
     selectedProvider = provider;
-    selectedProviderData = getProviderData(provider);
+    selectedProviderData = category
+        ? productCategories.find(c => c.name === category)?.providers.find(p => p.name === provider)
+        : getProviderData(provider);
+    if (category && !selectedProviderData) return;
     selectedSku = null;
     selectedItemName = null;
     selectedPrice = null;
@@ -1967,7 +1942,7 @@ function openGameOrder(provider) {
     lastConfirmedQuoteKey = "";
     document.getElementById("game-title").innerText = provider;
     const providerImage = document.getElementById("game-image");
-    const art = productArtwork(getProviderData(provider));
+    const art = productArtwork(selectedProviderData);
     providerImage.hidden = false;
     providerImage.alt = provider;
     providerImage.dataset.productFallback = art.fallback;
@@ -1985,6 +1960,9 @@ function openGameOrder(provider) {
         inputContainer.innerHTML = `
             <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
         `;
+    } else if (selectedProviderData?.category === "Data") {
+        document.getElementById("game-title").innerText = "Paket Data · " + provider;
+        inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
     } else if (provider.toLowerCase().includes("mobile legends")) {
         inputContainer.innerHTML = `
             <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
@@ -2766,6 +2744,10 @@ async function validasiSebelumBeli() {
     const zid = String(document.getElementById("zone_id")?.value || "").trim();
     if (!uid) {
         Swal.fire("Data Belum Lengkap", "Masukkan ID akun tujuan terlebih dahulu.", "warning");
+        return;
+    }
+    if (selectedProviderData?.category === "Data" && !/^08[0-9]{8,11}$/.test(uid)) {
+        Swal.fire("Cek nomor tujuan", "Masukkan nomor HP tujuan 10–13 digit, diawali 08.", "warning");
         return;
     }
     const accountId = zid ? `${uid} (${zid})` : uid;

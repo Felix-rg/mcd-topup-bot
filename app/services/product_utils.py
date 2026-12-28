@@ -32,10 +32,23 @@ def normalized_provider_name(provider: Optional[str], product_name: Optional[str
 
 
 def normalized_category_name(category: Optional[str], provider: Optional[str]) -> str:
-    source = f"{(category or '').lower()} {(provider or '').lower()}"
-    if any(key in source for key in ["game", "diamond", "uc", "voucher", "mobile legends", "free fire", "pubg", "valorant"]):
+    label = " ".join((category or "").split())
+    key = label.casefold()
+    brand = (provider or "").strip().casefold()
+    if "voucher" in key:
+        if re.search(r"\b(games?|gaming)\b", key):
+            return "Voucher Game"
+        if re.search(r"\b(video|streaming|film|tv)\b", key) or brand in {"vidio", "viu", "wetv"}:
+            return "Voucher Streaming"
+        return label.title()
+    if key in {"data", "paket data", "internet", "paket internet"}:
+        return "Data"
+    if key in {"ppob", "pln", "token pln", "pascabayar"}:
+        return {"ppob":"PPOB", "pln":"PLN", "token pln":"Token PLN", "pascabayar":"Pascabayar"}[key]
+    source = key if key and key not in {"umum", "lainnya", "other"} else brand
+    if re.search(r"\b(games?|diamonds?|uc|mobile legends|free fire|pubg|valorant)\b", source):
         return "Games"
-    if any(key in source for key in ["pulsa", "telkomsel", "indosat", "tri", "axis", "xl", "smartfren"]):
+    if re.search(r"\b(pulsa|telkomsel|indosat|tri|axis|xl|smartfren)\b", source):
         return "Pulsa"
     if any(key in source for key in ["data", "internet", "paket", "masa aktif"]):
         return "Data"

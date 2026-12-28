@@ -136,3 +136,31 @@ def test_unpadded_digiflazz_cutoff_and_ml_destination_instruction():
     assert not plan([cached], Policy(), midnight)[1]
     assert plan([cached], Policy(), midnight.replace(minute=1))[1]
     assert not plan([{**offer, "desc": desc + " khusus akun baru"}], Policy(), NOW)[1]
+
+
+def test_data_requires_opt_in_and_approval_for_each_variant():
+    offer = row("flash", 10000, brand="Telkomsel", category="Data", type="Flash",
+                product_name="Flash 1 GB 30 Hari")
+    assert not plan([offer], Policy(), NOW)[1]
+    policy = Policy(rules=[Rule(category="Data", brands=["Telkomsel"])])
+    items, choices, _ = plan([offer], policy, NOW)
+    assert not choices and items[0]["separate"]
+    decision = {items[0]["key"]: {"action": "separate"}}
+    _, choices, _ = plan([offer], policy, NOW, decisions=decision)
+    selected = next(iter(choices.values()))
+    assert selected["category"] == "Data" and selected["price"] == 11500
+    for change in ({"desc":"Hanya Jawa"}, {"seller_name":"Other"}, {"stock":0},
+                   {"category":"Voucher"}, {"brand":"XL"}, {"buyer_product_status":False}):
+        assert not plan([{**offer, **change}], policy, NOW, decisions=decision)[1]
+    items, _, _ = plan([{**offer, "type":"Voucher"}], policy, NOW)
+    assert not items[0].get("separate")
+
+
+def test_explicit_category_beats_carrier_and_voucher_keywords():
+    from app.services.product_utils import normalized_category_name as category
+    assert category("Data", "Telkomsel") == "Data"
+    assert category("Pulsa", "Telkomsel") == "Pulsa"
+    assert category("Voucher Video", "Vidio") == "Voucher Streaming"
+    assert category("Voucher Game", "Free Fire") == "Voucher Game"
+    assert category("Voucher Belanja", "XL") == "Voucher Belanja"
+    assert category("PPOB", "Listrik") == "PPOB"

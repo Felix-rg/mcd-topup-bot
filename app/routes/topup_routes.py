@@ -2634,6 +2634,8 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             content=promotion_failure_payload(exc.reason, exc.detail),
         )
     sku = str(product.get("sku") or normalize_sku(sku))
+    if product.get("category") == "Data" and catalog_routing.managed(sku) and not re.fullmatch(r"08[0-9]{8,11}", target_id):
+        raise HTTPException(400, "Masukkan nomor HP tujuan 10–13 digit, diawali 08.")
     if product.get("product_type") != "prepaid":
         raise HTTPException(status_code=400, detail="Produk pascabayar wajib dicek tagihan dulu")
     if not product.get("buyer_product_status") or not product.get("seller_product_status"):
