@@ -268,3 +268,17 @@ async def test_preview_all_sandbox_methods_in_one_call(session, monkeypatch):
         assert fees["TRIPAY_BNIVA"] == 0 and "TRIPAY_MISSING" not in fees
         assert (await c.get("/api/payment/fees?amount=10000")).status_code == 409
         trial.gateway.run.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["pln", "voucher"])
+async def test_delivery_only_after_simulated_success(session, monkeypatch, kind):
+    item = dict(name="Produk Uji", sku="demo-code", price=10000, delivery=kind)
+    monkeypatch.setattr(trial.shop, "get_public_products", AsyncMock(return_value={"products":[item]}))
+    async with session as client:
+        created = (await client.post("/uji/topup", json=dict(BODY, nominal=item["sku"]), headers=HEAD)).json()
+        assert not created.get("sn")
+        path = "/uji/topup/" + created["id"]
+        assert not (await client.post(path + "/paid")).json().get("sn")
+        trial.orders[created["id"]]["paid_at"] -= 6
+        assert (await client.get(path)).json()["sn"] == "SIMULASI-" + kind.upper() + "-1234"

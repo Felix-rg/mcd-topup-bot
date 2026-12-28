@@ -1956,9 +1956,20 @@ function openGameOrder(provider, category) {
     const inputContainer = document.getElementById("dynamic-input-container");
     const providerItems = selectedProviderData?.items || products.filter(p => p.provider === provider);
     const providerIsPostpaid = providerItems.length > 0 && providerItems.every((item) => String(item.product_type || "prepaid").toLowerCase() === "postpaid");
-    if (providerIsPostpaid) {
+    const delivery = providerItems[0]?.delivery;
+    if (delivery) {
+        const meter = delivery === "pln";
+        const label = meter ? "Nomor meter / ID pelanggan PLN" : delivery === "wallet" ? "Nomor HP akun "+provider : "Nomor HP penerima";
+        const hint = meter ? "Masukkan 11 atau 12 digit. Token tersedia di detail pesanan setelah berhasil."
+            : delivery === "wallet" ? "Pastikan nomor ini terdaftar di dompet digital tujuan."
+            : "Buka detail pesanan setelah berhasil untuk melihat kode voucher. Simpan kode untuk kamu sendiri.";
+        inputContainer.innerHTML = `<div class="col-12"><label class="form-label-custom" for="user_id">${escapeHtml(label)}</label>
+            <input type="tel" inputmode="numeric" id="user_id" class="form-control" maxlength="${meter?12:13}"
+            placeholder="${meter?"Contoh 12345678901":"08xxxxxxxxxx"}" aria-describedby="delivery-hint">
+            <small id="delivery-hint" class="d-block mt-2">${hint}</small></div>`;
+    } else if (providerIsPostpaid) {
         inputContainer.innerHTML = `
-            <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
+            <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="tel" inputmode="numeric" maxlength="30" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
         `;
     } else if (selectedProviderData?.category === "Data") {
         document.getElementById("game-title").innerText = "Paket Data · " + provider;
@@ -2621,7 +2632,7 @@ function cekNicknameOtomatis() {
     const { uid, zoneId } = getCheckoutQuoteContext();
     name.dataset.name = "";
     box.style.display = "none";
-    if (!checkoutEnabled || isSelectedPostpaid() || uid.length < 3 || (document.getElementById("zone_id") && !zoneId)) return;
+    if (!checkoutEnabled || selectedProviderData?.items?.[0]?.delivery || selectedProviderData?.items?.[0]?.product_type === "postpaid" || isSelectedPostpaid() || uid.length < 3 || (document.getElementById("zone_id") && !zoneId)) return;
     box.style.display = "flex";
     name.textContent = "Memeriksa tujuan…";
     typingTimer = setTimeout(async () => {
@@ -2746,7 +2757,13 @@ async function validasiSebelumBeli() {
         Swal.fire("Data Belum Lengkap", "Masukkan ID akun tujuan terlebih dahulu.", "warning");
         return;
     }
-    if (selectedProviderData?.category === "Data" && !/^08[0-9]{8,11}$/.test(uid)) {
+    if (selectedProduct?.delivery === "pln" && !/^[0-9]{11,12}$/.test(uid)) {
+        return Swal.fire("Cek nomor PLN", "Isi nomor meter atau ID pelanggan 11–12 digit.", "warning");
+    }
+    if (isSelectedPostpaid() && !/^[0-9]{3,30}$/.test(uid)) {
+        return Swal.fire("Cek nomor pelanggan", "Masukkan 3–30 digit tanpa spasi.", "warning");
+    }
+    if ((selectedProviderData?.category === "Data" || ["wallet","voucher"].includes(selectedProduct?.delivery)) && !/^08[0-9]{8,11}$/.test(uid)) {
         Swal.fire("Cek nomor tujuan", "Masukkan nomor HP tujuan 10–13 digit, diawali 08.", "warning");
         return;
     }
@@ -3236,7 +3253,8 @@ async function cekStatusPesanan() {
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Target</span><span>${escapeHtml(data.target_id || "-")}</span></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Metode</span><span>${escapeHtml(data.payment_name || data.payment_method || "-")}</span></div>
                 <div class="d-flex justify-content-between mb-1"><span class="text-muted">Total</span><strong>${formatCurrency(data.amount || 0)}</strong></div>
-                ${data.sn ? `<div class="d-flex justify-content-between mb-1"><span class="text-muted">SN</span><span>${escapeHtml(data.sn)}</span></div>` : ""}
+                ${data.sn ? `<div class="d-flex justify-content-between mb-1"><span class="text-muted">${data.delivery==="pln"?"Token PLN":data.delivery==="voucher"?"Kode voucher":"Nomor seri"}</span><strong class="text-break ms-2" style="user-select:all">${escapeHtml(data.sn)}</strong></div>` :
+                    data.stage==="success" && ["pln","voucher"].includes(data.delivery) ? '<p class="text-warning">Kode belum diterima. Hubungi LIXAFA Care dengan ID pesanan ini. Jangan beli ulang.</p>' : ""}
                 ${data.note ? `<div class="mt-2 text-muted">${escapeHtml(data.note)}</div>` : ""}
             </div>
             ${timelineHtml}

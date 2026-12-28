@@ -285,6 +285,30 @@ async def run():
             assert not await public()
             await change("approve_new", key=feeds_key(await overview(), "net"))
             assert [p["category"] for p in await public()] == ["Data"]
+            mapping = dict(source="Voucher", brand="Vidio", category="Voucher Streaming", kind="voucher")
+            await change("policy", policy={**discovery["policy"], "channels":[mapping]})
+            await change("separate", key=feeds_key(await overview(), "stream"))
+            await change("approve_new", key=feeds_key(await overview(), "stream"))
+            assert any(p["category"] == "Voucher Streaming" and p["delivery"] == "voucher" for p in await public())
+            await change("policy", policy=discovery["policy"])
+            assert [p["category"] for p in await public()] == ["Data"]
+            bill = dict(provider="PLN", sku="plnpasca", name="Tagihan listrik", product_type="postpaid", price=0)
+            created = await client.post("/admin/api/products", headers=owner, json=bill)
+            assert created.status_code == 200, created.text
+            assert (await client.post("/admin/api/products", headers=owner, json=bill)).status_code == 409
+            assert any(p["product_type"] == "postpaid" and p["category"] == "PPOB"
+                       for p in (await client.get("/api/products")).json()["products"])
+            check = dict(phone="081234567890",customer_no="123456789012",sku="plnpasca",preview_only=True)
+            response = dict(data=dict(status="Sukses",rc="00",price=20000,selling_price=22500,
+                                      customer_no=check["customer_no"],buyer_sku_code="plnpasca"))
+            with patch("app.routes.topup_routes.inquiry_postpaid", AsyncMock(return_value=response)), \
+                 patch("app.routes.topup_routes._fee_components", AsyncMock(return_value=(750,"test",0))):
+                preview = await client.post("/api/postpaid/inquiry", json=check)
+                assert preview.status_code == 200, preview.text
+                assert preview.json()["total"] == 23250 and preview.json()["preview_only"]
+                response["data"]["customer_no"] = "987654321"
+                assert (await client.post("/api/postpaid/inquiry", json=check)).status_code == 400
+            await client.put("/admin/api/products/plnpasca/toggle", headers=owner)
             await change("pause")
             assert not await visible_admin_skus()
             assert not await public()

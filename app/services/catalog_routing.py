@@ -13,6 +13,13 @@ def managed(sku):
     return clean(sku).startswith(PREFIX)
 
 
+def delivery_kind(sku):
+    for kind in ("pln", "voucher", "wallet"):
+        if clean(sku).startswith(PREFIX + kind + "-"):
+            return kind
+    return ""
+
+
 def require_manual(sku):
     if managed(sku):
         raise HTTPException(409, "Kelola SKU otomatis melalui menu Katalog Digiflazz.")

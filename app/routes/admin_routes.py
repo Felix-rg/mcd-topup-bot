@@ -274,6 +274,7 @@ class SitePageUpdateRequest(BaseModel):
 
 
 class ProductCreateRequest(BaseModel):
+    product_type: Literal["prepaid", "postpaid"] = "prepaid"
     sku: Optional[str] = None
     provider: str = Field(..., min_length=1)
     name: str = Field(..., min_length=1)
@@ -3266,41 +3267,33 @@ async def create_product(payload: ProductCreateRequest, _: Dict[str, Any] = Depe
 
     if settings.is_production and not payload.sku:
         raise HTTPException(400, "Masukkan SKU dari pemasok")
-    _check_live_product(sku, active, cost_price, price)
+    if payload.product_type == "postpaid":
+        if not payload.sku or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", sku) or sku.casefold() in {"ml_10k","ff_12k","pubg_20k"}:
+            raise HTTPException(400, "Isi kode produk pascabayar yang valid dari Digiflazz.")
+        category, price, cost_price = "PPOB", 0, 0
+    else:
+        _check_live_product(sku, active, cost_price, price)
+    if await db_query("SELECT sku FROM products WHERE LOWER(TRIM(sku))=LOWER(:sku)", {"sku": sku}):
+        raise HTTPException(409, "Kode sudah dipakai. Edit produk yang ada atau pilih kode lain.")
     bridge = await _has_catalog_bridge()
     cols = ", catalog_product_id, logical_key, logical_key_version, store_enabled" if bridge else ""
     params = ", :catalog_id, :legacy_key, 'legacy-sku-v1', :active" if bridge else ""
-    mirror = ", store_enabled=EXCLUDED.active" if bridge else ""
     await db_execute(
         f"""
         INSERT INTO products (
             sku, provider, name, cost_price, price, active, category,
             description, image_url, logo_url, promo_title, promo_text,
-            promo_badge, promo_url, display_order{cols}
+            promo_badge, promo_url, display_order, product_type, buyer_product_status, seller_product_status{cols}
         )
         VALUES (
             :sku, :provider, :name, :cost_price, :price, :active, :category,
             :description, :image_url, :logo_url, :promo_title, :promo_text,
-            :promo_badge, :promo_url, :display_order{params}
+            :promo_badge, :promo_url, :display_order, :product_type, 1, 1{params}
         )
-        ON CONFLICT(sku) DO UPDATE SET
-            provider = EXCLUDED.provider,
-            name = EXCLUDED.name,
-            cost_price = EXCLUDED.cost_price,
-            price = EXCLUDED.price,
-            active = EXCLUDED.active,
-            category = EXCLUDED.category,
-            description = EXCLUDED.description,
-            image_url = EXCLUDED.image_url,
-            logo_url = EXCLUDED.logo_url,
-            promo_title = EXCLUDED.promo_title,
-            promo_text = EXCLUDED.promo_text,
-            promo_badge = EXCLUDED.promo_badge,
-            promo_url = EXCLUDED.promo_url,
-            display_order = EXCLUDED.display_order{mirror}
         """,
         {
             "sku": sku,
+            "product_type": payload.product_type,
             "catalog_id": str(uuid4()),
             "legacy_key": f"legacy-sku:{sku.casefold()}",
             "provider": provider,
@@ -3379,14 +3372,17 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
         raise HTTPException(status_code=400, detail="Tidak ada data yang diperbarui")
 
     existing_price_rows = await db_query(
-        "SELECT cost_price, price, active FROM products WHERE sku=:sku",
+        "SELECT cost_price, price, active, product_type FROM products WHERE sku=:sku",
         {"sku": sku},
     )
     if not existing_price_rows:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
     effective_cost = _float_value(values.get("cost_price", existing_price_rows[0][0]))
     effective_price = _float_value(values.get("price", existing_price_rows[0][1]))
-    if settings.is_production:
+    if existing_price_rows[0][3] == "postpaid":
+        if effective_price or effective_cost or values.get("category", "PPOB") != "PPOB":
+            raise HTTPException(400, "Harga PPOB mengikuti hasil cek tagihan.")
+    elif settings.is_production:
         _check_live_product(sku, values.get("active", existing_price_rows[0][2]), effective_cost, effective_price)
     if effective_price < effective_cost:
         raise HTTPException(status_code=400, detail="Harga jual tidak boleh lebih rendah dari harga modal")
@@ -3398,12 +3394,12 @@ async def update_product(sku: str, payload: ProductUpdateRequest, _: Dict[str, A
 @router.put("/api/products/{sku}/toggle")
 async def toggle_product(sku: str, _: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
     catalog_routing.require_manual(sku)
-    row = await db_query("SELECT active, cost_price, price FROM products WHERE sku=:sku", {"sku": sku})
+    row = await db_query("SELECT active, cost_price, price, product_type FROM products WHERE sku=:sku", {"sku": sku})
     if not row:
         raise HTTPException(status_code=404, detail="Produk tidak ditemukan")
 
     new_active = 0 if bool(row[0][0]) else 1
-    if settings.is_production:
+    if settings.is_production and row[0][3] != "postpaid":
         _check_live_product(sku, new_active, row[0][1], row[0][2])
     mirror = ", store_enabled=:active" if await _has_catalog_bridge() else ""
     await db_execute(f"UPDATE products SET active=:active{mirror} WHERE sku=:sku", {"active": new_active, "sku": sku})

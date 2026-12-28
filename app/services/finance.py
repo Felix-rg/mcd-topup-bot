@@ -465,7 +465,7 @@ async def report(period, cash=0, search="", market=0, sample=10000):
         products = (
             await conn.execute(
                 text("""SELECT sku,name,category,cost_price,price FROM products
-            WHERE active=1 AND (LOWER(sku) LIKE :q OR LOWER(name) LIKE :q)
+            WHERE active=1 AND COALESCE(product_type,'prepaid')='prepaid' AND (LOWER(sku) LIKE :q OR LOWER(name) LIKE :q)
             ORDER BY sku LIMIT 50"""),
                 {"q": "%" + search.lower() + "%"},
             )

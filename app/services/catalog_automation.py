@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from app.database import db_transaction
 from app.services.catalog_normalizer import canonical_json
-from app.services.catalog_rules import BRANDS, Policy, clean, manual_keys, plan
+from app.services.catalog_rules import BRANDS, SOURCES, Policy, clean, manual_keys, plan
 from app.services.digiflazz_catalog_client import DigiflazzCatalogClient, DigiflazzCatalogClientError
 from app.services.digiflazz_capabilities import DIGIFLAZZ_CAPABILITY_CATALOG_PRICE_LIST, is_digiflazz_capability_enabled
 
@@ -76,10 +76,11 @@ async def overview(status="", q="", page=1):
         source = stamp(state["source_at"])
         from app.services import finance
         _, applied = await finance.catalog_pricing(conn, refresh=False)
-        smart = ([r.category for r in policy.rules
+        smart = ([r.category for r in [*policy.rules, *policy.channels]
                   if not applied[0].auto_categories or r.category in applied[0].auto_categories]
                  if applied else [])
         return dict(
+            channel_sources={k: sorted(v) for k, v in SOURCES.items()},
             smart_categories=smart,
             valid_until=_iso(_expires(source, policy)) if source else None,
             stale=bool(source and _expires(source, policy) <= now_utc()),

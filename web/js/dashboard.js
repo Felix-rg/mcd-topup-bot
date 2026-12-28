@@ -1205,8 +1205,8 @@ function productCard(p, canPreview) {
         <strong>${escapeHtml(p.name)}</strong><small>Urutan ${Number(p.display_order || 0)}</small>
         ${p.description || p.promo_text ? "<small>"+escapeHtml(p.description || p.promo_text)+"</small>" : ""}
         ${p.promo_badge ? "<small>"+escapeHtml(p.promo_badge)+"</small>" : ""}</div>
-        <div><small>Harga jual dasar</small><strong>${formatCurrency(p.price)}</strong>
-        <small>Modal ${formatCurrency(p.cost)} · Laba ${formatCurrency(p.profit)}</small></div>
+        ${p.product_type==="postpaid"?"<div><small>PPOB</small><strong>Sesuai tagihan</strong></div>":`<div><small>Harga jual dasar</small><strong>${formatCurrency(p.price)}</strong>
+        <small>Modal ${formatCurrency(p.cost)} · Laba ${formatCurrency(p.profit)}</small></div>`}
         <div><b class="${p.storefront_visible ? "px-on" : "px-off"}">${p.storefront_visible ? "Tayang" : "Tidak tayang"}</b>
         ${!p.storefront_visible ? `<small>${escapeHtml(p.visibility_reason || "")}</small>` : ""}
         <small>${Number(p.success_count || 0)} sukses dari ${Number(p.order_count || 0)} pesanan</small></div>
@@ -1227,6 +1227,13 @@ function productCard(p, canPreview) {
     return card;
 }
 
+window.setProductFlow = function() {
+    const bill = byId("add_type").value === "postpaid";
+    byId("fixed_prices").hidden = bill;
+    byId("bill_hint").hidden = !bill;
+    byId("add_category").readOnly = bill;
+    byId("add_category").value = bill ? "PPOB" : "";
+};
 window.showAddProductModal = function() {
     if (!ensurePermission("products:manage")) return;
     [
@@ -1237,6 +1244,8 @@ window.showAddProductModal = function() {
         byId(id).value = "";
     });
     byId("add_display_order").value = 0;
+    byId("add_type").value = "prepaid";
+    window.setProductFlow();
     addModal.show();
 };
 
@@ -1282,7 +1291,11 @@ window.saveNewProduct = async function() {
 
     try {
         if(!payload.sku.trim()||!payload.provider.trim()||!payload.name.trim())throw Error("Lengkapi pemasok, nama dan kode produk.");
-        payload.price=await confirmFinancePrice(payload.sku,payload.category,payload.cost,payload.name,false);
+        payload.product_type = byId("add_type").value;
+        if (payload.product_type === "postpaid") {
+            payload.cost = payload.price = 0;
+            if (!await officeConfirm("Tayangkan "+payload.name+" dengan harga dari cek tagihan Digiflazz? Pastikan SKU pascabayar sudah aktif.")) return;
+        } else payload.price=await confirmFinancePrice(payload.sku,payload.category,payload.cost,payload.name,false);
         if(payload.price==null)return;
         await api("/admin/api/products", {
             method: "POST",
@@ -1318,6 +1331,10 @@ window.showEditModal = function(sku) {
     byId("edit_product_promo_title").value = product.promo_title || "";
     byId("edit_promo_text").value = product.promo_text || "";
     byId("edit_promo_url").value = product.promo_url || "";
+    const bill = product.product_type === "postpaid";
+    byId("edit_category").readOnly = byId("edit_cost").readOnly = byId("edit_reprice").disabled = bill;
+    byId("edit_price").value = bill ? "" : product.price;
+    byId("edit_price").placeholder = bill ? "Sesuai tagihan" : "";
     editModal.show();
 };
 

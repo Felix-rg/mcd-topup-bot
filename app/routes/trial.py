@@ -304,6 +304,7 @@ async def prices(body, request):
         dict(
             success=True,
             product_name=item["name"],
+            delivery=item.get("delivery", ""),
             original_amount=price,
             base_amount=price - discount,
             discount_amount=discount,
@@ -324,6 +325,8 @@ def view(row):
     now = time.monotonic()
     if row["stage"] == "processing" and now - row["paid_at"] >= 4:
         row.update(stage="success", topup_status="SUCCESS")
+        if row.get("delivery") in ("pln", "voucher"):
+            row["sn"] = "SIMULASI-" + row["delivery"].upper() + "-1234"
     if row["stage"] == "pending_payment" and now > row["expires"]:
         row.update(stage="failed", payment_status="EXPIRED")
     row["amount"] = row["total"]

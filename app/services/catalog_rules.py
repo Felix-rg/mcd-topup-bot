@@ -55,7 +55,31 @@ class Rule(BaseModel):
         return result
 
 
+class Channel(BaseModel):
+    """Exact buyer feed pair. Only support prepaid contracts with known destinations."""
+    model_config = ConfigDict(extra="forbid", strict=True, str_strip_whitespace=True)
+    source: str = Field(min_length=1, max_length=100)
+    brand: str = Field(min_length=1, max_length=100)
+    category: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9 &.-]{0,39}$")
+    kind: Literal["voucher", "wallet", "pln"]
+
+    @model_validator(mode="after")
+    def compatible(self):
+        source = clean(self.source)
+        if source not in SOURCES[self.kind] or clean(self.category) in {*CATEGORY, "all", "ppob", "pascabayar"}:
+            raise ValueError("Pilih sumber prabayar yang sesuai dan nama kategori baru.")
+        return self
+
+
+SOURCES = {
+    "voucher": {"voucher", "voucher game", "voucher games", "voucher streaming", "voucher video", "games", "streaming"},
+    "wallet": {"e-money", "e money", "emoney", "e-wallet", "e wallet", "ewallet", "dompet digital"},
+    "pln": {"pln", "pln prabayar", "token listrik", "token pln"},
+}
+
+
 class Policy(BaseModel):
+    channels: list[Channel] = Field(default_factory=list, max_length=100)
     model_config = ConfigDict(extra="forbid", strict=True)
     rules: list[Rule] = Field(default_factory=lambda: [Rule(category="Games"), Rule(category="Pulsa")],
                               min_length=1, max_length=3)
@@ -77,6 +101,13 @@ class Policy(BaseModel):
     def unique_rules(self):
         if len({r.category for r in self.rules}) != len(self.rules) or set(self.blocked) & set(self.preferred):
             raise ValueError("Aturan kategori atau pemasok bertentangan")
+        sources, destinations = set(), {}
+        for channel in self.channels:
+            pair = clean(channel.source), clean(channel.brand)
+            name = clean(channel.category)
+            if pair in sources or destinations.setdefault(name, (channel.kind, channel.category)) != (channel.kind, channel.category):
+                raise ValueError("Satu sumber hanya boleh dipilih sekali dan kategori harus konsisten.")
+            sources.add(pair)
         return self
 
 
@@ -169,6 +200,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
     """Evaluate an entire feed together, independent of provider response order."""
     previous, manual, metrics, decisions = previous or {}, manual or set(), metrics or {}, decisions or {}
     rules = {r.category: r for r in policy.rules}
+    channels = {(clean(c.source), clean(c.brand)): c for c in policy.channels}
     items = [_prepare(row) for row in rows]
     duplicate = Counter(clean(i["sku"]) for i in items)
     candidates = defaultdict(list)
@@ -181,6 +213,15 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if category == "Data" and brand and brand[0] == "Pulsa":
             brand = ("Data", brand[1], "Paket")
         rule = rules.get(category)
+        custom = channels.get((clean(raw.get("category")), clean(raw.get("brand"))))
+        # Never override standard game or airtime mappings.
+        if category and brand and category == brand[0]:
+            custom = None
+        if custom:
+            category = custom.category
+            brand = (category, custom.brand, custom.kind)
+            rule = Rule(category="Pulsa")
+            item.update(kind=custom.kind, key=sha256_json([item["key"], category, custom.kind]))
         decision = decisions.get(item["key"], {})
         if item["reason"]:
             continue
@@ -229,7 +270,14 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         )):
             item["reason"] = "Paket ini bukan isi ulang data langsung"
             continue
-        n = None if category == "Data" else exact_unit(item["name"], brand[1], brand[2])
+        if custom:
+            facts = clean(f'{item["name"]} {product_type} {raw.get("desc")}')
+            if (re.search(r"\b(pascabayar|postpaid|tagihan|fisik|cetak|gesek)\b", facts)
+                    or (custom.kind != "voucher" and "voucher" in facts)
+                    or (clean(custom.source) in {"games", "streaming"} and "voucher" not in facts)):
+                item["reason"] = "Jenis pengiriman tidak sesuai kategori"
+                continue
+        n = None if custom or category == "Data" else exact_unit(item["name"], brand[1], brand[2])
         desc = clean(raw.get("desc"))
         # This exact buyer instruction describes the destination, not a different bundle.
         if brand[1] == "Mobile Legends" and desc == "no pelanggan = gabungan antara user_id dan zone_id":
@@ -240,6 +288,10 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             if decision.get("action") != "separate":
                 reason = ("Pastikan isi ulang langsung, kuota, wilayah dan masa aktif"
                           if category == "Data" else "Periksa nominal, varian dan deskripsi")
+                if custom:
+                    reason = {"voucher":"Pastikan kode digital dikirim lewat SN dengan tujuan nomor HP",
+                              "wallet":"Pastikan isi saldo langsung ke nomor HP",
+                              "pln":"Pastikan token prabayar dikirim lewat SN"}[custom.kind]
                 item.update(status="review", reason=reason, separate=True)
                 continue
             # Manual confirmation is tied to the full variant and seller, never an equivalent-by-price guess.
@@ -247,7 +299,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         else:
             group = [category, brand[1], brand[2], n, product_type]
             title = f"{brand[1]} {n} {brand[2]}" if category == "Games" else f"{brand[1]} Rp{n:,}".replace(",", ".")
-        public_sku = PREFIX + sha256_json(group)[:24]
+        public_sku = PREFIX + (custom.kind + "-" if custom else "") + sha256_json(group)[:24]
         price = rule.selling_price(item["cost"])
         if pricing and (not pricing[0].auto_categories or category in pricing[0].auto_categories):
             from app.services.finance import recommend

@@ -1126,7 +1126,7 @@ async def _resolve_effective_product_by_sku(
         "name": name,
         "price": float(base_price or 0),
         "product_cost": float(cost_price or 0),
-        "category": normalized_category_name(category, normalized_provider),
+        "category": category if catalog_routing.delivery_kind(sku_value) else normalized_category_name(category, normalized_provider),
         "product_type": str(product_type or "prepaid").lower(),
         "buyer_product_status": bool(buyer_product_status),
         "seller_product_status": bool(seller_product_status),
@@ -2207,7 +2207,7 @@ async def customer_orders(customer: Dict[str, Any] = Depends(_require_customer))
                 "payment_method": row[5] or "",
                 "payment_status": row[6] or "",
                 "topup_status": row[7] or "",
-                "sn": row[8] or "",
+                "sn": (row[8] or "") if row[6] == "PAID" and row[7] == "SUCCESS" else "",
                 "note": row[9] or "",
                 "invoice_url": row[10] or "",
                 "created_at": _format_public_datetime(row[11]),
@@ -2343,6 +2343,8 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
         raise HTTPException(status_code=400, detail="Produk sedang tidak tersedia dari provider")
 
     order_id = create_order_id()
+    if not re.fullmatch(r"[0-9]{3,30}", customer_no):
+        raise HTTPException(400, "Periksa nomor pelanggan.")
     response = await inquiry_postpaid(sku, customer_no, order_id)
     inquiry_data = response.get("data") if isinstance(response, dict) else {}
     if not isinstance(inquiry_data, dict):
@@ -2352,12 +2354,16 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
     if (not isinstance(response, dict) or response.get("_provider_outcome") in {"SENT_UNKNOWN", "NOT_SENT"}
             or (status_text not in {"sukses", "success"} and rc != "00")
             or rc not in {"", "00"} or status_text not in {"", "sukses", "success"}
+            or str(inquiry_data.get("customer_no", customer_no)) != customer_no
+            or str(inquiry_data.get("buyer_sku_code", sku)).casefold() != sku.casefold()
             or str(inquiry_data.get("ref_id", order_id)) != order_id):
         raise HTTPException(status_code=400, detail="Tagihan belum dapat dipastikan. Coba lagi nanti.")
 
     customer_name = inquiry_data.get("customer_name") or inquiry_data.get("name") or "-"
     provider_cost = _int_value(inquiry_data.get("price") or inquiry_data.get("amount"))
     base_amount = _int_value(inquiry_data.get("selling_price") or inquiry_data.get("total_bayar") or inquiry_data.get("total_amount"))
+    if product.get("category") == "PPOB" and (provider_cost <= 0 or base_amount < provider_cost):
+        raise HTTPException(400, "Harga tagihan belum valid. Coba lagi nanti.")
     if base_amount <= 0:
         admin_from_provider = _int_value(inquiry_data.get("admin") or inquiry_data.get("admin_fee"))
         base_amount = provider_cost + admin_from_provider
@@ -2634,6 +2640,11 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             content=promotion_failure_payload(exc.reason, exc.detail),
         )
     sku = str(product.get("sku") or normalize_sku(sku))
+    kind = catalog_routing.delivery_kind(sku)
+    if kind == "pln" and not re.fullmatch(r"[0-9]{11,12}", target_id):
+        raise HTTPException(400, "Periksa nomor meter atau ID pelanggan PLN (11–12 digit).")
+    if kind in {"wallet", "voucher"} and not re.fullmatch(r"08[0-9]{8,11}", target_id):
+        raise HTTPException(400, "Masukkan nomor HP tujuan yang diawali 08.")
     if product.get("category") == "Data" and catalog_routing.managed(sku) and not re.fullmatch(r"08[0-9]{8,11}", target_id):
         raise HTTPException(400, "Masukkan nomor HP tujuan 10–13 digit, diawali 08.")
     if product.get("product_type") != "prepaid":
@@ -2969,7 +2980,8 @@ async def cek_status_pesanan(identifier: str, request: Request):
         "nominal_name": row[4],
         "phone": row[5],
         "payment_status": row[6],
-        "sn": row[7],
+        "sn": row[7] if raw_status == "SUCCESS" and payment_status == "PAID" else "",
+        "delivery": catalog_routing.delivery_kind(row[4]),
         "note": row[8],
         "amount": float(row[9] or 0),
         "payment_method": row[10] or "",
@@ -3475,13 +3487,15 @@ async def get_public_products():
         if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
             continue
         normalized_provider = normalized_provider_name(provider, name, category)
-        normalized_category = normalized_category_name(category, normalized_provider)
+        delivery = catalog_routing.delivery_kind(sku)
+        normalized_category = category if delivery else normalized_category_name(category, normalized_provider)
         product = {
             "sku": sku,
             "provider": normalized_provider,
             "name": name,
             "price": float(price or 0),
             "category": normalized_category,
+            "delivery": delivery,
             "description": description or "",
             "image_url": image_url or "",
             "logo_url": logo_url or "",
@@ -3635,7 +3649,7 @@ async def validate_promo(
         "provider": normalized_provider,
         "name": name,
         "price": float(base_price or 0),
-        "category": normalized_category_name(category, normalized_provider),
+        "category": category if catalog_routing.delivery_kind(sku_value) else normalized_category_name(category, normalized_provider),
     }
 
     customer = await _optional_customer_from_request(request)
@@ -4083,11 +4097,11 @@ async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None
                         channel="WHATSAPP",
                         recipient=phone_rows[0][0],
                         subject="Topup sukses",
-                        body=f"Order {ref_id} sukses. SN: {sn or current_sn or '-'}",
+                        body=f"Order {ref_id} sukses. Lihat detail pesanan untuk nomor seri.",
                         reference_type="topup",
                         reference_id=str(ref_id),
                     )
-                print(f"TOPUP SUKSES. Ref: {ref_id} | SN: {sn or current_sn}")
+                print(f"TOPUP SUKSES. Ref: {ref_id}")
             else:
                 webhook_message = "Webhook success duplikat diabaikan"
         else:

@@ -23,7 +23,8 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     }
 
     function priceSource() {
-        const labels=data.policy.rules.map(r=>r.category+" · "+((data.smart_categories||[]).includes(r.category)?"Smart Pricing":"Markup lama"));
+        const categories = new Set([...data.policy.rules, ...(data.policy.channels || [])].map(r=>r.category));
+        const labels = [...categories].map(category=>category+" · "+((data.smart_categories||[]).includes(category)?"Smart Pricing":"Markup"));
         return `<div class="ca-guide"><strong>Harga jual</strong><p>${esc(labels.join("  /  "))}</p>
             ${hasPermission("finance:view") ? '<button type="button" data-action="finance">Atur harga di Finance</button>' : "Owner mengatur harga di Finance."}</div>`;
     }
@@ -51,12 +52,32 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             return officeInfo("Pemasok sudah dipilih. Hapus dulu dari daftar sebelumnya.");
         box.querySelector("[data-list]").insertAdjacentHTML("beforeend",sellerTag(box.dataset.sellers,value));
     };
+    const deliveryNames = {pln:"Token PLN", wallet:"E-Wallet", voucher:"Voucher Game"};
+    function channelRows() {
+        const saved = data.policy.channels || [];
+        const rows = saved.concat((data.summary.unmapped || []).map(v=>({source:v.category,brand:v.brand})));
+        return rows.flatMap(v=>{
+            const source = v.source.trim().toLowerCase().replace(/\s+/g," ");
+            const kind = v.kind || Object.keys(data.channel_sources || {}).find(k=>data.channel_sources[k].includes(source));
+            if (!kind) return [];
+            const name = v.category || (kind==="voucher" && /vidio|viu|wetv|streaming|video|netflix/i.test(v.brand+" "+source) ? "Voucher Streaming" : deliveryNames[kind]);
+            return [`<fieldset data-channel data-source="${esc(v.source)}" data-brand="${esc(v.brand)}" data-kind="${esc(kind)}">
+                <legend><label><input type="checkbox" ${v.kind?"checked":""}> ${esc(v.brand)}</label></legend>
+                <small>${esc(v.source)} · ${kind==="pln"?"Nomor meter":kind==="wallet"?"Nomor HP tujuan":"Kode digital di detail pesanan"}</small>
+                <label>Nama kategori di toko<input type="text" maxlength="40" value="${esc(name)}"></label></fieldset>`];
+        }).join("");
+    }
     function settings() {
         const p = data.policy;
         return `<details class="ca-config"><summary>Atur kategori dan pemasok</summary>
             <form id="ca-rules">
 
                 <div class="ca-groups">${Object.keys(data.brands).map(rulePanel).join("")}</div>
+                <details><summary>Kategori tambahan · ${(p.channels||[]).length} sumber dipilih</summary>
+                <p>Centang merek, beri nama kategori, lalu simpan. Tinjau setiap penawaran di Perlu dicek. Hilangkan centang untuk menarik kelompok dari toko.</p>
+                <p>Harga mengikuti Finance jika semua kategori dipilih dan Smart Pricing aktif. Jika tidak, markup 5% atau minimal Rp1.500, dibulatkan ke atas per Rp100.</p>
+                <div class="ca-groups">${channelRows() || "<p>Belum ada sumber baru. Tambahkan voucher, token PLN atau e-wallet di Digiflazz lalu ambil harga.</p>"}</div>
+                <p>Untuk tagihan bulanan, buka Produk → Produk manual → Tagihan PPOB.</p></details>
                 <div class="ca-fields">
                     ${field("interval_minutes","Interval (menit)",p.interval_minutes,5,720)}
                     ${field("min_success","Sukses min. (%)",p.min_success,0,100)}
@@ -77,7 +98,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
         const controls = owner ? [
             item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
-            item.separate ? btn("separate",item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
+            item.separate ? btn("separate",item.kind?"Tinjau produk":item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
             item.previous ? btn("approve_price","Setujui perubahan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
             item.status !== "blocked" ? btn("block","Blokir penawaran") : "",
@@ -143,8 +164,8 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
         ${exclusions(s)}
-        ${s.unmapped_total ? `<details class="ca-why"><summary>Belum didukung · ${Number(s.unmapped_total)} penawaran</summary>
-          <p>Diambil dari Digiflazz, belum bisa dijual otomatis. Maksimal 100 kelompok terbanyak.</p>
+        ${s.unmapped_total ? `<details class="ca-why"><summary>Belum dipetakan · ${Number(s.unmapped_total)} penawaran</summary>
+          <p>Buka Atur kategori dan pemasok → Kategori tambahan untuk sumber yang didukung. Maksimal 100 kelompok terbanyak.</p>
           ${s.unmapped.map((v,i)=>`<button type="button" data-action="inspect-brand" data-row="${i}">${esc(v.category)} · ${esc(v.brand)} (${Number(v.count)})</button>`).join(" ")}
         </details>` : ""}
         <div class="ca-guide">
@@ -189,7 +210,15 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         });
         if (!rules.length) throw new Error("Pilih minimal satu kategori.");
         const names = key => f.getAll(key).map(v => v.trim()).filter(Boolean);
-        return {rules, preferred:names("preferred"), blocked:names("blocked"),
+        const channels = Array.from(form.querySelectorAll("[data-channel]"))
+            .filter(el=>el.querySelector("input[type=checkbox]").checked)
+            .map(el=>({...el.dataset, category:el.querySelector("input[type=text]").value.trim().replace(/\s+/g," ")}));
+        for (const v of channels) {
+            delete v.channel;
+            if (!/^[a-z0-9][a-z0-9 &.-]{0,39}$/i.test(v.category) || /^(all|games?|pulsa|data|paket data|ppob|pascabayar)$/i.test(v.category))
+                throw Error("Isi nama kategori baru untuk "+v.brand+" dengan huruf dan angka.");
+        }
+        return {rules, channels, preferred:names("preferred"), blocked:names("blocked"),
             interval_minutes:+f.get("interval_minutes"), max_increase:data.policy.max_increase,
             min_success:+f.get("min_success"), min_samples:+f.get("min_samples")};
     }
@@ -294,7 +323,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             sales_on:"Tayangkan "+data.summary.selected+" produk terpilih yang valid?"+(data.sync_enabled ? "" : " Sinkronisasi mati, harga harus diperbarui manual."),
             sales_off:"Sembunyikan semua produk Digiflazz? Pesanan yang belum terkirim bisa tertahan. Sinkronisasi dan produk manual tidak berubah.",
             approve_new:"Setujui "+item?.name+" dengan harga saat ini "+rupiah(item?.price)+"? Jika penjualan aktif, produk bisa langsung tayang. Harga dan pemasok bisa berubah mengikuti aturan.",
-            separate:item?.category==="Data" ? "Terbitkan sesuai aturan toko? "+item.name+" · "+(item.raw.desc||"Tanpa deskripsi")+". Pastikan paket dikirim langsung ke nomor HP, kuota, wilayah dan masa aktif sesuai." : "Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
+            separate:item?.kind ? item.name+" · "+item.brand+" · "+(item.raw.desc||"Tanpa deskripsi")+". "+item.reason+". Setujui sesuai aturan publikasi?" : item?.category==="Data" ? "Terbitkan sesuai aturan toko? "+item.name+" · "+(item.raw.desc||"Tanpa deskripsi")+". Pastikan paket dikirim langsung ke nomor HP, kuota, wilayah dan masa aktif sesuai." : "Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
             block:"Keluarkan SKU "+item?.sku+" dari pilihan pemasok?",
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",
             approve_price:"Setujui perubahan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",

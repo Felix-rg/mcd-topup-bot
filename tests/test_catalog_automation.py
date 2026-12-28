@@ -164,3 +164,23 @@ def test_explicit_category_beats_carrier_and_voucher_keywords():
     assert category("Voucher Game", "Free Fire") == "Voucher Game"
     assert category("Voucher Belanja", "XL") == "Voucher Belanja"
     assert category("PPOB", "Listrik") == "PPOB"
+
+
+@pytest.mark.parametrize("source,brand,kind,label", [
+    ("PLN", "PLN", "pln", "Token PLN"),
+    ("E-Money", "DANA", "wallet", "Dompet Digital"),
+    ("Voucher", "Steam", "voucher", "Voucher Game"),
+])
+def test_channel_approval_is_scoped(source, brand, kind, label):
+    mapping = dict(source=source, brand=brand, kind=kind, category=label)
+    policy = Policy(channels=[mapping])
+    feed = [row("new", 12000, category=source, brand=brand, product_name=brand+" 10.000")]
+    items, choices, _ = plan(feed, policy, NOW)
+    assert not choices and items[0]["separate"]
+    decisions = {items[0]["key"]:{"action":"separate"}}
+    _, choices, _ = plan(feed, policy, NOW, decisions=decisions)
+    assert next(iter(choices)).startswith("lx-auto-"+kind+"-")
+    assert not plan(feed, Policy(channels=[dict(mapping,category="Baru")]), NOW, decisions=decisions)[1]
+    assert not plan([dict(feed[0],seller_name="other")], policy, NOW, decisions=decisions)[1]
+    with pytest.raises(ValidationError):
+        Policy(channels=[dict(mapping,source="Pascabayar")])
