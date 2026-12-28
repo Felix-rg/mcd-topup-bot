@@ -1299,6 +1299,56 @@
  @keyframes navReveal {from{opacity:0;transform:translateY(-8px) scale(.98)}}
  #mobileNav.open,#customer_auth_panel .tab-pane.active {animation:navReveal .22s ease-out}
 }
+/* Signed-in account */
+#customerAccountModal:has(#customer_auth_panel[hidden]) .modal-dialog {max-width:min(740px,calc(100% - 20px));margin-inline:auto}
+#customerAccountModal:has(#customer_auth_panel[hidden]) .modal-content {background:#101011;border:1px solid #ffffff21;border-radius:22px;box-shadow:0 24px 90px #0009}
+#customerAccountModal:has(#customer_auth_panel[hidden]) .modal-header {background:none;border:0!important;padding:17px 22px}
+#customerAccountModal:has(#customer_auth_panel[hidden]) .modal-body {padding:0 22px 22px}
+#customer_dashboard_panel {font-size:14px;overflow-wrap:anywhere}
+.member-exit {display:flex;align-items:center;gap:6px;margin:16px auto 0;background:none;border:0;color:#d6cfc6;font-size:13px;padding:10px}
+.member-exit:hover {color:#ffac96}
+.member-banner,.member-id,.member-funds>div,.member-row,.member-actions,.member-deposit {display:flex;align-items:center;gap:14px}
+.member-banner,.member-row,.member-deposit {justify-content:space-between}
+.member-banner {border-radius:18px;padding:22px;background:radial-gradient(ellipse at 95% 110%,#db9e2335,transparent 55%),repeating-radial-gradient(circle at 73% 195%,transparent 0 11px,#ffd76a0b 12px 13px),linear-gradient(115deg,#302617,#181611 64%);border:1px solid #ffdb802e}
+.member-id {min-width:0}
+#memberInitials {display:grid;place-items:center;flex:none;width:54px;height:54px;background:var(--gradient);color:#241703;border-radius:50%;font-size:20px;font-weight:800;box-shadow:0 0 0 4px #f8ca5517}
+.member-id strong {font-size:18px}
+.member-id small,.member-row small {display:block;color:#bdb9af;margin-top:3px;font-size:12px}
+.member-funds {color:#ffe3a0;flex:none;text-align:right}
+.member-funds>div {justify-content:flex-end;font-size:12px;gap:5px}
+.member-funds strong {font-size:22px;letter-spacing:-.5px}
+#balancePrivacy {position:relative;background:transparent;color:inherit;border:0;padding:6px}
+#balancePrivacy[aria-pressed=true]::after {content:"";position:absolute;inset:50% 4px auto;border-top:2px solid;transform:rotate(45deg)}
+.member-tabs {display:grid;grid-template-columns:repeat(4,1fr);padding:4px;background:#080809;border-radius:14px;margin:16px 0}
+#customerAccountModal .member-tabs .nav-link {color:#bdbdbf;display:flex;align-items:center;justify-content:center;gap:7px;padding:12px 0;border-radius:11px;font-size:13px;font-weight:600}
+#customerAccountModal .member-tabs .nav-link:is(.active,:hover) {color:#ffda80;background:#302819;box-shadow:inset 0 0 0 1px #f4c96930}
+.member-list {display:grid;gap:10px}
+.member-row,.member-empty,.member-deposit,#customerProfileTab .row,#customerSupportTab {background:#19191b;border:1px solid #ffffff12;border-radius:16px;padding:16px}
+.member-empty,#customerSupportTab {text-align:center;padding:28px 14px}
+.member-empty svg {display:block;margin:0 auto 14px;width:54px;height:54px}
+.member-empty strong,#customerSupportTab h6 {font-size:17px;font-weight:650}
+.member-empty p,#customerSupportTab p,.member-deposit {color:#bcbcc1;font-size:13px;margin:6px 0 16px}
+#customer_dashboard_panel .btn {border-radius:10px;font-size:13px;padding:10px 14px;font-weight:600}
+#customer_dashboard_panel .btn-warning {background:var(--gradient);border:0;color:#151007}
+.member-row,.member-deposit {flex-wrap:wrap;gap:10px}
+.member-row>div:first-child {flex:1;min-width:0}
+.member-row>b {color:#ffda80}
+.member-actions {width:100%;gap:8px;flex-wrap:wrap}
+.member-actions span {font-size:12px;color:#d1ced0;margin-right:auto}
+.member-actions span[data-paid=true] {color:#85dfbd}
+#customerProfileTab .row {margin:0;padding:0 8px 16px}
+#customerProfileTab input {font-size:16px;min-height:44px}
+@media(max-width:575px){
+  #customerAccountModal:has(#customer_auth_panel[hidden]) .modal-body {padding:0 12px 12px}
+  #customerAccountModal:has(#customer_auth_panel[hidden]) .modal-header {padding:12px 16px}
+  .member-banner {display:block;padding:16px}
+  .member-funds {display:flex;justify-content:space-between;align-items:center;border-top:1px solid #ffffff21;margin-top:14px;padding-top:10px;flex-wrap:wrap}
+  .member-funds strong {font-size:18px}
+  #customerAccountModal .member-tabs .nav-link {flex-direction:column;gap:5px;font-size:11px;padding:9px 0}
+  .member-actions span {width:100%}
+  .member-actions .btn {flex:1}
+  .member-row {padding:12px}
+}
 </style>
 <link rel="stylesheet" href="/web/css/lixafa.css?v=1">
 <link rel="stylesheet" href="/web/css/care.css?v=2">
@@ -1815,49 +1865,48 @@
         </div>
 
         <div id="customer_dashboard_panel" style="display:none;">
-          <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
-            <div>
-              <h5 class="fw-bold mb-1" id="customer_account_name">Customer</h5>
-              <div class="text-muted small" id="customer_account_phone"></div>
+          <div class="member-banner">
+            <div class="member-id">
+              <span id="memberInitials" aria-hidden="true"></span>
+              <div><strong id="customer_account_name"></strong><small id="customer_account_phone"></small></div>
             </div>
-            <div class="text-end">
-              <div class="small text-muted">Saldo Wallet</div>
-              <h4 class="fw-bold text-warning mb-2" id="customer_wallet_balance">Rp 0</h4>
-              <button class="btn btn-sm btn-outline-light" onclick="customerLogout()">Logout</button>
+            <div class="member-funds">
+              <div>Saldo LIXAFA <button type="button" id="balancePrivacy" aria-label="Sembunyikan saldo" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M2 12Q12 -3 22 12Q12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0"/></svg></button></div>
+              <strong id="customer_wallet_balance"></strong>
             </div>
           </div>
-
-          <ul class="nav nav-tabs mb-3">
-            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#customerOrdersTab" type="button">Riwayat</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#customerWalletTab" type="button">Wallet</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#customerSupportTab" type="button">Bantuan</button></li>
-            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#customerProfileTab" type="button">Profil</button></li>
-          </ul>
+          <div class="nav member-tabs" role="tablist" aria-label="Menu akun">
+            <button class="nav-link active" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#customerOrdersTab" aria-controls="customerOrdersTab"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M5 3h14v18l-4-2-3 2-3-2-4 2z M9 8h6M9 12h4"/></svg>Pesanan</button>
+            <button class="nav-link" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#customerWalletTab" aria-controls="customerWalletTab"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M21 9V6H3v14h18v-4M3 6l15-4v4M22 11h-6v4h6z"/></svg>Dompet</button>
+            <button class="nav-link" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#customerSupportTab" aria-controls="customerSupportTab"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M3 15v-4a9 9 0 0 1 18 0v6q0 4-6 4h-3M3 11h4v6H3zM21 11h-4v6h4z"/></svg>Bantuan</button>
+            <button class="nav-link" type="button" role="tab" data-bs-toggle="tab" data-bs-target="#customerProfileTab" aria-controls="customerProfileTab"><svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0"/></svg>Profil</button>
+          </div>
           <div class="tab-content">
-            <div class="tab-pane fade show active" id="customerOrdersTab">
-              <div class="table-responsive"><table class="table table-dark table-hover align-middle"><thead><tr><th>Order</th><th>Produk</th><th>Total</th><th>Payment</th><th>Topup</th><th>Waktu</th><th>Aksi</th></tr></thead><tbody id="customer_order_rows"></tbody></table></div>
+            <div class="tab-pane fade show active" id="customerOrdersTab" role="tabpanel" aria-label="Pesanan">
+              <div id="customer_order_rows" class="member-list"></div>
             </div>
-            <div class="tab-pane fade" id="customerWalletTab">
-              <div class="alert alert-warning small d-flex flex-wrap justify-content-between align-items-center gap-2">
-                <span>Isi saldo wallet dengan invoice Tripay, lalu tekan sync jika saldo belum otomatis masuk.</span>
+            <div class="tab-pane fade" id="customerWalletTab" role="tabpanel" aria-label="Dompet">
+              <div class="member-deposit">
+                <span>Isi saldo lewat Tripay. Sudah bayar tapi saldo belum masuk? Pilih Perbarui saldo.</span>
                 <span class="d-flex gap-2">
-                  <button class="btn btn-sm btn-warning fw-bold" data-needs-checkout disabled onclick="createWalletOpenPayment()">Buat Deposit</button>
-                  <button class="btn btn-sm btn-outline-light" onclick="syncWalletOpenPayment()">Sync Saldo</button>
+                  <button class="btn btn-sm btn-warning fw-bold" data-needs-checkout disabled onclick="createWalletOpenPayment()">Isi saldo</button>
+                  <button class="btn btn-sm btn-outline-light" onclick="syncWalletOpenPayment()">Perbarui saldo</button>
                 </span>
               </div>
-              <div class="table-responsive"><table class="table table-dark table-hover align-middle"><thead><tr><th>Tipe</th><th>Nominal</th><th>Saldo</th><th>Catatan</th><th>Waktu</th></tr></thead><tbody id="customer_wallet_rows"></tbody></table></div>
+              <div id="customer_wallet_rows" class="member-list"></div>
             </div>
-            <div class="tab-pane fade" id="customerSupportTab">
-              <p>Tanya soal pesanan atau lanjutkan percakapan sebelumnya.</p>
+            <div class="tab-pane fade" id="customerSupportTab" role="tabpanel" aria-label="Bantuan">
+              <h6>LIXAFA Care</h6><p>Tanya soal pesanan atau lanjutkan percakapan sebelumnya.</p>
               <button class="btn btn-warning" data-care-open>Buka LIXAFA Care</button>
             </div>
-            <div class="tab-pane fade" id="customerProfileTab">
+            <div class="tab-pane fade" id="customerProfileTab" role="tabpanel" aria-label="Profil">
               <div class="row g-3">
-                <div class="col-md-6"><label class="form-label">Nama</label><input id="customer_profile_name" class="form-control" placeholder="Nama customer"></div>
-                <div class="col-md-6"><label class="form-label">Email</label><input id="customer_profile_email" type="email" class="form-control" placeholder="email opsional"></div>
-                <div class="col-md-6"><label class="form-label">Password Baru</label><input id="customer_profile_password" type="password" class="form-control" placeholder="Kosongkan jika tidak diubah"></div>
-                <div class="col-md-6 d-flex align-items-end"><button class="btn btn-warning fw-bold w-100" onclick="saveCustomerProfile()">Simpan Profil</button></div>
+                <div class="col-md-6"><label for="customer_profile_name" class="form-label">Nama</label><input id="customer_profile_name" class="form-control" placeholder="Nama customer"></div>
+                <div class="col-md-6"><label for="customer_profile_email" class="form-label">Email</label><input id="customer_profile_email" type="email" class="form-control" placeholder="email opsional"></div>
+                <div class="col-md-6"><label for="customer_profile_password" class="form-label">Kata sandi baru</label><input id="customer_profile_password" type="password" class="form-control" placeholder="Kosongkan jika tidak diubah"></div>
+                <div class="col-md-6 d-flex align-items-end"><button class="btn btn-warning fw-bold w-100" onclick="saveCustomerProfile()">Simpan profil</button></div>
               </div>
+              <button type="button" class="member-exit" onclick="customerLogout()">Keluar dari akun</button>
             </div>
           </div>
         </div>
@@ -1870,7 +1919,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=47"></script>
+<script defer src="/web/js/topup.js?v=48"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 
 <script>

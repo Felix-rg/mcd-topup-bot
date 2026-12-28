@@ -1078,6 +1078,55 @@ window.syncWalletOpenPayment = async function() {
     }
 }
 
+function accountEmpty(title, description, action = "") {
+    return `<div class="member-empty">
+        <svg aria-hidden="true" viewBox="0 0 60 60" fill="none" stroke="#f1ca70" stroke-width="2" stroke-linejoin="round">
+          <circle cx="30" cy="30" r="29" fill="#f8ce6610" stroke="none"/>
+          <path d="M15 21l15-7 15 7v18l-15 8-15-8zM15 21l15 8 15-8M30 29v18M23 17l15 8v7"/>
+          <path d="M47 7v10m-5-5h10M9 32v6m-3-3h6"/>
+        </svg>
+        <strong>${title}</strong><p>${description}</p>${action}</div>`;
+}
+
+function renderMemberActivity(orders, ledger) {
+    const labels = new Map(Object.entries({
+        PAID:"Lunas", UNPAID:"Belum dibayar", EXPIRED:"Kedaluwarsa", FAILED:"Gagal",
+        SUCCESS:"Berhasil", PROCESSING:"Diproses", PENDING:"Menunggu", REFUNDED:"Dana dikembalikan",
+        CANCELED:"Dibatalkan", CANCELLED:"Dibatalkan", WAITING_BALANCE:"Menunggu saldo",
+        PENDING_PROVIDER:"Menunggu pemasok", CREDIT:"Saldo masuk", DEBIT:"Saldo keluar"
+    }));
+    const label = value => escapeHtml(labels.get(value) || value || "—");
+    document.getElementById("customer_order_rows").innerHTML = orders.length
+        ? orders.map(order => `
+            <article class="member-row">
+                <div><strong>${escapeHtml(order.product_name || order.nominal || "-")}</strong>
+                    <small>${escapeHtml(order.provider || "")} · ${formatDate(order.created_at)}</small>
+                    <small>#${escapeHtml(String(order.id || "").slice(0, 10))}</small>
+                </div>
+                <b>${formatCurrency(order.amount || 0)}</b>
+                <div class="member-actions">
+                    <span data-paid="${order.payment_status === "PAID"}">Pembayaran · ${label(order.payment_status)}<br>Top up · ${label(order.topup_status)}</span>
+                    <button class="btn btn-outline-warning" data-care-open="${escapeHtml(order.id)}">Bantuan</button>
+                    <button class="btn btn-outline-light" data-track-order-id="${escapeHtml(order.id)}">Lacak</button>
+                    ${order.payment_status === "UNPAID" ? `<button class="btn btn-warning" data-track-order-id="${escapeHtml(order.id)}">Bayar</button>` : ""}
+                </div>
+            </article>`).join("")
+        : accountEmpty("Belum ada pesanan", "Pesanan pertamamu akan muncul di sini.",
+            '<button type="button" class="btn btn-warning" id="memberBrowse" data-bs-dismiss="modal">Lihat produk →</button>');
+    document.getElementById("memberBrowse")?.addEventListener("click", () => {
+        document.getElementById("customerAccountModal").addEventListener("hidden.bs.modal",
+            () => scrollToSection("produk-section"), {once:true});
+    });
+    document.getElementById("customer_wallet_rows").innerHTML = ledger.length
+        ? ledger.map(entry => `<article class="member-row">
+            <div><strong>${label(entry.entry_type)}</strong><small>${escapeHtml(entry.note || "")}</small>
+            <small>${formatDate(entry.created_at)}</small></div>
+            <div class="text-end"><strong>${formatCurrency(entry.amount || 0)}</strong>
+            <small>Saldo ${formatCurrency(entry.balance_after || 0)}</small></div>
+        </article>`).join("")
+        : accountEmpty("Belum ada aktivitas saldo", "Riwayat isi saldo dan pembayaran akan muncul di sini.");
+}
+
 window.loadCustomerAccount = async function() {
     const authPanel = document.getElementById("customer_auth_panel");
     const dashboardPanel = document.getElementById("customer_dashboard_panel");
@@ -1100,44 +1149,25 @@ window.loadCustomerAccount = async function() {
         dashboardPanel.style.display = "block";
         document.querySelector("#customerAccountModal .btn-close").focus();
         document.getElementById("customer_account_name").textContent = currentCustomer.name || "Customer";
-        document.getElementById("customer_account_phone").textContent = currentCustomer.phone || "";
-        document.getElementById("customer_wallet_balance").textContent = formatCurrency(wallet.balance || 0);
+        document.getElementById("memberInitials").textContent = (currentCustomer.name || "L")
+            .trim().split(/\s+/).slice(0,2).map(word => Array.from(word)[0]).join("").toUpperCase();
+        document.getElementById("customer_account_phone").textContent =
+            (currentCustomer.phone || "").replace(/^(\+?\d{3})\d+(\d{3})$/, "$1 •••• $2");
+        const privacy = document.getElementById("balancePrivacy");
+        function showBalance(masked) {
+            privacy.setAttribute("aria-pressed", String(masked));
+            privacy.setAttribute("aria-label", masked ? "Tampilkan saldo" : "Sembunyikan saldo");
+            document.getElementById("customer_wallet_balance").textContent =
+                masked ? "Rp •••••" : formatCurrency(wallet.balance || 0);
+        }
+        showBalance(privacy.getAttribute("aria-pressed") === "true");
+        privacy.onclick = () => showBalance(privacy.getAttribute("aria-pressed") !== "true");
         if (document.getElementById("customer_profile_name")) document.getElementById("customer_profile_name").value = currentCustomer.name || "";
         if (document.getElementById("customer_profile_email")) document.getElementById("customer_profile_email").value = currentCustomer.email || "";
         if (document.getElementById("customer_profile_password")) document.getElementById("customer_profile_password").value = "";
         setCustomerSession(customerToken, { ...currentCustomer, wallet_balance: wallet.balance || 0 });
 
-        document.getElementById("customer_order_rows").innerHTML = (orders.orders || []).length
-            ? orders.orders.map((order) => `
-                <tr>
-                    <td><code>${escapeHtml(String(order.id || "").slice(0, 10))}</code></td>
-                    <td>
-                        <div class="fw-semibold">${escapeHtml(order.product_name || order.nominal || "-")}</div>
-                        <small class="text-muted">${escapeHtml(order.provider || order.nominal || "-")}</small>
-                    </td>
-                    <td>${formatCurrency(order.amount || 0)}</td>
-                    <td>${escapeHtml(order.payment_status || "-")}</td>
-                    <td>${escapeHtml(order.topup_status || "-")}</td>
-                    <td>${formatDate(order.created_at)}</td>
-                    <td>
-                        <button class="btn btn-sm btn-outline-warning" data-care-open="${escapeHtml(order.id)}">Bantuan</button>
-                        ${order.payment_status === "UNPAID" ? `<button type="button" class="btn btn-sm btn-warning fw-bold" data-track-order-id="${escapeHtml(order.id)}">Bayar</button>` : ""}
-                        <button type="button" class="btn btn-sm btn-outline-light" data-track-order-id="${escapeHtml(order.id)}">Lacak</button>
-                    </td>
-                </tr>`).join("")
-            : `<tr><td colspan="7" class="text-center text-muted py-3">Belum ada riwayat order.</td></tr>`;
-
-        document.getElementById("customer_wallet_rows").innerHTML = (wallet.ledger || []).length
-            ? wallet.ledger.map((entry) => `
-                <tr>
-                    <td>${escapeHtml(entry.entry_type || "-")}</td>
-                    <td>${formatCurrency(entry.amount || 0)}</td>
-                    <td>${formatCurrency(entry.balance_after || 0)}</td>
-                    <td>${escapeHtml(entry.note || "-")}</td>
-                    <td>${formatDate(entry.created_at)}</td>
-                </tr>`).join("")
-            : `<tr><td colspan="5" class="text-center text-muted py-3">Belum ada mutasi wallet.</td></tr>`;
-
+        renderMemberActivity(orders.orders || [], wallet.ledger || []);
     } catch (error) {
         setCustomerSession("", null);
         authPanel.hidden = false;
