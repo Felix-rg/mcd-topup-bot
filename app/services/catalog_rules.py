@@ -86,7 +86,7 @@ def cutoff(start: str, end: str, now: datetime):
     if not start and not end:
         return True, None
     def seconds(value):
-        if not re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?", value):
+        if not re.fullmatch(r"(?:[01]?[0-9]|2[0-3]):[0-5]?[0-9](?::[0-5][0-9])?", value):
             return None
         h, m, *rest = map(int, value.split(":"))
         return h * 3600 + m * 60 + (rest[0] if rest else 0)
@@ -219,6 +219,9 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         product_type = clean(raw.get("type"))
         n = exact_unit(item["name"], brand[1], brand[2])
         desc = clean(raw.get("desc"))
+        # This exact buyer instruction describes the destination, not a different bundle.
+        if brand[1] == "Mobile Legends" and desc == "no pelanggan = gabungan antara user_id dan zone_id":
+            desc = ""
         if desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
             n = None
         if not n or product_type not in {"umum", "reguler", "regular", "normal", "general", "prepaid"}:

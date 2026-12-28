@@ -115,3 +115,24 @@ def test_manual_alternative_title_is_not_duplicated():
     manual = manual_keys("old", "86 DM", "Mobile Legends")
     items, choices, _ = plan([row("new", 19500)], Policy(), NOW, manual=manual)
     assert not choices and items[0]["status"] == "review"
+
+
+def test_unpadded_digiflazz_cutoff_and_ml_destination_instruction():
+    midnight = NOW.replace(hour=17, minute=0)
+    assert cutoff("0:0", "0:1", midnight) == (False, 60)
+    assert cutoff("0:0", "0:1", midnight.replace(minute=1))[0]
+    assert cutoff("23:0", "23:30", NOW.replace(minute=0)) == (False, 1800)
+    assert cutoff("23:0", "0:1", NOW) == (False, 660)
+    assert cutoff("0:0", "0:0", NOW) == (True, None)
+    for bad in ("0:60", "0:000", "24:0", "0:", "0:x"):
+        assert cutoff(bad, "0:1", NOW) == (False, None)
+
+    desc = "no pelanggan = gabungan antara user_id dan zone_id"
+    offer = row("mlbb12", 3550, product_name="MOBILE LEGENDS 12 Diamond",
+                desc=desc, start_cut_off="0:0", end_cut_off="0:1")
+    items, choices, _ = plan([offer], Policy(), NOW)
+    assert choices and items[0]["status"] == "selected"
+    cached = items[0]["raw"]
+    assert not plan([cached], Policy(), midnight)[1]
+    assert plan([cached], Policy(), midnight.replace(minute=1))[1]
+    assert not plan([{**offer, "desc": desc + " khusus akun baru"}], Policy(), NOW)[1]
