@@ -377,20 +377,19 @@ function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang d
 }
 
 function renderSupportLinks(data) {
-    for (const row of document.querySelectorAll(".lx-support-links")) {
-        row.replaceChildren();
-        for (const [value, pattern, base, label] of [
-            [data.support_telegram, /^[a-zA-Z][a-zA-Z0-9_]{4,31}$/, "https://t.me/", "Chat Telegram"],
-            [data.support_whatsapp, /^628[0-9]{8,11}$/, "https://wa.me/", "Chat WhatsApp"]
-        ]) {
-            if (!value || !pattern.test(value)) continue;
-            const link = document.createElement("a");
-            link.href = base + value;
-            link.textContent = label;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            row.append(link);
+    for (const link of document.querySelectorAll(".lx-support-links [data-channel]")) {
+        const whatsapp = link.dataset.channel === "whatsapp";
+        const value = whatsapp ? data.support_whatsapp : data.support_telegram;
+        const pattern = whatsapp ? /^628[0-9]{8,11}$/ : /^[a-zA-Z][a-zA-Z0-9_]{4,31}$/;
+        const detail = link.querySelector("small");
+        link.hidden = typeof value !== "string" || !pattern.test(value);
+        if (link.hidden) {
+            link.removeAttribute("href");
+            if (detail) detail.textContent = "";
+            continue;
         }
+        link.href = (whatsapp ? "https://wa.me/" : "https://t.me/") + value;
+        if (detail) detail.textContent = whatsapp ? "+62 " + value.slice(2) : "@" + value;
     }
 }
 

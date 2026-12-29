@@ -455,11 +455,18 @@ class AdminRoutesTests(unittest.TestCase):
         html = self.client.get("/informasi/kontak").text
         self.assertIn('href="https://t.me/CSFFATOPUP"', html.split("<footer")[0])
         self.assertIn('href="https://t.me/CSFFATOPUP"', html.split("<footer")[1])
+        article, footer = html.split("<footer")
+        self.assertIn('class="lx-channel lx-care"', article)
+        self.assertIn('Telegram<small>@CSFFATOPUP</small>', article)
+        self.assertIn('aria-label="Telegram LIXAFA"', footer)
+        self.assertNotIn('@CSFFATOPUP', footer)
         self.assertEqual(save(support_telegram="https://t.me.example.org/a").status_code, 422)
         self.assertEqual(save(support_whatsapp="0812?text=abc").status_code, 422)
         self.assertEqual(save(support_telegram="", support_whatsapp="+62 812-0000-1234").status_code, 200)
         html = self.client.get("/informasi/kontak").text
         self.assertIn('href="https://wa.me/6281200001234"', html)
+        self.assertIn('WhatsApp<small>+62 81200001234</small>', html)
+        self.assertIn('aria-label="WhatsApp LIXAFA"', html.split("<footer")[1])
         self.assertNotIn("https://t.me/", html)
         self.assertEqual(save(support_whatsapp="").status_code, 200)
         self.assertNotIn("https://wa.me/", self.client.get("/informasi/kontak").text)
