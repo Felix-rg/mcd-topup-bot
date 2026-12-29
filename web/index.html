@@ -332,6 +332,7 @@
   }
 
   .game-card {
+    display:flex; flex-direction:column; align-items:stretch; height:100%;
     background: var(--card-bg); border: 1px solid var(--border);
     --card-radius: 18px;
     border-radius: var(--card-radius); overflow: hidden;
@@ -365,12 +366,21 @@
     text-transform: uppercase; color: #FFF; position: relative; z-index: 1;
   }
   .game-card-meta { flex-wrap:wrap;
+    margin-top:auto;
     display: flex; justify-content: space-between; gap: 8px;
     padding: 0 12px 12px; color: var(--muted); font-size: 11px;
     position: relative; z-index: 1;
   }
+  .game-badges {
+    position:absolute; left:8px; top:8px; right:8px; z-index:2;
+    display:flex; flex-wrap:wrap; gap:4px; pointer-events:none;
+  }
+  .game-badge[data-rank] {pointer-events:auto}
+  .game-badge[data-rank="Trending"] {color:#7bf5c7;border-color:#68d8ad80}
+  .game-badge[data-rank="Baru"] {color:#a9d4ff;border-color:#92c5ff80}
+  .game-badge[data-rank="Populer"] {color:#e1bcff;border-color:#d49aff80}
   .game-badge {
-    position: absolute; left: 10px; top: 10px; z-index: 2;
+    max-width:100%; overflow-wrap:anywhere;
     display: inline-flex; align-items: center; min-height: 24px;
     padding: 4px 9px; border-radius: 999px;
     background: rgba(5,5,5,0.78); border: 1px solid rgba(235,193,102,0.45);
@@ -1835,7 +1845,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=57"></script>
+<script defer src="/web/js/topup.js?v=58"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 
 <script>

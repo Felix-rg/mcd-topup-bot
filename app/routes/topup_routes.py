@@ -3434,7 +3434,10 @@ async def provider_cover(category: str = Query(max_length=80), name: str = Query
 
 @router.get("/api/products")
 async def get_public_products():
-    from app.services import provider_media
+    from app.services import catalog_popularity, provider_media
+    now_utc = datetime.now(timezone.utc)
+    # Database timestamps are UTC without timezone in both SQLite and PostgreSQL.
+    cutoff = now_utc.replace(tzinfo=None)
     covers = await provider_media.stored()
     rows = await db_query(
         """
@@ -3460,21 +3463,27 @@ async def get_public_products():
             COALESCE(p.multi, 0),
             p.start_cut_off,
             p.end_cut_off,
-            COALESCE(t.order_count,0), COALESCE(t.success_count,0)
+            COALESCE(t.sales,0), COALESCE(t.this_week,0), COALESCE(t.last_week,0)
         FROM products p
         LEFT JOIN (
-            SELECT nominal, COUNT(*) AS order_count,
-                   SUM(CASE WHEN topup_status='SUCCESS' THEN 1 ELSE 0 END) AS success_count
-            FROM topup GROUP BY nominal
+            SELECT nominal, COUNT(*) AS sales,
+                   SUM(CASE WHEN created_at >= :week THEN 1 ELSE 0 END) AS this_week,
+                   SUM(CASE WHEN created_at >= :fortnight AND created_at < :week THEN 1 ELSE 0 END) AS last_week
+            FROM topup
+            WHERE payment_status='PAID' AND topup_status='SUCCESS'
+              AND COALESCE(amount,price,0) > 0 AND refunded_at IS NULL
+              AND COALESCE(refund_status,'') != 'REFUNDED'
+              AND created_at >= :month AND created_at <= :now
+            GROUP BY nominal
         ) t ON t.nominal=p.sku
         WHERE p.active=1
           AND NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
                           AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP))
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.price
-        """
+        """,
+        {"week": cutoff - timedelta(days=7), "fortnight": cutoff - timedelta(days=14),
+         "month": cutoff - timedelta(days=30), "now": cutoff},
     )
-
-    now_utc = datetime.now(timezone.utc)
 
     categories: Dict[str, Dict[str, Any]] = {}
     flat_products = []
@@ -3502,8 +3511,9 @@ async def get_public_products():
             multi,
             start_cut_off,
             end_cut_off,
-            order_count,
             success_count,
+            this_week,
+            last_week,
         ) = row
         if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
             continue
@@ -3533,7 +3543,8 @@ async def get_public_products():
             "multi": bool(multi),
             "start_cut_off": start_cut_off or "",
             "end_cut_off": end_cut_off or "",
-            "order_count": int(order_count or 0),
+            "order_count": int(success_count or 0),
+            "_week": this_week, "_previous": last_week,
             "success_count": int(success_count or 0),
         }
 
@@ -3564,6 +3575,7 @@ async def get_public_products():
                 "product_count": 0,
                 "order_count": 0,
                 "success_count": 0,
+                "_week": 0, "_previous": 0,
                 "min_price": None,
                 "max_price": None,
                 "items": [],
@@ -3583,6 +3595,8 @@ async def get_public_products():
             provider_entry["promo_badge"] = product["promo_badge"]
         if not provider_entry["promo_url"] and product["promo_url"]:
             provider_entry["promo_url"] = product["promo_url"]
+        provider_entry["_week"] += product.pop("_week")
+        provider_entry["_previous"] += product.pop("_previous")
         provider_entry["product_count"] += 1
         provider_entry["order_count"] += product["order_count"]
         provider_entry["success_count"] += product["success_count"]
@@ -3607,13 +3621,7 @@ async def get_public_products():
         grouped_categories.append(
             {
                 "name": category_name,
-                "providers": [
-                    provider_map[key]
-                    for key in sorted(
-                        provider_map.keys(),
-                        key=lambda name: (-int(provider_map[name].get("order_count") or 0), name.lower()),
-                    )
-                ],
+                "providers": catalog_popularity.rank(category_name, provider_map),
             }
         )
 

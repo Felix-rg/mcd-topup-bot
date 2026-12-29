@@ -21,7 +21,7 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services.store_footer import storefront_html
-from app.services import catalog_automation, media, provider_media
+from app.services import catalog_automation, catalog_popularity, media, provider_media
 from app.services.care import install as install_care
 from app.routes import topup_routes, trial, care
 from app.routes.admin_routes import router as admin_router
@@ -41,12 +41,14 @@ async def lifespan(_: FastAPI):
     app.state.engine_task = engine_task
     catalog_task = asyncio.create_task(catalog_automation.scheduler())
     app.state.catalog_task = catalog_task
+    popularity = asyncio.create_task(catalog_popularity.scheduler())
     covers = asyncio.create_task(provider_media.scheduler())
     try:
         yield
     finally:
         covers.cancel()
-        await asyncio.gather(covers, return_exceptions=True)
+        popularity.cancel()
+        await asyncio.gather(covers, popularity, return_exceptions=True)
         catalog_task.cancel()
         engine_task.cancel()
         await asyncio.gather(catalog_task, return_exceptions=True)

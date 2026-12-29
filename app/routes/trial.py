@@ -259,7 +259,19 @@ async def catalog():
                 unlimited_stock=True,
             )
         )
-    return {"products": items}
+    # Keep storefront ordering while retaining sandbox stock and simulated prices.
+    by_sku = {item["sku"]: item for item in items}
+    categories = []
+    for category in current.get("categories", []):
+        providers = []
+        for provider in category["providers"]:
+            choices = [by_sku[p["sku"]] for p in provider["items"] if p["sku"] in by_sku]
+            if choices:
+                providers.append(dict(provider, items=choices, product_count=len(choices),
+                                      min_price=min(p["price"] for p in choices)))
+        if providers:
+            categories.append(dict(name=category["name"], providers=providers))
+    return {"products": items, "categories": categories}
 
 
 @router.post("/check-nickname")

@@ -662,6 +662,33 @@ class CustomerWalletTests(unittest.TestCase):
         self.assertEqual(orders.json()["orders"], [])
         self.assertEqual(tickets.json()["tickets"], [])
 
+    def test_storefront_counts_only_paid_fulfilled_recent_sales(self):
+        from app import database
+        from datetime import datetime, timedelta, timezone
+
+        async def seed():
+            for sku in ("ff1", "ff2"):
+                await database.db_execute("""INSERT INTO products (sku, provider, name, price, active, category)
+                    VALUES (:sku, 'Free Fire', :sku, 3000, 1, 'Games')""", {"sku": sku})
+            cases = [(1, "PAID", "SUCCESS", None, 3000)] * 5 + [
+                (31, "PAID", "SUCCESS", None, 3000), (3, "UNPAID", "SUCCESS", None, 3000),
+                (2, "PAID", "FAILED", None, 3000), (1, "PAID", "SUCCESS", "REFUNDED", 3000),
+                (1, "PAID", "SUCCESS", None, 0)]
+            for i, (days, paid, status, refund, amount) in enumerate(cases):
+                await database.db_execute("""INSERT INTO topup
+                    (id, nominal, payment_status, topup_status, refund_status, amount, created_at)
+                    VALUES (:id, :sku, :paid, :status, :refund, :amount, :created)""",
+                    dict(id=str(i), sku="ff1" if i % 2 else "ff2", paid=paid, status=status,
+                         refund=refund, amount=amount,
+                         created=datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)))
+
+        asyncio.run(seed())
+        data = self.client.get("/api/products").json()
+        ff = next(p for c in data["categories"] for p in c["providers"] if p["name"] == "Free Fire")
+        self.assertEqual(ff["order_count"], 5)
+        self.assertEqual(ff["popularity_badge"], "Terlaris")
+        self.assertNotIn("_week", ff["items"][0])
+
     def test_empty_catalog_art_uses_local_cover_without_overwriting_uploads(self):
         from app import database
         for brand, art in [("Free Fire", "free-fire"), ("Mobile Legends", "mobile-legends")]:

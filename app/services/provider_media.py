@@ -199,13 +199,10 @@ def game_images(game):
     return option
 
 
-async def search(query, *, preview=False):
+async def igdb_query(endpoint, body):
     global _token, _next
-    if not enabled() and not (preview and preview_enabled()):
-        raise HTTPException(409, "IGDB belum aktif. Unggah gambar dari perangkat.")
-    query = " ".join(query.split())[:100]
-    if not query:
-        raise HTTPException(400, "Masukkan judul game.")
+    if endpoint not in ("games", "popularity_primitives"):
+        raise ValueError("Unsupported IGDB resource")
     client_id = os.environ["IGDB_CLIENT_ID"].strip()
     try:
         async with _lock, httpx.AsyncClient(timeout=8) as client:
@@ -217,15 +214,24 @@ async def search(query, *, preview=False):
                 _token = client_id, data["access_token"], time.monotonic()+int(data["expires_in"])-90
             await asyncio.sleep(max(0, _next-time.monotonic()))
             _next = time.monotonic()+0.3
-            response = await client.post("https://api.igdb.com/v4/games", headers={
+            response = await client.post(f"https://api.igdb.com/v4/{endpoint}", headers={
                 "Client-ID": client_id, "Authorization": "Bearer "+_token[1]},
-                content=f'search {json.dumps(query, ensure_ascii=False)}; fields name,cover.image_id,artworks.image_id,artworks.width,artworks.height; limit 10;')
+                content=body)
             if response.status_code == 401:
                 _token = ("", "", 0)
-            games = response.raise_for_status().json()
-            return [option for game in games if (option := game_images(game))]
+            return response.raise_for_status().json()
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(502, "Tidak bisa membaca IGDB. Cek akses atau coba lagi nanti.") from None
+
+
+async def search(query, *, preview=False):
+    if not enabled() and not (preview and preview_enabled()):
+        raise HTTPException(409, "IGDB belum aktif. Unggah gambar dari perangkat.")
+    query = " ".join(query.split())[:100]
+    if not query:
+        raise HTTPException(400, "Masukkan judul game.")
+    games = await igdb_query("games", f'search {json.dumps(query, ensure_ascii=False)}; fields name,cover.image_id,artworks.image_id,artworks.width,artworks.height; limit 10;')
+    return [option for game in games if (option := game_images(game))]
 
 
 # Only the public games index is requested. No store data or credentials are sent.

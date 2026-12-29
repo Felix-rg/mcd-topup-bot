@@ -1995,8 +1995,16 @@ document.addEventListener("load", event => {
 function renderProviderCard(provider, category = provider.category) {
     const poster = category === "Games";
     const art = productArtwork(provider);
-    const badgeLabel = provider.promo_badge || (Number(provider.order_count || 0) > 0 ? "Popular" : "");
-    const badge = badgeLabel ? `<span class="game-badge">${escapeHtml(badgeLabel)}</span>` : "";
+    const reasons = {
+        Terlaris: "Penjualan sukses terbanyak di kategori ini dalam 30 hari",
+        Trending: "Pertumbuhan penjualan tertinggi dibanding 7 hari sebelumnya",
+        Populer: "Minat global tertinggi di antara game yang cocok di katalog",
+        Baru: "Baru tersedia dalam 7 hari terakhir"
+    };
+    const label = provider.popularity_badge;
+    const promo = provider.promo_badge ? `<span class="game-badge">${escapeHtml(provider.promo_badge)}</span>` : "";
+    const badge = promo + (label && reasons[label] && label !== provider.promo_badge
+        ? `<span class="game-badge" data-rank="${escapeHtml(label)}" title="${escapeHtml(reasons[label])}">${escapeHtml(label)}</span>` : "");
     const minPrice = provider.min_price !== null && provider.min_price !== undefined ? Number(provider.min_price || 0) : 0;
     const orderCount = Number(provider.order_count || 0);
     const itemCount = Number(provider.product_count || (provider.items || []).length || 0);
@@ -2006,11 +2014,11 @@ function renderProviderCard(provider, category = provider.category) {
                 ${poster ? '<span class="poster-art">' : ""}
                 <img width="480" height="${poster ? 640 : 240}" loading="lazy" decoding="async" src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" alt="">
                 ${poster ? "</span>" : ""}
-                ${badge}
+                ${badge ? `<span class="game-badges">${badge}</span>` : ""}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
                 <div class="game-card-meta">
                     <span>${minPrice ? `Mulai ${formatCurrency(minPrice)}` : "Lihat pilihan"}</span>
-                    <span>${orderCount ? `${orderCount.toLocaleString("id-ID")} order` : `${itemCount} item`}</span>
+                    <span>${orderCount ? `${orderCount.toLocaleString("id-ID")} terjual · 30 hari` : `${itemCount} item`}</span>
                 </div>
             </button>
         </div>`;
@@ -2245,7 +2253,7 @@ function renderNominals(provider) {
                     ${isPostpaid ? `<div class="small text-warning fw-semibold mt-1">Pascabayar</div>` : ""}
                     ${disabled ? `<div class="small text-danger fw-semibold mt-1">${providerAvailable ? "Stok habis" : "Provider gangguan"}</div>` : ""}
                     ${hasDiscount && promoBadge ? `<div class="small text-warning fw-semibold mt-1">${escapeHtml(promoBadge)}</div>` : ""}
-                    ${orderCount ? `<div class="small text-muted mt-1">${orderCount.toLocaleString("id-ID")} order</div>` : ""}
+                    ${orderCount ? `<div class="small text-muted mt-1">${orderCount.toLocaleString("id-ID")} terjual · 30 hari</div>` : ""}
                 </button>
             </div>`;
     }).join("");
