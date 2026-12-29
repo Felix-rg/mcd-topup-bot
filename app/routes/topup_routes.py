@@ -3590,7 +3590,7 @@ async def get_public_products():
             cover = covers.get(provider_media.identity(category_name, brand), {})
             if cover and provider_media.available(cover["url"]):
                 for entry in [group, *group["items"]]:
-                    entry.update(logo_url="", image_url=cover["url"], media_source=cover["source"])
+                    entry.update(logo_url="", image_url=provider_media.display_url(cover), media_source=cover["source"])
             group["fallback_image_url"] = cover_art.fallback(category_name, brand)
             if not group["image_url"] and not group["logo_url"]:
                 group["image_url"] = group["fallback_image_url"]

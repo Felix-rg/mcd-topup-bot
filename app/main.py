@@ -163,7 +163,7 @@ async def storefront_guard(request: Request, call_next):
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     if response.status_code in (200, 304) and re.fullmatch(
-        r"/web/(?:promo-card/|uploads/admin/(?:promos|products|logos|content)/)[0-9a-f]{32}\.(?:png|jpe?g|webp|gif)", path
+        r"/web/(?:promo-card/|provider-card/|uploads/admin/(?:promos|products|logos|content)/)[0-9a-f]{32}\.(?:png|jpe?g|webp|gif)", path
     ):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
     elif response.status_code in (200, 304) and path in ("/web/lixafa.webp", "/api/provider-cover.svg"):
@@ -253,6 +253,11 @@ def admin_login_page() -> FileResponse:
 @app.get("/admin-dashboard")
 def admin_dashboard_page() -> FileResponse:
     return FileResponse(WEB / "admin-dashboard.html")
+
+
+@app.get("/web/provider-card/{filename}", include_in_schema=False)
+def provider_card(filename: str) -> FileResponse:
+    return FileResponse(provider_media.legacy_preview(filename))
 
 
 @app.get("/web/promo-card/{filename}", include_in_schema=False)

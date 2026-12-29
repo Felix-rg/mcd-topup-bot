@@ -131,3 +131,48 @@ def test_cover_response_is_svg_and_cacheable():
     assert response.headers["content-type"].startswith("image/svg+xml")
     assert "public" in response.headers["cache-control"]
     assert "MAGIC CHESS" in response.text
+
+
+def test_old_cover_preview_recovers_insert_and_keeps_original(monkeypatch, tmp_path):
+    from PIL import Image
+    from fastapi.testclient import TestClient
+    from app.main import app
+    monkeypatch.setattr(covers.media, "UPLOAD_ROOT", tmp_path)
+    name = "a"*32 + ".webp"
+    source = tmp_path / "products" / name
+    source.parent.mkdir()
+    image = Image.new("RGB", (960, 480), "#112233")
+    image.paste(Image.new("RGB", (225, 225), "orange"), (367, 127))
+    image.save(source, "WEBP", quality=86)
+    old = source.read_bytes()
+    url = "/web/uploads/admin/products/" + name
+    record = {"url": url, "locked": True}
+    path = covers.display_url(record)
+    response = TestClient(app).get(path)
+    assert response.status_code == 200 and "immutable" in response.headers["cache-control"]
+    assert response.content == covers.legacy_preview(name).read_bytes()
+    assert source.read_bytes() == old
+    assert covers.display_url(dict(record, layout="fill")) == url
+    with Image.open(covers.legacy_preview(name)) as fixed:
+        assert fixed.size == (960, 480)
+        assert fixed.getchannel("R").getextrema()[0] > 235
+    with pytest.raises(HTTPException):
+        covers.legacy_preview("../"+name)
+
+
+def test_small_upload_fills_card(monkeypatch, tmp_path):
+    import io
+    from PIL import Image
+    monkeypatch.setattr(covers.media, "UPLOAD_ROOT", tmp_path)
+    buf = io.BytesIO()
+    Image.new("RGB", (365, 206), "white").save(buf, "JPEG")
+    filename = covers.convert(buf.getvalue()).split("/")[-1]
+    with Image.open(tmp_path / "products" / filename) as card:
+        assert card.size == (960, 480)
+        assert card.getchannel("G").getextrema()[0] > 245
+
+
+def test_mobile_titles_do_not_match_pc_editions(monkeypatch):
+    monkeypatch.setattr(covers, "_game_index", {"pubg battlegrounds": 1, "mobile legends bang bang": 2})
+    assert covers._indexed_game("PUBG Mobile") is None
+    assert covers._indexed_game("Mobile Legends") == 2

@@ -7,10 +7,12 @@ import logging
 import os
 import re
 import time
+import threading
+from uuid import uuid4
 
 import httpx
 from fastapi import HTTPException
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageOps
 
 from app.database import db_execute_rowcount, db_query
 from app.services import cover_art, media
@@ -69,11 +71,82 @@ async def inventory():
     for key, group in groups.items():
         record = records.get(key, {})
         url = record.get("url", "")
-        group.update(url=url or group["original"], fallback=cover_art.fallback(group["category"], group["name"]), locked=record.get("locked", False),
+        group.update(url=display_url(record) if url and available(url) else group["original"],
+                     free_missing=group["category"] == "Games" and bool(_game_index)
+                     and not _indexed_game(group["name"]),
+                     fallback=cover_art.fallback(group["category"], group["name"]), locked=record.get("locked", False),
                      title=GAME_TITLES.get(group["name"].casefold(), group["name"]),
                      source=record.get("source") or ("Produk" if group["original"] else ""),
                      broken=bool(url and not available(url)))
     return sorted(groups.values(), key=lambda g: (g["category"], g["name"]))
+
+
+def display_url(record):
+    url = record["url"]
+    if record.get("layout") == "fill" or not url.endswith(".webp"):
+        return url
+    return url.replace("/web/uploads/admin/products/", "/web/provider-card/", 1)
+
+
+def _padding(image):
+    # Old cards had a centered insert with a blurred border. Detect the first
+    # sharp seam from either side, allowing a one-pixel offset for odd widths.
+    w, h = image.size
+    center = image.crop((0, h//3, w, h-h//3))
+    edges = ImageChops.difference(center, ImageChops.offset(center, 1, 0))
+    profile = edges.resize((w, 1), Image.Resampling.BOX).tobytes()
+    for i in range(1, w//2 - 16):
+        if max(profile[i], profile[w-i]) >= 10:
+            return i + 3
+    return 0
+
+
+def _fill(image):
+    size = (960, 480)
+    # Keep transparent logos intact. Opaque artwork fills the whole card.
+    if image.getchannel("A").getextrema()[0] < 255:
+        logo = ImageOps.contain(image, size, Image.Resampling.LANCZOS)
+        result = Image.new("RGB", size, "#151413")
+        result.paste(logo, ((960-logo.width)//2, (480-logo.height)//2), logo)
+        return result
+    # Keep the lower part of square game icons visible on wide cards.
+    focus = 0.73 if 0.95 <= image.width / image.height <= 1.05 else 0.55
+    return ImageOps.fit(image.convert("RGB"), size, Image.Resampling.LANCZOS, centering=(0.5, focus))
+
+
+_legacy_lock = threading.Lock()
+
+
+def legacy_preview(filename):
+    if not media.PROMO_FILE.fullmatch(filename) or not filename.endswith(".webp"):
+        raise HTTPException(404, "Sampul tidak ditemukan.")
+    source = media.UPLOAD_ROOT / "products" / filename
+    if not source.is_file():
+        raise HTTPException(404, "Sampul tidak ditemukan.")
+    target = source.with_name(filename + ".fill-v1.webp")
+    if target.is_file():
+        return target
+    with _legacy_lock:
+        if target.is_file():
+            return target
+        temp = target.with_suffix("." + uuid4().hex + ".part")
+        try:
+            with Image.open(source, formats=["WEBP"]) as image:
+                if image.size != (960, 480) or image.is_animated:
+                    return source
+                gray = image.convert("L")
+                x = _padding(gray)
+                y = _padding(gray.transpose(Image.Transpose.TRANSPOSE))
+                if x <= 2 and y <= 2:
+                    return source
+                art = image.crop((x, y, 960-x, 480-y))
+                _fill(art.convert("RGBA")).save(temp, "WEBP", quality=90)
+                temp.replace(target)
+                return target
+        except (OSError, ValueError, Image.DecompressionBombError):
+            return source
+        finally:
+            temp.unlink(missing_ok=True)
 
 
 def convert(content):
@@ -84,14 +157,7 @@ def convert(content):
             if src.width * src.height > 16_000_000 or getattr(src, "is_animated", False):
                 raise ValueError
             src.draft("RGB", (960, 480))
-            src.thumbnail((960, 960), Image.Resampling.LANCZOS)
-            fg = ImageOps.exif_transpose(src).convert("RGBA")
-            fg.thumbnail((960, 480), Image.Resampling.LANCZOS)
-            # Keep portrait box art readable on the storefront's wide cards.
-            bg = Image.new("RGB", (960, 480), "#151413")
-            backdrop = ImageOps.fit(fg, bg.size).filter(ImageFilter.GaussianBlur(26))
-            bg.paste(backdrop, mask=backdrop.getchannel("A").point(lambda x: x // 3))
-            bg.paste(fg, ((960-fg.width)//2, (480-fg.height)//2), fg)
+            bg = _fill(ImageOps.exif_transpose(src).convert("RGBA"))
             out = io.BytesIO()
             bg.save(out, "WEBP", quality=86)
             return media.save_image("products", ".webp", out.getvalue())
@@ -143,6 +209,14 @@ def game_key(value):
     return " ".join(re.findall(r"\w+", value.casefold().replace("_", " ")))
 
 
+def _indexed_game(title):
+    name = game_key(title)
+    if name in _game_index:
+        return _game_index[name]
+    alias = GAME_TITLES.get(title.casefold())
+    return _game_index.get(game_key(alias)) if alias else None
+
+
 async def free_game_id(title):
     global _game_index, _index_until
     async with _index_lock:
@@ -171,7 +245,7 @@ async def free_game_id(title):
                 logging.warning("FreeToGame index unavailable, retry in 15 minutes")
         if not _game_index:
             raise HTTPException(503, "FreeToGame belum dapat dihubungi. Sistem akan mencoba lagi.")
-        return _game_index.get(game_key(title))
+        return _indexed_game(title)
 
 
 async def automatic_cover(group):
@@ -245,7 +319,7 @@ async def save(group, actor, action, *, content=None, code="", query=""):
             raise HTTPException(400, "Pilih gambar dahulu.")
         async with _encode:
             url = await asyncio.to_thread(convert, content)
-        current = dict(url=url, locked=action != "auto", source=source)
+        current = dict(url=url, layout="fill", locked=action != "auto", source=source)
     params = dict(key=key, value=json.dumps(current), actor=actor)
     if old is None:
         changed = await db_execute_rowcount("""INSERT INTO site_settings(key,value,updated_by)

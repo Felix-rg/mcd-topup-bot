@@ -314,7 +314,9 @@ async def run():
                 assert (await edit("unlock")).status_code == 200
                 assert (await edit("reset")).status_code == 200
                 option = dict(name="Magic Chess: Go Go", code="co123")
-                with patch.object(provider_media, "search", AsyncMock(return_value=[option,option])) as lookup, \
+                with patch.object(provider_media, "free_game_id", AsyncMock(return_value=None)), \
+                     patch.object(provider_media, "enabled", return_value=True), \
+                     patch.object(provider_media, "search", AsyncMock(return_value=[option,option])) as lookup, \
                      patch.object(provider_media, "download", AsyncMock(return_value=buf.getvalue())):
                     assert (await edit("auto")).json()["result"] == "review"
                     lookup.return_value = [option]
@@ -323,7 +325,7 @@ async def run():
                     assert (await public())[0]["media_source"] == "IGDB"
                     (Path(directory)/"products"/Path((await game_media())["url"]).name).unlink()
                     assert (await game_media())["broken"]
-                    assert (await public())[0]["image_url"].startswith("/web/art/")
+                    assert (await public())[0]["image_url"].startswith("/api/provider-cover.svg?")
             # Data and airtime share a carrier but never a storefront SKU.
             await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
                                                       {"category":"Data","brands":["Telkomsel"]}]})

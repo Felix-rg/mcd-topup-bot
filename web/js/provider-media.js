@@ -9,7 +9,8 @@
     const eligible = v => v.category === "Games" && !v.locked && v.active && missing(v);
     function label(v) {
         if(v.broken) return "Gambar rusak";
-        if(!v.url) return "Desain otomatis LIXAFA";
+        if(!v.url) return "Sampul bawaan LIXAFA";
+        if(v.source==="Manual")return "Unggahan admin" + (v.locked ? " · Terkunci" : "");
         return v.source + (v.locked ? " · Terkunci" : "");
     }
     function draw() {
@@ -28,7 +29,8 @@
                 <span>${escape(v.category)}</span></div>
                 <div class="pm-body"><h3>${escape(v.name)}</h3>
                 <small>${v.count} produk · <span data-status>${escape(label(v))}</span></small>
-                ${pending.has(v.id) ? "<p>Pilih sendiri, belum ada hasil yang cocok persis.</p>" : ""}
+                ${!v.url && v.free_missing ? "<p>Belum ada judul yang cocok di FreeToGame.</p>"
+                    : pending.has(v.id) ? "<p>Belum ada hasil yang cocok persis.</p>" : ""}
                 <div class="pm-actions">
                 ${v.locked ? "" : `<button data-do="upload" class="pm-gold">Unggah</button>
                 <input type="file" hidden accept="image/jpeg,image/png,image/webp">
