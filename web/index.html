@@ -354,7 +354,8 @@
 
   .game-card {
     background: var(--card-bg); border: 1px solid var(--border);
-    border-radius: 12px; overflow: hidden;
+    --card-radius: 18px;
+    border-radius: var(--card-radius); overflow: hidden;
     text-align: center; cursor: pointer; transition: all 0.25s;
     position: relative; width: 100%; padding: 0; color: inherit;
     font: inherit; appearance: none;
@@ -369,7 +370,14 @@
   #storeSupport { color:var(--gold); overflow-wrap:anywhere; }
   [data-needs-checkout]:disabled { opacity:0.65; cursor:not-allowed; }
   .game-card img { width: 100%; height: auto; aspect-ratio: 2 / 1; object-fit: cover; display: block; }
-  .poster-art { display:block; position:relative; overflow:hidden; aspect-ratio:3/4; background:#141414; }
+  .poster-art {
+    display:block; position:relative; overflow:hidden; aspect-ratio:3/4; background:#141414;
+    /* Clip the composited blur and poster together inside the 1px card border. */
+    --corner: calc(var(--card-radius) - 1px);
+    isolation:isolate;
+    border-radius:var(--corner) var(--corner) 0 0;
+    clip-path:inset(0 round var(--corner) var(--corner) 0 0);
+  }
   .poster-art::before { content:""; position:absolute; inset:-10%; background:var(--poster-bg) center/cover; filter:blur(16px) brightness(.5); }
   .game-card .poster-art img { position:absolute; inset:0; height:100%; aspect-ratio:3/4; object-fit:contain; }
   @media (min-width:1200px) { .game-posters > .col-lg-3 { width:20%; } }
@@ -1206,7 +1214,7 @@
   #storeNotice { font-size:13px; color:#ebc166; max-width:44ch; margin-bottom:18px }
   #produk-section { scroll-margin-top:70px; padding-top:36px }
   .features-strip { padding-bottom:0 }
-  .feature-card,.game-card,.step-card-info,.order-card { border-radius:18px }
+  .feature-card,.step-card-info,.order-card { border-radius:18px }
   .feature-text p { margin:0 }
   .storefront-search input { border-radius:16px }
   @media(max-width:960px){
