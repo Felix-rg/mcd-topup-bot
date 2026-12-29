@@ -26,3 +26,12 @@
 #pm-grid [data-results]{flex:1 0 100%;display:grid;gap:6px;max-height:290px;overflow:auto}
 #pm-grid [data-results] button{display:flex;align-items:center;gap:12px;text-align:left}
 #pm-grid [data-results] img{width:42px}
+.pm-import{padding:14px 16px;margin-bottom:18px;background:#171714;border:1px solid #423923;border-radius:14px}
+.pm-import summary,#pm-help a{color:#ffd67a}
+#pm-bulk,#pm-review h3,#pm-review .pm-actions{margin-top:14px}
+#pm-review h3{font-size:1.1rem}
+.pm-lines{max-height:56vh;overflow:auto}
+.pm-line{display:grid;grid-template-columns:76px 1fr 1fr auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid #39362f}
+.pm-line img{width:100%;height:56px;object-fit:contain}
+#pm-review small{display:block;color:#ffda87}
+@media(max-width:720px){.pm-line{grid-template-columns:56px minmax(0,1fr) auto}.pm-line select{grid-column:1/-1;grid-row:2}.pm-line button{grid-column:3;grid-row:1}}

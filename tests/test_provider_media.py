@@ -37,3 +37,97 @@ async def test_igdb_sources_are_restricted_and_tokens_are_reused(monkeypatch):
     assert await covers.download("co123") == b"test-image"
     with pytest.raises(HTTPException):
         await covers.download("https://example.com/file")
+
+
+@pytest.mark.asyncio
+async def test_free_game_exact_match_no_account(monkeypatch):
+    monkeypatch.delenv("IGDB_MEDIA_ENABLED", raising=False)
+    monkeypatch.setattr(covers, "_game_index", {})
+    monkeypatch.setattr(covers, "_index_until", 0)
+    urls = []
+
+    def respond(request):
+        urls.append(str(request.url))
+        assert "authorization" not in request.headers
+        if request.url.path == "/api/games":
+            return httpx.Response(200, json=[
+                {"title":"Valorant", "id":4, "thumbnail":"https://invalid.test/ignore.jpg"},
+                {"title":"PUBG: Battlegrounds", "id":5},
+                {"title":"Same", "id":6}, {"title":"Same", "id":7},
+            ])
+        return httpx.Response(200, content=b"image")
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: client(transport=httpx.MockTransport(respond), **kw))
+    assert await covers.automatic_cover({"name":"VALORANT"}) == (b"image", "FreeToGame")
+    for title in ("Same", "PUBG Mobile", "Valorant Mobile"):
+        assert await covers.automatic_cover({"name":title}) == (None, "")
+    assert urls == ["https://www.freetogame.com/api/games", "https://www.freetogame.com/g/4/thumbnail.jpg"]
+
+
+@pytest.mark.asyncio
+async def test_auto_does_not_replace_existing_or_locked(monkeypatch):
+    async def read(*args):
+        return []
+    monkeypatch.setattr(covers, "db_query", read)
+    group = dict(category="Games", id="x", original="/web/existing.jpg")
+    assert await covers.save(group, "admin", "auto") == "skipped"
+
+    async def locked(*args):
+        return [('{"locked":true}',)]
+    monkeypatch.setattr(covers, "db_query", locked)
+    with pytest.raises(HTTPException) as err:
+        await covers.save(group, "admin", "auto")
+    assert err.value.status_code == 409
+
+
+def test_artwork_is_local_and_escapes_labels():
+    from xml.etree import ElementTree
+    from app.services import cover_art
+    assert cover_art.fallback("Games", "Free Fire") == "/web/art/free-fire.svg"
+    assert cover_art.fallback("Games", "A & B").endswith("name=A+%26+B")
+    for name in ("A & B", '<script>"x"</script>', "Magic Chess: Go Go", "A"*120):
+        svg = cover_art.render("Games", name)
+        assert "<SCRIPT" not in svg
+        ElementTree.fromstring(svg)
+
+
+@pytest.mark.asyncio
+async def test_auto_persists_local_webp_and_credit(monkeypatch, tmp_path):
+    import io
+    import json
+    from PIL import Image
+    monkeypatch.setattr(covers.media, "UPLOAD_ROOT", tmp_path)
+    image = io.BytesIO()
+    Image.new("RGB", (1200, 600), "green").save(image, "JPEG")
+    saved = {}
+
+    async def lookup(group):
+        return image.getvalue(), "FreeToGame"
+
+    async def read(*args):
+        return []
+
+    async def write(sql, fields):
+        saved.update(json.loads(fields["value"]))
+        return 1
+
+    monkeypatch.setattr(covers, "automatic_cover", lookup)
+    monkeypatch.setattr(covers, "db_query", read)
+    monkeypatch.setattr(covers, "db_execute_rowcount", write)
+    group = dict(id="x", category="Games", original="", name="Valorant")
+    assert await covers.save(group, "scheduler", "auto") == "saved"
+    assert saved["source"] == "FreeToGame" and not saved["locked"]
+    assert covers.available(saved["url"])
+    with Image.open(next((tmp_path / "products").glob("*.webp"))) as result:
+        assert result.size == (960, 480)
+
+
+def test_cover_response_is_svg_and_cacheable():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    response = TestClient(app).get("/api/provider-cover.svg", params={"category":"Games", "name":"Magic Chess"})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert "public" in response.headers["cache-control"]
+    assert "MAGIC CHESS" in response.text

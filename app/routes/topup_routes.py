@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from app.services import cover_art
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
@@ -3417,6 +3418,13 @@ async def render_public_page(slug: str) -> HTMLResponse:
     """
     return HTMLResponse(body)
 
+@router.get("/api/provider-cover.svg")
+async def provider_cover(category: str = Query(max_length=80), name: str = Query(max_length=120)):
+    return Response(cover_art.render(category, name), media_type="image/svg+xml",
+                    headers={
+                        "Content-Security-Policy": "default-src 'none'; sandbox"})
+
+
 @router.get("/api/products")
 async def get_public_products():
     from app.services import provider_media
@@ -3583,8 +3591,7 @@ async def get_public_products():
             if cover and provider_media.available(cover["url"]):
                 for entry in [group, *group["items"]]:
                     entry.update(logo_url="", image_url=cover["url"], media_source=cover["source"])
-            art = {"free fire": "free-fire", "mobile legends": "mobile-legends"}.get(brand.casefold(), "digital")
-            group["fallback_image_url"] = f"/web/art/{art}.svg"
+            group["fallback_image_url"] = cover_art.fallback(category_name, brand)
             if not group["image_url"] and not group["logo_url"]:
                 group["image_url"] = group["fallback_image_url"]
             for item in group["items"]:

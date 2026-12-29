@@ -40,13 +40,12 @@ async def lifespan(_: FastAPI):
     app.state.engine_task = engine_task
     catalog_task = asyncio.create_task(catalog_automation.scheduler())
     app.state.catalog_task = catalog_task
-    covers = asyncio.create_task(provider_media.scheduler()) if provider_media.enabled() else None
+    covers = asyncio.create_task(provider_media.scheduler())
     try:
         yield
     finally:
-        if covers:
-            covers.cancel()
-            await asyncio.gather(covers, return_exceptions=True)
+        covers.cancel()
+        await asyncio.gather(covers, return_exceptions=True)
         catalog_task.cancel()
         engine_task.cancel()
         await asyncio.gather(catalog_task, return_exceptions=True)
@@ -167,7 +166,7 @@ async def storefront_guard(request: Request, call_next):
         r"/web/(?:promo-card/|uploads/admin/(?:promos|products|logos|content)/)[0-9a-f]{32}\.(?:png|jpe?g|webp|gif)", path
     ):
         response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
-    elif response.status_code in (200, 304) and path == "/web/lixafa.webp":
+    elif response.status_code in (200, 304) and path in ("/web/lixafa.webp", "/api/provider-cover.svg"):
         response.headers["Cache-Control"] = "public, max-age=604800"
     elif response.status_code in (200, 304) and path.startswith(("/web/js/", "/web/css/")):
         response.headers["Cache-Control"] = "public, max-age=86400" if request.query_params.get("v") else "no-cache"

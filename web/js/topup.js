@@ -1563,6 +1563,8 @@ async function loadProducts() {
                 providerIndex[key] ??= provider;
             }
         }
+        const freeCredit = document.getElementById("free-credit");
+        if (freeCredit) freeCredit.hidden = !products.some(p=>p.media_source==="FreeToGame");
         const credit = document.getElementById("media-credit");
         if (credit) credit.hidden = !products.some(p=>p.media_source==="IGDB");
         renderGameList();

@@ -13,7 +13,7 @@ from fastapi import HTTPException
 from PIL import Image, ImageFilter, ImageOps
 
 from app.database import db_execute_rowcount, db_query
-from app.services import media
+from app.services import cover_art, media
 from app.services.catalog_routing import delivery_kind
 from app.services.product_utils import normalized_category_name, normalized_provider_name
 
@@ -69,7 +69,7 @@ async def inventory():
     for key, group in groups.items():
         record = records.get(key, {})
         url = record.get("url", "")
-        group.update(url=url or group["original"], locked=record.get("locked", False),
+        group.update(url=url or group["original"], fallback=cover_art.fallback(group["category"], group["name"]), locked=record.get("locked", False),
                      title=GAME_TITLES.get(group["name"].casefold(), group["name"]),
                      source=record.get("source") or ("Produk" if group["original"] else ""),
                      broken=bool(url and not available(url)))
@@ -133,12 +133,75 @@ async def search(query):
         raise HTTPException(502, "Tidak bisa membaca IGDB. Cek akses atau coba lagi nanti.") from None
 
 
-async def download(code):
+# Only the public games index is requested. No store data or credentials are sent.
+_game_index = {}
+_index_until = 0.0
+_index_lock = asyncio.Lock()
+
+
+def game_key(value):
+    return " ".join(re.findall(r"\w+", value.casefold().replace("_", " ")))
+
+
+async def free_game_id(title):
+    global _game_index, _index_until
+    async with _index_lock:
+        if time.monotonic() >= _index_until:
+            _index_until = time.monotonic() + 900
+            try:
+                async with httpx.AsyncClient(timeout=12) as client:
+                    response = await client.get("https://www.freetogame.com/api/games")
+                    response.raise_for_status()
+                    rows = response.json()
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError
+                index = {}
+                for row in rows:
+                    if not isinstance(row, dict) or not isinstance(row.get("title"), str):
+                        continue
+                    key = game_key(row["title"])
+                    number = row.get("id")
+                    if key and type(number) is int and 0 < number < 10**9:
+                        index[key] = number if key not in index else None
+                if not index:
+                    raise ValueError
+                _game_index = index
+                _index_until = time.monotonic() + 86400
+            except (ValueError, httpx.HTTPError):
+                logging.warning("FreeToGame index unavailable, retry in 15 minutes")
+        if not _game_index:
+            raise HTTPException(503, "FreeToGame belum dapat dihubungi. Sistem akan mencoba lagi.")
+        return _game_index.get(game_key(title))
+
+
+async def automatic_cover(group):
+    try:
+        number = await free_game_id(group["name"])
+        if number:
+            return await download(str(number), free=True), "FreeToGame"
+    except HTTPException:
+        if not enabled():
+            raise
+    if enabled():
+        title = GAME_TITLES.get(group["name"].casefold(), group["name"])
+        options = await search(title)
+        accepted = {title.casefold(), group["name"].casefold()}
+        exact = [v for v in options if v["name"].casefold() in accepted]
+        if len(exact) == 1:
+            return await download(exact[0]["code"]), "IGDB"
+    return None, ""
+
+
+async def download(code, *, free=False):
+    if free and not re.fullmatch(r"[0-9]{1,9}", code):
+        raise HTTPException(400, "ID game tidak valid.")
     if not re.fullmatch("[A-Za-z0-9_-]{1,80}", code):
         raise HTTPException(400, "Pilihan gambar tidak valid.")
     try:
         async with httpx.AsyncClient(timeout=10) as client:
             url = f"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/{code}.jpg"
+            if free:
+                url = f"https://www.freetogame.com/g/{code}/thumbnail.jpg"
             async with client.stream("GET", url) as response:
                 response.raise_for_status()
                 content = bytearray()
@@ -148,7 +211,7 @@ async def download(code):
                         raise HTTPException(400, "Gambar melebihi 5 MB.")
                 return bytes(content)
     except httpx.HTTPError:
-        raise HTTPException(502, "Sampul IGDB gagal diunduh.") from None
+        raise HTTPException(502, "Sampul game gagal diunduh.") from None
 
 
 async def save(group, actor, action, *, content=None, code="", query=""):
@@ -165,27 +228,24 @@ async def save(group, actor, action, *, content=None, code="", query=""):
     elif action == "reset":
         current = dict(url="")
     else:
-        if action in ("pick", "auto"):
-            if group["category"] != "Games":
-                raise HTTPException(400, "IGDB khusus kategori Games.")
-            if action == "auto" and (group["original"] or available(current.get("url",""))):
+        source = "Manual"
+        if action in ("pick", "auto") and group["category"] != "Games":
+            raise HTTPException(400, "Pencarian sampul khusus kategori Games.")
+        if action == "auto":
+            if group["original"] or available(current.get("url", "")):
                 return "skipped"
-            name = GAME_TITLES.get(group["name"].casefold(), group["name"])
-            options = await search(name if action == "auto" else query)
-            if action == "auto":
-                accepted = {name.casefold(), group["name"].casefold()}
-                exact = [v for v in options if v["name"].casefold() in accepted]
-                if len(exact) != 1:
-                    return "review"
-                code = exact[0]["code"]
-            elif not any(v["code"] == code for v in options):
+            content, source = await automatic_cover(group)
+            if not content:
+                return "review"
+        elif action == "pick":
+            if not any(v["code"] == code for v in await search(query)):
                 raise HTTPException(409, "Pilihan berubah. Cari ulang judul game.")
-            content = await download(code)
+            content, source = await download(code), "IGDB"
         elif action != "upload" or not content:
             raise HTTPException(400, "Pilih gambar dahulu.")
         async with _encode:
             url = await asyncio.to_thread(convert, content)
-        current = dict(url=url, locked=action != "auto", source="Manual" if action=="upload" else "IGDB")
+        current = dict(url=url, locked=action != "auto", source=source)
     params = dict(key=key, value=json.dumps(current), actor=actor)
     if old is None:
         changed = await db_execute_rowcount("""INSERT INTO site_settings(key,value,updated_by)
@@ -210,7 +270,13 @@ async def scheduler():
                         or (group["url"] and not group["broken"]) or attempted.get(key,0)>time.monotonic()):
                     continue
                 attempted[key] = time.monotonic()+1800
-                await save(group, "scheduler", "auto")
+                try:
+                    await save(group, "scheduler", "auto")
+                except HTTPException as exc:
+                    logging.warning("Cover lookup deferred: HTTP %s", exc.status_code)
+                    if exc.status_code == 503:
+                        break
+                    continue
                 attempted[key] = time.monotonic()+86400
         except Exception as exc:
-            logging.warning("IGDB sync deferred: %s", type(exc).__name__)
+            logging.warning("Cover sync deferred: %s", type(exc).__name__)
