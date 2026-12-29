@@ -35,3 +35,6 @@
 .pm-line img{width:100%;height:56px;object-fit:contain}
 #pm-review small{display:block;color:#ffda87}
 @media(max-width:720px){.pm-line{grid-template-columns:56px minmax(0,1fr) auto}.pm-line select{grid-column:1/-1;grid-row:2}.pm-line button{grid-column:3;grid-row:1}}
+#pm-grid .pm-sample{margin:10px 0;color:#ffd780;font-size:.84rem}
+#pm-grid .pm-sample img{width:100%;display:block;aspect-ratio:2;object-fit:cover;border-radius:10px;margin-bottom:5px}
+#pm-grid .pm-result{color:#ffda84}

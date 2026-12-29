@@ -2699,7 +2699,8 @@ async def edit_information(
 
 @router.get("/api/provider-media")
 async def list_media(_: dict = Depends(_require_permission("products:manage"))):
-    return dict(items=await provider_media.inventory(), igdb=provider_media.enabled())
+    return dict(items=await provider_media.inventory(), igdb=provider_media.enabled(),
+                igdb_preview=provider_media.preview_enabled())
 
 
 @router.post("/api/provider-media/{key}")
@@ -2709,6 +2710,8 @@ async def edit_media(key: str, action: str = Form(...), query: str = Form("", ma
     item = next((v for v in await provider_media.inventory() if v["id"] == key), None)
     if not item:
         raise HTTPException(404, "Provider tidak ditemukan. Muat ulang.")
+    if action == "preview":
+        return await provider_media.preview_game(item)
     if action == "search" and item["category"] == "Games":
         return dict(options=await provider_media.search(query))
     content = await file.read(MAX_BYTES+1) if file else None

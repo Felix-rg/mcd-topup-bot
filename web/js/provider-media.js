@@ -5,6 +5,9 @@
     const get = selector => root.querySelector(selector);
     const escape = value => escapeHtml(String(value ?? ""));
     let items = [], online = false, busy = false, pending = new Set();
+    let preview = false;
+    const results = new Map();
+    const activeGame = v => v.category === "Games" && v.active;
     const missing = v => !v.url || v.broken;
     const eligible = v => v.category === "Games" && !v.locked && v.active && missing(v);
     function label(v) {
@@ -20,16 +23,23 @@
             (!filter || filter==="empty" && missing(v) || filter==="lock" && v.locked ||
              filter==="review" && pending.has(v.id) || filter==="broken" && v.broken));
         get("#pm-stats").textContent = items.length+" provider · "+items.filter(missing).length+" tanpa gambar sumber";
-        get("#pm-all").disabled = !items.some(eligible);
+        get("#pm-all").disabled = !items.some(online || preview ? activeGame : eligible);
+        get("#pm-all").textContent = preview ? "Generate semua · Pratinjau" :
+            online ? "Generate semua · Terapkan" : "Cari sampul game sekarang";
         get("#pm-grid").innerHTML = list.map(v=>{
             const src = !v.broken && /^(?:\/web\/|https:\/\/)/i.test(v.url) ? v.url : v.fallback;
+            const result = results.get(v.id);
             const own = v.source==="Manual" || ["IGDB","FreeToGame"].includes(v.source);
             return `<article data-id="${v.id}">
                 <div class="pm-art">${src ? `<img src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<i class="bi bi-image"></i>'}
                 <span>${escape(v.category)}</span></div>
                 <div class="pm-body"><h3>${escape(v.name)}</h3>
                 <small>${v.count} produk · <span data-status>${escape(label(v))}</span></small>
-                ${!v.url && v.free_missing ? "<p>Belum ada judul yang cocok di FreeToGame.</p>"
+                ${result ? `<p class="pm-result">${escape(result.text)}</p>
+                    ${result.code ? `<figure class="pm-sample"><img alt="Pratinjau sampul IGDB" loading="lazy" referrerpolicy="no-referrer"
+                    src="https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${escape(result.code)}.jpg">
+                    <figcaption>Pratinjau IGDB · Belum terbit</figcaption></figure>` : ""}` :
+                    !v.url && v.free_missing ? "<p>Belum ada judul yang cocok di FreeToGame.</p>"
                     : pending.has(v.id) ? "<p>Belum ada hasil yang cocok persis.</p>" : ""}
                 <div class="pm-actions">
                 ${v.locked ? "" : `<button data-do="upload" class="pm-gold">Unggah</button>
@@ -45,8 +55,15 @@
         const data = await api(endpoint);
         items = data.items;
         online = data.igdb;
+        preview = data.igdb_preview;
         get("#pm-help").innerHTML = 'Sampul game dicari otomatis lewat <a href="https://www.freetogame.com/" target="_blank" rel="noopener">FreeToGame</a>' +
             (online ? ' dan IGDB' : '') + '. Jika tidak cocok, desain LIXAFA tetap tampil. Satu sampul berlaku untuk semua nominal.';
+        if(preview || online){
+            get("#pm-help").innerHTML = '<a href="https://www.igdb.com/" target="_blank" rel="noopener">IGDB</a> · ' +
+                (preview ? 'Uji semua game aktif. Lihat hasil di bawah sampul saat ini. Etalase tidak berubah.' :
+                'Gambar yang cocok langsung terbit dan bisa menggantikan FreeToGame. Sampul manual, terkunci, dan IGDB yang masih tersedia tetap dipakai.') +
+                ' Pencarian mencakup semua game aktif meski daftar sedang difilter. Biarkan halaman terbuka sampai selesai.';
+        }
         draw();
         if(batchRows.length)drawBatch();
     }
@@ -66,6 +83,7 @@
     }
     async function update(id,action,fields){
         await send(id,action,fields);
+        results.delete(id);
         pending.delete(id);
         await refresh();
         note(action==="reset"?"Sampul bawaan dipulihkan.":"Perubahan tersimpan.");
@@ -161,6 +179,10 @@
         note(saved+" sampul tersimpan. "+batchRows.length+" belum tersimpan.");
     }
     root.addEventListener("error", e=>{
+        if(e.target.closest?.(".pm-sample")){
+            e.target.closest(".pm-sample").textContent="Gambar IGDB tidak dapat dimuat.";
+            return;
+        }
         const card=e.target.closest("article[data-id]");
         if(!card || e.target.tagName!=="IMG" || !e.target.closest(".pm-art"))return;
         const item=items.find(x=>x.id===card.dataset.id);
@@ -209,19 +231,38 @@
             return run(saveBatch);
         }
         if(btn.id==="pm-all")return run(async()=>{
-            const batch=items.filter(eligible);
-            let saved=0;
-            let error="";
-            for(const [i,v] of batch.entries()){
-                note("Mencari "+(i+1)+" dari "+batch.length+" · "+v.name);
-                let result;
-                try { ({result}=await send(v.id,"auto")); }
-                catch(err){error=err.message;break;}
-                if(result==="review")pending.add(v.id);
-                if(result==="saved"){saved++;pending.delete(v.id);}
-            }
             await refresh();
-            note(saved+" sampul tersimpan. "+pending.size+" tanpa kecocokan. "+error);
+            const action=preview?"preview":online?"generate":"auto";
+            const batch=items.filter(online || preview ? activeGame : eligible);
+            const labels={preview:"Cocok dengan judul game",saved:"Sampul terbit",review:"Perlu diperiksa · Tidak ada satu judul yang cocok",skipped:"Sampul dipertahankan"};
+            let matched=0, skipped=0, review=0, failed=0;
+            results.clear();
+            pending.clear();
+            get("#pm-q").value="";
+            get("#pm-filter").value="";
+            draw();
+            for(const [i,v] of batch.entries()){
+                note("Memeriksa "+(i+1)+" dari "+batch.length+" · "+v.name);
+                try {
+                    const {result,code}=await send(v.id,action);
+                    if(result==="review"){review++;pending.add(v.id);}
+                    else if(result==="skipped")skipped++;
+                    else if(result==="preview" || result==="saved")matched++;
+                    else throw Error("Hasil tidak dikenali.");
+                    results.set(v.id,{text:labels[result],code:result==="preview"?code:null});
+                }catch(err){
+                    failed++;
+                    pending.add(v.id);
+                    results.set(v.id,{text:"Gagal · "+err.message});
+                    if([401,403,429].includes(err.status))break;
+                }
+            }
+            if(preview)draw();
+            else await refresh();
+            const left=batch.length-results.size;
+            note(matched+(preview?" cocok":" terbit")+" · "+skipped+" dipertahankan · "+review+
+                " perlu diperiksa · "+failed+" gagal"+(left?" · "+left+" belum diproses":"")+
+                (preview?". Pratinjau saja, etalase tidak berubah.":""));
         });
         const card=btn.closest("article");
         if(!card)return;
@@ -257,6 +298,8 @@
         byId("page-title").textContent="Media Provider";
         root.style.display="block";
         if(busy)return;
+        results.clear();
+        pending.clear();
         if(batchRows.length)clearBatch();
         root.innerHTML=`<div class="pm-top"><div><strong id="pm-stats">Sampul provider</strong>
             <p id="pm-help"></p></div><button id="pm-all" class="pm-gold" disabled>Cari sampul game sekarang</button></div>

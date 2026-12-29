@@ -165,9 +165,14 @@ def convert(content):
         raise HTTPException(400, "Gunakan JPG, PNG atau WebP statis maksimal 16 megapiksel.") from None
 
 
-async def search(query):
+def preview_enabled():
+    return (os.getenv("IGDB_MEDIA_ENABLED", "").strip().lower() == "preview" and
+            all(os.getenv(k, "").strip() for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")))
+
+
+async def search(query, *, preview=False):
     global _token, _next
-    if not enabled():
+    if not enabled() and not (preview and preview_enabled()):
         raise HTTPException(409, "IGDB belum aktif. Unggah gambar dari perangkat.")
     query = " ".join(query.split())[:100]
     if not query:
@@ -248,6 +253,33 @@ async def free_game_id(title):
         return _indexed_game(title)
 
 
+async def exact_igdb(group, *, preview=False):
+    name = group["name"]
+    alias = GAME_TITLES.get(name.casefold(), name)
+    # Search the Game's full title first, but never pick a season or alternate edition.
+    queries = [alias, name] if name.casefold() == "mobile legends" else [name, alias]
+    for query in dict.fromkeys(queries):
+        options = await search(query, preview=True) if preview else await search(query)
+        for title in dict.fromkeys(queries):
+            matches = [v["code"] for v in options if game_key(v["name"]) == game_key(title)]
+            if len(matches) > 1:
+                return None
+            if matches:
+                return matches.pop()
+    return None
+
+
+async def preview_game(group):
+    if not preview_enabled():
+        raise HTTPException(409, "Mode pratinjau IGDB belum aktif.")
+    if group["category"] != "Games" or not group["active"]:
+        return {"result": "skipped"}
+    code = await exact_igdb(group, preview=True)
+    if not code:
+        return {"result": "review"}
+    return {"result": "preview", "code": code}
+
+
 async def automatic_cover(group):
     try:
         number = await free_game_id(group["name"])
@@ -257,12 +289,9 @@ async def automatic_cover(group):
         if not enabled():
             raise
     if enabled():
-        title = GAME_TITLES.get(group["name"].casefold(), group["name"])
-        options = await search(title)
-        accepted = {title.casefold(), group["name"].casefold()}
-        exact = [v for v in options if v["name"].casefold() in accepted]
-        if len(exact) == 1:
-            return await download(exact[0]["code"]), "IGDB"
+        code = await exact_igdb(group)
+        if code:
+            return await download(code), "IGDB"
     return None, ""
 
 
@@ -293,6 +322,13 @@ async def save(group, actor, action, *, content=None, code="", query=""):
     rows = await db_query("SELECT value FROM site_settings WHERE key=:key", {"key": key})
     old = rows[0][0] if rows else None
     current = json.loads(old) if old else {}
+    if action == "generate":
+        if not enabled():
+            raise HTTPException(409, "Penerbitan IGDB belum aktif.")
+        if (group["category"] != "Games" or not group["active"] or current.get("locked")
+                or current.get("source") == "Manual" or group["original"]
+                or (current.get("source") == "IGDB" and available(current.get("url", "")))):
+            return "skipped"
     if action in ("lock", "unlock"):
         if not current.get("url"):
             raise HTTPException(409, "Simpan gambar provider dahulu.")
@@ -311,6 +347,11 @@ async def save(group, actor, action, *, content=None, code="", query=""):
             content, source = await automatic_cover(group)
             if not content:
                 return "review"
+        elif action == "generate":
+            code = await exact_igdb(group)
+            if not code:
+                return "review"
+            content, source = await download(code), "IGDB"
         elif action == "pick":
             if not any(v["code"] == code for v in await search(query)):
                 raise HTTPException(409, "Pilihan berubah. Cari ulang judul game.")
@@ -319,7 +360,7 @@ async def save(group, actor, action, *, content=None, code="", query=""):
             raise HTTPException(400, "Pilih gambar dahulu.")
         async with _encode:
             url = await asyncio.to_thread(convert, content)
-        current = dict(url=url, layout="fill", locked=action != "auto", source=source)
+        current = dict(url=url, layout="fill", locked=action not in ("auto", "generate"), source=source)
     params = dict(key=key, value=json.dumps(current), actor=actor)
     if old is None:
         changed = await db_execute_rowcount("""INSERT INTO site_settings(key,value,updated_by)

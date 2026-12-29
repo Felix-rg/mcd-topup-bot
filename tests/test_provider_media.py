@@ -176,3 +176,48 @@ def test_mobile_titles_do_not_match_pc_editions(monkeypatch):
     monkeypatch.setattr(covers, "_game_index", {"pubg battlegrounds": 1, "mobile legends bang bang": 2})
     assert covers._indexed_game("PUBG Mobile") is None
     assert covers._indexed_game("Mobile Legends") == 2
+
+
+@pytest.mark.asyncio
+async def test_preview_all_is_read_only_and_not_first_result(monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setenv("IGDB_MEDIA_ENABLED", "preview")
+    monkeypatch.setenv("IGDB_CLIENT_ID", "test")
+    monkeypatch.setenv("IGDB_CLIENT_SECRET", "test")
+    assert covers.preview_enabled() and not covers.enabled()
+    group = dict(id="v", category="Games", active=1, name="Valorant", locked=True, original="")
+    lookup = AsyncMock(return_value=[dict(name="Valor of Man", code="other"), dict(name="Valorant", code="correct")])
+    write = AsyncMock()
+    monkeypatch.setattr(covers, "search", lookup)
+    monkeypatch.setattr(covers, "db_query", AsyncMock(return_value=[]))
+    monkeypatch.setattr(covers, "db_execute_rowcount", write)
+    assert await covers.preview_game(group) == dict(result="preview", code="correct")
+    lookup.assert_awaited_once_with("Valorant", preview=True)
+    with pytest.raises(HTTPException):
+        await covers.save(group, "admin", "generate")
+    lookup.return_value = [dict(name="Valorant Mobile", code="wrong")]
+    assert await covers.preview_game(group) == dict(result="review")
+    assert await covers.preview_game(dict(group, active=0)) == dict(result="skipped")
+    write.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_generate_protects_manual_and_locked_covers(monkeypatch):
+    from unittest.mock import AsyncMock
+    group = dict(id="x", category="Games", active=1, name="Free Fire", original="")
+    monkeypatch.setattr(covers, "enabled", lambda: True)
+    lookup = AsyncMock(return_value=[dict(name="Free Fire Max", code="wrong")])
+    monkeypatch.setattr(covers, "search", lookup)
+    for old in ['{"source":"Manual"}', '{"locked":true}']:
+        monkeypatch.setattr(covers, "db_query", AsyncMock(return_value=[(old,)]))
+        assert await covers.save(group, "admin", "generate") == "skipped"
+    lookup.assert_not_awaited()
+    monkeypatch.setattr(covers, "db_query", AsyncMock(return_value=[]))
+    assert await covers.save(group, "admin", "generate") == "review"
+    lookup.return_value = [dict(name="Free Fire", code="yes")]
+    monkeypatch.setattr(covers, "download", AsyncMock(return_value=b"content"))
+    monkeypatch.setattr(covers, "convert", lambda image: "local.webp")
+    write = AsyncMock(return_value=1)
+    monkeypatch.setattr(covers, "db_execute_rowcount", write)
+    assert await covers.save(group, "admin", "generate") == "saved"
+    assert '"source": "IGDB"' in write.await_args.args[1]["value"]
