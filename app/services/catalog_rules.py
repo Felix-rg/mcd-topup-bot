@@ -37,10 +37,22 @@ def clean(value):
     return " ".join(str(value or "").casefold().split())
 
 
+def game_name(value):
+    name = " ".join(str(value or "").split())
+    if name and len(name) <= 100 and not re.search(r"[<>\x00-\x1f*]", name) and clean(name) not in BRANDS:
+        return name
+    return None
+
+
+def game_voucher(raw):
+    facts = " ".join(clean(raw.get(k)) for k in ("brand", "product_name", "type", "desc"))
+    return bool(re.search(r"\b(vouchers?|redeem|gift ?card|kode digital|serial number)\b", facts))
+
+
 class Rule(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
     category: Literal["Games", "Pulsa", "Data"]
-    brands: list[str] = Field(default_factory=list, max_length=50)
+    brands: list[str] = Field(default_factory=list, max_length=500)
     percent: float = Field(default=5, ge=0, le=500)
     minimum: int = Field(default=1500, ge=1, le=10_000_000)
     round_to: int = Field(default=100, ge=1, le=100_000)
@@ -52,9 +64,14 @@ class Rule(BaseModel):
     @field_validator("brands")
     @classmethod
     def known_brands(cls, values, info):
-        result = []
+        result, seen = [], set()
         for name in values:
             brand = BRANDS.get(clean(name))
+            if info.data.get("category") == "Games" and game_name(name):
+                if clean(name) not in seen:
+                    seen.add(clean(name))
+                    result.append(game_name(name))
+                continue
             if not brand or brand[0] != ("Pulsa" if info.data.get("category") == "Data" else info.data.get("category")):
                 raise ValueError("Merek belum didukung untuk kategori ini")
             if brand[1] not in result:
@@ -208,6 +225,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
     previous, manual, metrics, decisions = previous or {}, manual or set(), metrics or {}, decisions or {}
     rules = {r.category: r for r in policy.rules}
     channels = {(clean(c.source), clean(c.brand)): c for c in policy.channels}
+    games = {clean(b): b for b in rules["Games"].brands if game_name(b)} if "Games" in rules else {}
     items = [_prepare(row) for row in rows]
     duplicate = Counter(clean(i["sku"]) for i in items)
     candidates = defaultdict(list)
@@ -225,6 +243,14 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             brand = ("Data", brand[1], "Paket")
         rule = rules.get(category)
         custom = channels.get((clean(raw.get("category")), clean(raw.get("brand"))))
+        direct = category == "Games" and not brand and clean(raw.get("brand")) in games
+        if direct and not game_voucher(raw):
+            brand = ("Games", games[clean(raw["brand"])], "game")
+            item.update(kind="game", key=sha256_json([item["key"], "Games", "game"]))
+        elif direct and not custom:
+            item["unsupported"] = True
+            item["reason"] = item["reason"] or "Pilih kategori voucher untuk kode digital"
+            continue
         # Never override standard game or airtime mappings.
         if category and brand and category == brand[0]:
             custom = None
@@ -237,7 +263,10 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if item["reason"]:
             continue
         if not category or not brand or category != brand[0]:
-            item.update(reason="Kategori atau merek belum didukung", unsupported=True)
+            if category == "Games" and game_name(raw.get("brand")) and not game_voucher(raw):
+                item["reason"] = "Centang provider di Games lalu simpan"
+            else:
+                item.update(reason="Kategori atau merek belum didukung", unsupported=True)
             continue
         if not rule or (rule.brands and brand[1] not in rule.brands):
             item["reason"] = "Kategori atau merek belum dipilih"
@@ -288,7 +317,20 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
                     or (clean(custom.source) in {"games", "streaming"} and "voucher" not in facts)):
                 item["reason"] = "Jenis pengiriman tidak sesuai kategori"
                 continue
-        n = None if custom or category == "Data" else exact_unit(item["name"], brand[1], brand[2])
+        if item.get("kind") == "game":
+            facts = clean(f'{item["name"]} {product_type} {raw.get("desc")}').replace("_", " ")
+            if re.search(r"\b(server|zone|zona|zoneid|serverid|password|email|login|fisik|pascabayar|tagihan|postpaid|nomor hp|no hp)\b", facts):
+                item["reason"] = "Tujuan perlu diperiksa. Form game ini hanya mendukung satu ID pemain."
+                continue
+            # Only an unambiguous COD Mobile denomination can be grouped across sellers.
+            n = None
+            if clean(brand[1]) in {"call of duty mobile", "codm", "call of duty: mobile"}:
+                cp = re.fullmatch(r"(?:(?:call of duty:? mobile|codm)\s*[-:]?\s*)?([1-9]\d{0,6})\s*cp", clean(item["name"]))
+                if cp and clean(raw.get("desc")) in {"", clean(item["name"])}:
+                    n = int(cp[1])
+                    brand = ("Games", brand[1], "CP")
+        else:
+            n = None if custom or category == "Data" else exact_unit(item["name"], brand[1], brand[2])
         desc = clean(raw.get("desc"))
         # This exact buyer instruction describes the destination, not a different bundle.
         if brand[1] in {"Mobile Legends", MAGIC_CHESS} and desc == "no pelanggan = gabungan antara user_id dan zone_id":
@@ -299,6 +341,8 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             if decision.get("action") != "separate":
                 reason = ("Pastikan isi ulang langsung, kuota, wilayah dan masa aktif"
                           if category == "Data" else "Periksa nominal, varian dan deskripsi")
+                if item.get("kind") == "game":
+                    reason = "Pastikan nominal sesuai dan isi ulang hanya memerlukan satu ID pemain"
                 if custom:
                     reason = {"voucher":"Pastikan kode digital dikirim lewat SN dengan tujuan nomor HP",
                               "wallet":"Pastikan isi saldo langsung ke nomor HP",

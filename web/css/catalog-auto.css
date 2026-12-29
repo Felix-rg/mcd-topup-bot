@@ -167,3 +167,8 @@
 #px-guide{color:#c6c1b5;font-size:14px}
 #px-origin[hidden],#px-pending[hidden]{display:none!important}
 @media(max-width:650px){.px-views{display:grid;grid-template-columns:1fr 1fr}.px-views button{padding:9px 5px;font-size:13px}}
+
+#autoCatalog [data-find-game] { width: 100%; margin-bottom: 8px; }
+#autoCatalog .ca-games { max-height: 265px; overflow-y: auto; }
+#autoCatalog .ca-games label[hidden], #autoCatalog [data-channel] input[hidden] { display:none; }
+#autoCatalog [data-channel] select { width:100%; min-width:0; }

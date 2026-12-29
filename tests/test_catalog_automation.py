@@ -194,3 +194,50 @@ def test_magic_chess_is_a_separate_game(name):
     items, choices, _ = plan(feed, Policy(), NOW)
     assert {c["brand"] for c in choices.values()} == {"Magic Chess: Go Go", "Mobile Legends"}
     assert items[2]["status"] == "excluded"
+
+
+def test_discovered_games_are_opt_in_and_inherit_games_prices():
+    from app.services.catalog_automation import _game_sources
+    name = "Call of Duty MOBILE"
+    feed = [row("cd", 10000, brand=name, product_name="Call of Duty Mobile 53 CP"),
+            row("cd2", 12000, brand=name, product_name="CODM 53 CP"),
+            row("off", 5000, brand=name, product_name="CODM 31 CP", buyer_product_status=False)]
+    legacy = Policy(channels=[dict(source="Games", brand=name, kind="voucher", category=name)])
+    assert not plan(feed, legacy, NOW)[1]
+    assert not plan(feed, Policy(), NOW)[1]
+    assert _game_sources(feed) == [dict(brand=name, direct=3, voucher=0)]
+    policy = Policy(rules=[Rule(category="Games", brands=[name], minimum=2200)])
+    items, choices, _ = plan(feed, policy, NOW)
+    assert len(choices) == 1
+    chosen = next(iter(choices.values()))
+    assert (chosen["category"], chosen["price"], chosen["alternatives"]) == ("Games", 12200, 1)
+    assert chosen["product"].startswith("lx-auto-") and "voucher" not in chosen["product"]
+    assert "buyer" in items[2]["reason"]
+
+
+def test_direct_games_require_review_and_never_take_vouchers_or_multi_field_orders():
+    name = "ARENA OF VALOR"
+    policy = Policy(rules=[Rule(category="Games", brands=[name])])
+    feed = [row("aov", 4000, brand=name.lower(), product_name="AOV 40 Points")]
+    item = plan(feed, policy, NOW)[0][0]
+    assert item["status"] == "review" and item["kind"] == "game"
+    decisions = {item["key"]: {"action": "separate"}}
+    assert plan(feed, policy, NOW, decisions=decisions)[1]
+    for desc in ["Kode voucher", "redeem", "user_id + zone_id", "masukkan server", "login"]:
+        other = [{**feed[0], "desc": desc}]
+        blocked = plan(other, policy, NOW)[0][0]
+        assert blocked["status"] == "excluded"
+        assert not plan(other, policy, NOW, decisions={blocked["key"]: {"action": "separate"}})[1]
+
+
+def test_game_results_explain_pending_and_unavailable_offers():
+    from app.services.catalog_automation import _compute
+    brand = "Call of Duty MOBILE"
+    feed = [row("cd1", 5000, brand=brand, product_name="53 CP"),
+            row("cd2", 5000, brand=brand, product_name="80 CP", seller_product_status=False),
+            row("cd3", 5000, brand=brand, product_name="Special bundle")]
+    policy = Policy(rules=[Rule(category="Games", brands=[brand])])
+    _, choices, summary, _ = _compute(feed, policy, NOW, {}, {}, set(), {}, set())
+    assert not choices
+    assert summary["game_sources"][0]["statuses"] == {"pending": 1, "excluded": 1, "review": 1}
+    assert plan(feed, Policy(), NOW)[0][0]["reason"] == "Centang provider di Games lalu simpan"

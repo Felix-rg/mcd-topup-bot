@@ -2087,6 +2087,7 @@ function describeProvider(name, category, delivery, postpaid, hasZone) {
     if (category === "Pulsa") return [`Isi pulsa prabayar untuk nomor ${name}.`, `Ketik nomor HP ${name} tujuan mulai dari 08 tanpa spasi. Pastikan operatornya sesuai.`];
     if (hasZone) return [`Top up Diamond ${name} ke akun dan server yang kamu pilih.`, "Buka profil game. Jika tertulis 12345678 (1234), isi User ID dengan 12345678 dan Zone ID dengan 1234, tanpa tanda kurung."];
     if (category === "Games") {
+        if (/^(call of duty:? mobile|codm)$/i.test(name)) return ["Isi CP Call of Duty Mobile ke akun tujuan.", "Buka profil game dan salin ID pemain. Pastikan ID dan wilayah akun sesuai sebelum membayar."];
         if (/free fire/i.test(name)) return ["Top up Diamond Free Fire untuk membeli item di dalam game.", "Buka profil Free Fire, salin UID di bawah nama pemain, lalu tempel ke kolom ID. Jangan isi dengan nickname."];
         if (/pubg/i.test(name)) return ["Isi UC PUBG Mobile untuk membeli item dan aksesori di dalam game.", "Buka profil PUBG Mobile dan salin Character ID berupa angka. Tempel ID pemain tujuan ke kolom di bawah."];
         if (/valorant/i.test(name)) return ["Isi VALORANT Points (VP) untuk membeli skin dan item di toko game.", "Masukkan Riot ID lengkap dengan tag, misalnya Pemain#ID1. Periksa kembali nama dan tag akun."];
@@ -2148,7 +2149,7 @@ function openGameOrder(provider, category) {
     } else if (selectedProviderData?.category === "Data") {
         document.getElementById("game-title").innerText = "Paket Data · " + provider;
         inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
-    } else if (provider.toLowerCase().includes("mobile legends") ||
+    } else if (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
                (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))) {
         inputContainer.innerHTML = `
             <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>

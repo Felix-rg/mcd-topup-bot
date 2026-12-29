@@ -12,6 +12,28 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     const field = (name, label, value, min, max, step=1) =>
         `<label>${label}<input type="number" name="${name}" required min="${min}" max="${max}" step="${step}" value="${value}"></label>`;
 
+    const key = v => v.trim().toLowerCase().replace(/\s+/g," ");
+    const isGame = source => /^games?$/.test(key(source));
+    function moved(v) {
+        return isGame(v.source) && data.summary.game_sources?.some(g=>key(g.brand)===key(v.brand) && g.direct && !g.voucher);
+    }
+    function extraGames(rule) {
+        const legacy = (data.policy.channels || []).filter(moved);
+        const chosen = new Set([...(rule?.brands || []), ...legacy.map(v=>v.brand)].map(key));
+        const names = new Map((rule?.brands || []).filter(b=>!data.brands.Games.includes(b)).map(b=>[key(b),b]));
+        for (const g of data.summary.game_sources || []) if (g.direct && !names.has(key(g.brand))) names.set(key(g.brand),g.brand);
+        if (!names.size) return "";
+        return `<p><b>Provider dari Digiflazz</b></p>
+            ${legacy.length?`<p class="ca-note">${esc(legacy.map(v=>v.brand).join(", "))} sebelumnya masuk voucher. Simpan untuk memindahkannya ke Games.</p>`:""}
+            <input type="search" data-find-game placeholder="Cari provider game" aria-label="Cari provider game">
+            <div class="ca-tags ca-games">${[...names].sort((a,b)=>a[0].localeCompare(b[0])).map(([id,name])=>
+                `<label><input type="checkbox" name="Games-brands" value="${esc(name)}" ${chosen.has(id)?"checked":""}> ${esc(name)}</label>`).join("")}</div>`;
+    }
+    root.oninput=e=>{
+        if (e.target.matches("[data-find-game]")) {
+            for (const label of root.querySelectorAll(".ca-games label")) label.hidden=!key(label.textContent).includes(key(e.target.value));
+        }
+    };
     function rulePanel(category) {
         const rule = data.policy.rules.find(r => r.category === category);
         return `<fieldset data-category="${category}"><legend><label><input name="${category}" type="checkbox" ${rule ? "checked" : ""}> ${category==="Data"?"Paket Data":esc(category)}</label></legend>
@@ -19,7 +41,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             <div class="ca-tags">${data.brands[category].map(brand => `<label>
                 <input type="checkbox" name="${category}-brands" value="${esc(brand)}"
                     ${!rule?.brands.length || rule.brands.includes(brand) ? "checked" : ""}> ${esc(brand)}</label>`).join("")}</div>
-            </fieldset>`;
+            ${category==="Games"?extraGames(rule):""}</fieldset>`;
     }
 
     function priceSource() {
@@ -31,7 +53,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     function exclusions(s) {
         const reasons=Object.entries(s.exclusions || {});
         if (!s.excluded) return "";
-        const help = reason => reason.includes("belum didukung") ? "Belum dapat dijual otomatis. Tidak perlu mengganti pemasok." : reason.includes("Kategori") ? "Periksa pilihan di Atur kategori dan pemasok." :
+        const help = reason => reason.includes("belum didukung") ? "Cek provider di Atur kategori dan pemasok." : reason.includes("Kategori") ? "Periksa pilihan di Atur kategori dan pemasok." :
           reason.includes("buyer") ? "Periksa status produk di akun buyer." :
           reason.includes("pemasok") ? "Cek status di Digiflazz atau pilih pemasok lain." :
           reason.includes("gangguan") ? "Tunggu jam gangguan berakhir." :
@@ -44,6 +66,16 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         return `<button type="button" data-remove-seller title="Hapus dari daftar"><input type="hidden" name="${key}" value="${esc(value)}">${esc(value)} ×</button>`;
     }
     root.onchange=e=>{
+        if (e.target.matches("[data-category-choice]")) {
+            const box=e.target.closest("[data-channel]");
+            box.querySelector("input[type=text]").hidden=!!e.target.value;
+            box.querySelector("input[type=checkbox]").checked=true;
+            return;
+        }
+        if (e.target.matches("input[type=checkbox]:checked")) {
+            const box=e.target.closest("[data-category]");
+            if (box) box.querySelector("legend input").checked=true;
+        }
         if(!e.target.matches("[data-seller-select]")||!e.target.value)return;
         const box=e.target.closest("[data-sellers]"), value=e.target.value;
         const normalize=v=>v.trim().toLowerCase().replace(/\s+/g," ");
@@ -54,27 +86,44 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     };
     const deliveryNames = {pln:"Token PLN", wallet:"E-Wallet", voucher:"Voucher Game"};
     function channelRows() {
-        const saved = data.policy.channels || [];
+        const saved = (data.policy.channels || []).filter(v=>!moved(v));
         const rows = saved.concat((data.summary.unmapped || []).map(v=>({source:v.category,brand:v.brand})));
         return rows.flatMap(v=>{
             const source = v.source.trim().toLowerCase().replace(/\s+/g," ");
             const kind = v.kind || Object.keys(data.channel_sources || {}).find(k=>data.channel_sources[k].includes(source));
-            if (!kind) return [];
+            if (!kind || moved(v)) return [];
             const name = v.category || (kind==="voucher" && /vidio|viu|wetv|streaming|video|netflix/i.test(v.brand+" "+source) ? "Voucher Streaming" : deliveryNames[kind]);
+            const choices = new Set([name,deliveryNames[kind],...saved.filter(x=>x.kind===kind).map(x=>x.category)]);
+            if (kind==="voucher") choices.add("Voucher Streaming");
             return [`<fieldset data-channel data-source="${esc(v.source)}" data-brand="${esc(v.brand)}" data-kind="${esc(kind)}">
                 <legend><label><input type="checkbox" ${v.kind?"checked":""}> ${esc(v.brand)}</label></legend>
                 <small>${esc(v.source)} · ${kind==="pln"?"Nomor meter":kind==="wallet"?"Nomor HP tujuan":"Kode digital di detail pesanan"}</small>
-                <label>Nama kategori di toko<input type="text" maxlength="40" value="${esc(name)}"></label></fieldset>`];
+                <label>Kategori di toko<select data-category-choice>
+                ${[...choices].map(label=>`<option>${esc(label)}</option>`).join("")}
+                <option value="">+ Buat kategori baru</option></select></label>
+                <label><input hidden type="text" aria-label="Nama kategori baru" maxlength="40" placeholder="Nama kategori baru"></label></fieldset>`];
         }).join("");
     }
+    function gameResults() {
+        const buttons=(data.summary.game_sources || []).map((game,i)=>{
+            const totals=Object.entries(game.statuses || {}).map(([s,n])=>n+" "+labels[s].toLowerCase());
+            if (!totals.length) return "";
+            return `<button type="button" data-action="game-result" data-row="${i}">${esc(game.brand)} · ${esc(totals.join(", "))}</button>`;
+        }).join("");
+        return buttons ? `<details class="ca-why" ${showResults?"open":""}><summary>Hasil seleksi provider game tambahan</summary>
+            <p>Pilih provider untuk melihat alasan atau menyetujui isi ulang. Produk terpilih tampil saat penjualan aktif dan harga masih berlaku.</p>
+            <div class="ca-row">${buttons}</div></details>` : "";
+    }
+    let showResults=false;
     function settings() {
         const p = data.policy;
         return `<details class="ca-config"><summary>Atur kategori dan pemasok</summary>
             <form id="ca-rules">
 
+                <p>Centang provider di kategori yang kamu mau, lalu simpan. Produk yang lolos mengikuti aturan publikasi. Cek produk yang perlu persetujuan di bawah.</p>
                 <div class="ca-groups">${Object.keys(data.brands).map(rulePanel).join("")}</div>
-                <details><summary>Kategori tambahan · ${(p.channels||[]).length} sumber dipilih</summary>
-                <p>Centang merek, beri nama kategori, lalu simpan. Tinjau setiap penawaran di Perlu dicek. Hilangkan centang untuk menarik kelompok dari toko.</p>
+                <details><summary>Voucher, dompet digital dan token PLN</summary>
+                <p>Pilih kategori yang sudah ada atau buat kategori baru untuk jenis pengiriman yang sama. Tinjau produk sebelum tayang.</p>
                 <p>Harga mengikuti Finance jika semua kategori dipilih dan Smart Pricing aktif. Jika tidak, markup 5% atau minimal Rp1.500, dibulatkan ke atas per Rp100.</p>
                 <div class="ca-groups">${channelRows() || "<p>Belum ada sumber baru. Tambahkan voucher, token PLN atau e-wallet di Digiflazz lalu ambil harga.</p>"}</div>
                 <p>Untuk tagihan bulanan, buka Produk → Produk manual → Tagihan PPOB.</p></details>
@@ -98,7 +147,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
         const controls = owner ? [
             item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
-            item.separate ? btn("separate",item.kind?"Tinjau produk":item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
+            item.separate ? btn("separate",item.kind==="game"?"Tinjau isi ulang":item.kind?"Tinjau produk":item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
             item.previous ? btn("approve_price","Setujui perubahan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
             item.status !== "blocked" ? btn("block","Blokir penawaran") : "",
@@ -163,9 +212,10 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         ${data.stale ? '<p class="ca-note">Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang.</p>' : ""}
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
+        ${gameResults()}
         ${exclusions(s)}
         ${s.unmapped_total ? `<details class="ca-why"><summary>Belum dipetakan · ${Number(s.unmapped_total)} penawaran</summary>
-          <p>Buka Atur kategori dan pemasok → Kategori tambahan untuk sumber yang didukung. Maksimal 100 kelompok terbanyak.</p>
+          <p>Buka Atur kategori dan pemasok. Pilih game isi ulang di Games. Daftar ini menampilkan 100 kelompok terbanyak.</p>
           ${s.unmapped.map((v,i)=>`<button type="button" data-action="inspect-brand" data-row="${i}">${esc(v.category)} · ${esc(v.brand)} (${Number(v.count)})</button>`).join(" ")}
         </details>` : ""}
         <div class="ca-guide">
@@ -175,6 +225,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
                 !data.enabled ? "Aktifkan Penjualan Digiflazz untuk menampilkan produk terpilih" :
                 !data.sync_enabled ? "Penjualan aktif dengan harga terakhir" : "Harga produk lama diperbarui otomatis"}</strong>
             ${!owner ? "<p>Hanya owner yang bisa mengubah kontrol dan menyetujui produk.</p>" : ""}
+            ${s.review ? `<button type="button" data-action="review">Perlu dicek (${s.review})</button>` : ""}
             ${s.pending ? `<button type="button" data-action="pending">Menunggu persetujuan (${s.pending})</button>` : ""}
             ${hasPermission("products:manage") ? '<button type="button" data-action="products">Lihat produk Digiflazz di toko</button>' : ""}
         </div>
@@ -212,12 +263,14 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         const names = key => f.getAll(key).map(v => v.trim()).filter(Boolean);
         const channels = Array.from(form.querySelectorAll("[data-channel]"))
             .filter(el=>el.querySelector("input[type=checkbox]").checked)
-            .map(el=>({...el.dataset, category:el.querySelector("input[type=text]").value.trim().replace(/\s+/g," ")}));
+            .map(el=>({...el.dataset, category:el.querySelector("select").value || el.querySelector("input[type=text]").value.trim().replace(/\s+/g," ")}));
         for (const v of channels) {
             delete v.channel;
             if (!/^[a-z0-9][a-z0-9 &.-]{0,39}$/i.test(v.category) || /^(all|games?|pulsa|data|paket data|ppob|pascabayar)$/i.test(v.category))
                 throw Error("Isi nama kategori baru untuk "+v.brand+" dengan huruf dan angka.");
         }
+        if (data.policy.channels?.some(moved) && !f.has("Games") && form.querySelector(".ca-games input:checked"))
+            throw Error("Aktifkan Games untuk memindahkan provider dari voucher atau hapus centang providernya.");
         return {rules, channels, preferred:names("preferred"), blocked:names("blocked"),
             interval_minutes:+f.get("interval_minutes"), max_increase:data.policy.max_increase,
             min_success:+f.get("min_success"), min_samples:+f.get("min_samples")};
@@ -283,7 +336,11 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             try {
                 const policy = readPolicy(e.target);
                 if (!data.enabled || await officeConfirm("Terapkan aturan baru ke produk yang sedang dijual?"))
-                    void load("change",{action:"policy",revision:data.revision,policy});
+                {
+                    showResults=true; q=""; status=""; page=1;
+                    await load("change",{action:"policy",revision:data.revision,policy});
+                    root.querySelector("[data-failure], .ca-summary")?.scrollIntoView({block:"center"});
+                }
             } catch (err) { showError(err,"Periksa aturan harga."); }
         }
     };
@@ -299,13 +356,19 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             if (action !== "reload") root.querySelector("#ca-filter").scrollIntoView({block:"start"});
             return;
         }
+        if (action === "game-result") {
+            q=data.summary.game_sources[button.dataset.row].brand;
+            page=1; status="";
+            void load().then(()=>root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
+            return;
+        }
         if (action === "inspect-brand") {
             q = data.summary.unmapped[button.dataset.row].brand.slice(0,150);
             page = 1; status = "excluded";
             void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
             return;
         }
-        if (action === "pending" || action === "excluded") {
+        if (action === "review" || action === "pending" || action === "excluded") {
             q = ""; page = 1; status = action;
             void load().then(() => root.querySelector("#ca-filter")?.scrollIntoView({block:"start"}));
             return;

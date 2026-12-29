@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from app.database import db_transaction
 from app.services.catalog_normalizer import canonical_json
-from app.services.catalog_rules import BRANDS, SOURCES, Policy, clean, manual_keys, plan
+from app.services.catalog_rules import BRANDS, CATEGORY, SOURCES, Policy, clean, game_name, game_voucher, manual_keys, plan
 from app.services.digiflazz_catalog_client import DigiflazzCatalogClient, DigiflazzCatalogClientError
 from app.services.digiflazz_capabilities import DIGIFLAZZ_CAPABILITY_CATALOG_PRICE_LIST, is_digiflazz_capability_enabled
 
@@ -60,6 +60,17 @@ def _iso(value):
     return stamp(value).isoformat(timespec="seconds") + "Z" if value else None
 
 
+def _game_sources(rows):
+    providers = {}
+    for raw in rows:
+        brand = game_name(raw.get("brand"))
+        if not brand or CATEGORY.get(clean(raw.get("category"))) != "Games":
+            continue
+        entry = providers.setdefault(clean(brand), dict(brand=brand, direct=0, voucher=0))
+        entry["voucher" if game_voucher(raw) else "direct"] += 1
+    return list(providers.values())
+
+
 async def overview(status="", q="", page=1):
     async with db_transaction() as conn:
         state = await _state(conn)
@@ -73,6 +84,12 @@ async def overview(status="", q="", page=1):
             SELECT count(*) FROM catalog_auto_listings WHERE active=1 AND valid_until>CURRENT_TIMESTAMP
         """))
         policy = _policy(state)
+        summary = json.loads(state["summary"] or "{}")
+        if "game_sources" not in summary and state["source_at"]:
+            # Old installations can edit their previous snapshot before the next sync.
+            cached = (await conn.execute(text("SELECT detail FROM catalog_auto_offers"))).scalars().all()
+            summary["game_sources"] = await asyncio.to_thread(
+                lambda: _game_sources(json.loads(value)["raw"] for value in cached))
         source = stamp(state["source_at"])
         from app.services import finance
         _, applied = await finance.catalog_pricing(conn, refresh=False)
@@ -85,7 +102,7 @@ async def overview(status="", q="", page=1):
             valid_until=_iso(_expires(source, policy)) if source else None,
             stale=bool(source and _expires(source, policy) <= now_utc()),
             policy=policy.model_dump(), **_controls(state), available=available(),
-            revision=state["revision"], summary=json.loads(state["summary"] or "{}"),
+            revision=state["revision"], summary=summary,
             source_at=_iso(state["source_at"]), next_fetch=_iso(state["next_fetch"]),
             busy=bool(state["fetch_id"] and stamp(state["lease_until"]) > now_utc()),
             error=state["last_error"], published=published if available() else 0, total=total, page=page,
@@ -188,6 +205,13 @@ def _compute(rows, policy, now, decisions, old, manual, metrics, allowed, pricin
             choices.pop(sku).update(status="pending", reason="Menunggu persetujuan produk baru")
     counts = dict(Counter(i["status"] for i in items))
     counts["total"] = len(items)
+    counts["game_sources"] = _game_sources(i["raw"] for i in items)
+    game_counts = defaultdict(Counter)
+    for item in items:
+        if item.get("kind") == "game":
+            game_counts[clean(item["brand"])][item["status"]] += 1
+    for provider in counts["game_sources"]:
+        provider["statuses"] = dict(game_counts[clean(provider["brand"])])
     waiting = Counter((i.get("category") or "Tanpa kategori", i.get("brand") or "Tanpa merek")
                       for i in items if i.get("unsupported"))
     counts["unmapped"] = [dict(category=c, brand=b, count=n) for (c, b), n in waiting.most_common(100)]
