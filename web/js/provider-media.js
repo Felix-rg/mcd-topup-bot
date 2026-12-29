@@ -10,6 +10,16 @@
     const activeGame = v => v.category === "Games" && v.active;
     const missing = v => !v.url || v.broken;
     const eligible = v => v.category === "Games" && !v.locked && v.active && missing(v);
+    function sample(code){
+        const src="https://images.igdb.com/igdb/image/upload/t_720p/"+escape(code)+".jpg";
+        return `<span class="pm-frame"><img referrerpolicy="no-referrer" src="${src}" loading="lazy" alt=""></span>`;
+    }
+    root.addEventListener("load",event=>{
+        const image=event.target;
+        if(!image.matches?.(".pm-frame img, .pm-game .pm-art img"))return;
+        image.parentNode.classList.add("pm-portrait");
+        image.parentNode.style.setProperty("--pm-bg","url("+JSON.stringify(image.currentSrc)+")");
+    },true);
     function label(v) {
         if(v.broken) return "Gambar rusak";
         if(!v.url) return "Sampul bawaan LIXAFA";
@@ -30,14 +40,14 @@
             const src = !v.broken && /^(?:\/web\/|https:\/\/)/i.test(v.url) ? v.url : v.fallback;
             const result = results.get(v.id);
             const own = v.source==="Manual" || ["IGDB","FreeToGame"].includes(v.source);
-            return `<article data-id="${v.id}">
+            return `<article data-id="${v.id}" class="${v.category==="Games"?"pm-game":""}">
                 <div class="pm-art">${src ? `<img src="${escape(src)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : '<i class="bi bi-image"></i>'}
                 <span>${escape(v.category)}</span></div>
                 <div class="pm-body"><h3>${escape(v.name)}</h3>
                 <small>${v.count} produk · <span data-status>${escape(label(v))}</span></small>
+                ${online && v.needs_reframe ? `<p>Sampul IGDB lama. ${v.locked?"Buka kunci dulu jika ingin memperbaikinya.":"Klik Generate semua untuk menyesuaikan gambar."}</p>` : ""}
                 ${result ? `<p class="pm-result">${escape(result.text)}</p>
-                    ${result.code ? `<figure class="pm-sample"><img alt="Pratinjau sampul IGDB" loading="lazy" referrerpolicy="no-referrer"
-                    src="https://images.igdb.com/igdb/image/upload/t_cover_big_2x/${escape(result.code)}.jpg">
+                    ${result.code ? `<figure class="pm-sample">${sample(result.code)}
                     <figcaption>Pratinjau IGDB · Belum terbit</figcaption></figure>` : ""}` :
                     !v.url && v.free_missing ? "<p>Belum ada judul yang cocok di FreeToGame.</p>"
                     : pending.has(v.id) ? "<p>Belum ada hasil yang cocok persis.</p>" : ""}
@@ -57,12 +67,12 @@
         online = data.igdb;
         preview = data.igdb_preview;
         get("#pm-help").innerHTML = 'Sampul game dicari otomatis lewat <a href="https://www.freetogame.com/" target="_blank" rel="noopener">FreeToGame</a>' +
-            (online ? ' dan IGDB' : '') + '. Jika tidak cocok, desain LIXAFA tetap tampil. Satu sampul berlaku untuk semua nominal.';
+            (online ? ' dan IGDB' : '') + '. Jika tidak cocok, desain LIXAFA tetap tampil. Gunakan poster 3:4 untuk game dan banner 2:1 untuk kategori lain. Satu sampul berlaku untuk semua nominal.';
         if(preview || online){
             get("#pm-help").innerHTML = '<a href="https://www.igdb.com/" target="_blank" rel="noopener">IGDB</a> · ' +
                 (preview ? 'Uji semua game aktif. Lihat hasil di bawah sampul saat ini. Etalase tidak berubah.' :
-                'Gambar yang cocok langsung terbit dan bisa menggantikan FreeToGame. Sampul manual, terkunci, dan IGDB yang masih tersedia tetap dipakai.') +
-                ' Pencarian mencakup semua game aktif meski daftar sedang difilter. Biarkan halaman terbuka sampai selesai.';
+                'Generate semua memperbarui sampul IGDB lama dan bisa mengganti FreeToGame. Unggahan admin dan sampul terkunci tetap dipakai.') +
+                ' Poster game 3:4 · Banner lainnya 2:1. Pencarian mencakup semua game aktif meski daftar sedang difilter. Biarkan halaman terbuka sampai selesai.';
         }
         draw();
         if(batchRows.length)drawBatch();
@@ -179,6 +189,12 @@
         note(saved+" sampul tersimpan. "+batchRows.length+" belum tersimpan.");
     }
     root.addEventListener("error", e=>{
+        if(e.target.closest?.("[data-results] .pm-frame")){
+            const choice=e.target.closest("button");
+            choice.disabled=true;
+            choice.textContent="Gambar tidak dapat dimuat";
+            return;
+        }
         if(e.target.closest?.(".pm-sample")){
             e.target.closest(".pm-sample").textContent="Gambar IGDB tidak dapat dimuat.";
             return;
@@ -273,7 +289,7 @@
         if(action==="find"){
             picker.innerHTML='<input aria-label="Judul game" maxlength="100"><button data-do="search">Cari</button><div data-results></div>';
             const selected=items.find(v=>v.id===id);
-            picker.querySelector("input").value=selected.title || selected.name;
+            picker.querySelector("input").value=selected.name==="Free Fire"?selected.name:selected.title || selected.name;
             actionSearch();
             return;
         }
@@ -282,8 +298,11 @@
             run(async()=>{
                 const {options}=await send(id,"search",{query});
                 picker.dataset.query=query;
-                picker.querySelector("[data-results]").innerHTML=options.map(({name,code})=>
-                    `<button data-do="pick" data-code="${escape(code)}"><img alt="" referrerpolicy="no-referrer" src="https://images.igdb.com/igdb/image/upload/t_cover_small/${escape(code)}.jpg">${escape(name)}</button>`
+                picker.querySelector("[data-results]").innerHTML=options.map(({name,code,alternatives=[]})=>
+                    `<strong>${escape(name)}</strong>`+[code,...alternatives].map((id,index)=>
+                        `<button data-do="pick" data-code="${escape(id)}" type="button">
+                        ${sample(id)}<span>${index?"Pilihan "+(index+1):"Rekomendasi"} · Pakai gambar</span></button>`
+                    ).join("")
                 ).join("") || "<p>Coba judul lain atau unggah sendiri.</p>";
                 note("Pilih sampul untuk menyimpan dan mengunci.");
             });

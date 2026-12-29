@@ -1890,7 +1890,14 @@ function renderCategoryFilters(categories) {
     container.innerHTML = buttons.join("");
 }
 
-function renderProviderCard(provider) {
+document.addEventListener("load", event => {
+    const image = event.target;
+    if (!image.matches?.(".poster-art > img")) return;
+    image.parentElement.style.setProperty("--poster-bg", "url(" + JSON.stringify(image.currentSrc) + ")");
+}, true);
+
+function renderProviderCard(provider, category = provider.category) {
+    const poster = category === "Games";
     const art = productArtwork(provider);
     const badgeLabel = provider.promo_badge || (Number(provider.order_count || 0) > 0 ? "Popular" : "");
     const badge = badgeLabel ? `<span class="game-badge">${escapeHtml(badgeLabel)}</span>` : "";
@@ -1900,7 +1907,9 @@ function renderProviderCard(provider) {
     return `
         <div class="col-6 col-md-4 col-lg-3">
             <button type="button" class="game-card" data-product-category="${escapeHtml(provider.category || "")}" data-provider-name="${escapeHtml(provider.name || "")}" aria-label="Pilih ${escapeHtml(provider.name || "Produk")}">
-                <img width="480" height="240" loading="lazy" decoding="async" src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" alt="">
+                ${poster ? '<span class="poster-art">' : ""}
+                <img width="480" height="${poster ? 640 : 240}" loading="lazy" decoding="async" src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" alt="">
+                ${poster ? "</span>" : ""}
                 ${badge}
                 <div class="game-title">${escapeHtml(provider.name || "Produk")}</div>
                 <div class="game-card-meta">
@@ -1936,8 +1945,8 @@ function renderGameList() {
                         </div>
                         <span class="badge rounded-pill text-bg-dark border border-warning-subtle">${providers.length} provider</span>
                     </div>
-                    <div class="row g-3">
-                        ${providers.map(renderProviderCard).join("")}
+                    <div class="row g-3${category.name === "Games" ? " game-posters" : ""}">
+                        ${providers.map(provider => renderProviderCard(provider, category.name)).join("")}
                     </div>
                 </div>`;
         });

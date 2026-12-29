@@ -216,8 +216,64 @@ async def test_generate_protects_manual_and_locked_covers(monkeypatch):
     assert await covers.save(group, "admin", "generate") == "review"
     lookup.return_value = [dict(name="Free Fire", code="yes")]
     monkeypatch.setattr(covers, "download", AsyncMock(return_value=b"content"))
-    monkeypatch.setattr(covers, "convert", lambda image: "local.webp")
+    monkeypatch.setattr(covers, "convert", lambda image, **kwargs: "local.webp")
     write = AsyncMock(return_value=1)
     monkeypatch.setattr(covers, "db_execute_rowcount", write)
     assert await covers.save(group, "admin", "generate") == "saved"
     assert '"source": "IGDB"' in write.await_args.args[1]["value"]
+
+
+def test_igdb_cover_first_then_art_ranked_by_poster_ratio():
+    game = dict(name="Example", cover={"image_id": "poster"}, artworks=[
+        dict(image_id="portrait", width=1100, height=1400),
+        dict(image_id="wide", width=1920, height=1080),
+        dict(image_id="perfect", width=1280, height=640),
+        dict(image_id="tiny", width=320, height=160),
+        dict(image_id="../bad", width=1600, height=800),
+        dict(image_id="bad", width=1600, height=0),
+    ])
+    assert covers.game_images(game) == dict(
+        name="Example", code="poster", alternatives=["portrait", "wide", "perfect"])
+    game["artworks"] = []
+    assert covers.game_images(game) == dict(name="Example", code="poster")
+
+
+def test_portrait_preserves_both_ends_and_uses_entire_height(tmp_path, monkeypatch):
+    import io
+    from PIL import Image
+    monkeypatch.setattr(covers.media, "UPLOAD_ROOT", tmp_path)
+    portrait = Image.new("RGB", (300, 400), "green")
+    portrait.paste("red", (0, 0, 300, 40))
+    portrait.paste("blue", (0, 360, 300, 400))
+    buf = io.BytesIO()
+    portrait.save(buf, "PNG")
+    name = covers.convert(buf.getvalue(), poster=True).split("/")[-1]
+    with Image.open(tmp_path / "products" / name) as out:
+        assert out.size == (300, 400)
+        assert out.getpixel((150, 5))[0] > 220
+        assert out.getpixel((150, 395))[2] > 220
+
+
+@pytest.mark.asyncio
+async def test_regenerate_only_unlocked_legacy_igdb(monkeypatch):
+    import json
+    from unittest.mock import AsyncMock
+    state = dict(source="IGDB", url="old.webp", locked=True)
+    group = dict(id="test", category="Games", active=True, original="", name="Example")
+    async def read(*args):
+        return [(json.dumps(state),)]
+    async def write(sql, fields):
+        state.update(json.loads(fields["value"]))
+        return 1
+    monkeypatch.setattr(covers, "db_query", read)
+    monkeypatch.setattr(covers, "db_execute_rowcount", write)
+    monkeypatch.setattr(covers, "available", lambda url: True)
+    monkeypatch.setattr(covers, "enabled", lambda: True)
+    monkeypatch.setattr(covers, "exact_igdb", AsyncMock(return_value="wide"))
+    monkeypatch.setattr(covers, "download", AsyncMock(return_value=b"art"))
+    monkeypatch.setattr(covers, "convert", lambda data, **kwargs: "fresh.webp")
+    assert await covers.save(group, "admin", "generate") == "skipped"
+    state["locked"] = False
+    assert await covers.save(group, "admin", "generate") == "saved"
+    assert state["url"] == "fresh.webp"
+    assert await covers.save(group, "admin", "generate") == "skipped"

@@ -71,7 +71,8 @@ async def inventory():
     for key, group in groups.items():
         record = records.get(key, {})
         url = record.get("url", "")
-        group.update(url=display_url(record) if url and available(url) else group["original"],
+        group.update(needs_reframe=record.get("source") == "IGDB" and record.get("framing") != 2,
+                     url=display_url(record) if url and available(url) else group["original"],
                      free_missing=group["category"] == "Games" and bool(_game_index)
                      and not _indexed_game(group["name"]),
                      fallback=cover_art.fallback(group["category"], group["name"]), locked=record.get("locked", False),
@@ -109,9 +110,7 @@ def _fill(image):
         result = Image.new("RGB", size, "#151413")
         result.paste(logo, ((960-logo.width)//2, (480-logo.height)//2), logo)
         return result
-    # Keep the lower part of square game icons visible on wide cards.
-    focus = 0.73 if 0.95 <= image.width / image.height <= 1.05 else 0.55
-    return ImageOps.fit(image.convert("RGB"), size, Image.Resampling.LANCZOS, centering=(0.5, focus))
+    return ImageOps.fit(image.convert("RGB"), size, Image.Resampling.LANCZOS)
 
 
 _legacy_lock = threading.Lock()
@@ -149,15 +148,19 @@ def legacy_preview(filename):
             temp.unlink(missing_ok=True)
 
 
-def convert(content):
+def convert(content, *, poster=False):
     if not 0 < len(content) <= media.MAX_BYTES:
         raise HTTPException(400, "Ukuran gambar maksimal 5 MB.")
     try:
         with Image.open(io.BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as src:
             if src.width * src.height > 16_000_000 or getattr(src, "is_animated", False):
                 raise ValueError
-            src.draft("RGB", (960, 480))
-            bg = _fill(ImageOps.exif_transpose(src).convert("RGBA"))
+            src.draft("RGB", (960, 960) if poster else (960, 480))
+            bg = ImageOps.exif_transpose(src).convert("RGBA")
+            if poster:
+                bg.thumbnail((960, 960), Image.Resampling.LANCZOS)
+            else:
+                bg = _fill(bg)
             out = io.BytesIO()
             bg.save(out, "WEBP", quality=86)
             return media.save_image("products", ".webp", out.getvalue())
@@ -168,6 +171,32 @@ def convert(content):
 def preview_enabled():
     return (os.getenv("IGDB_MEDIA_ENABLED", "").strip().lower() == "preview" and
             all(os.getenv(k, "").strip() for k in ("IGDB_CLIENT_ID", "IGDB_CLIENT_SECRET")))
+
+
+def game_images(game):
+    """One automatic choice per game. Keep other compositions for manual review."""
+    def valid(value):
+        return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,80}", value)
+
+    choices = []
+    for art in game.get("artworks") or []:
+        if not isinstance(art, dict):
+            continue
+        w, h = art.get("width"), art.get("height")
+        code = art.get("image_id")
+        if (type(w) is int and type(h) is int and w >= 640 and h > 0 and
+                0.5 <= w / h <= 2.4 and valid(code)):
+            choices.append((abs(w / h - .75), -w, code))
+    codes = list(dict.fromkeys(row[-1] for row in sorted(choices)))[:5]
+    cover = (game.get("cover") or {}).get("image_id")
+    if valid(cover):
+        codes = [cover] + [code for code in codes if code != cover]
+    if not codes:
+        return None
+    option = dict(name=game["name"], code=codes[0])
+    if len(codes) > 1:
+        option["alternatives"] = codes[1:]
+    return option
 
 
 async def search(query, *, preview=False):
@@ -190,16 +219,11 @@ async def search(query, *, preview=False):
             _next = time.monotonic()+0.3
             response = await client.post("https://api.igdb.com/v4/games", headers={
                 "Client-ID": client_id, "Authorization": "Bearer "+_token[1]},
-                content=f'search {json.dumps(query, ensure_ascii=False)}; fields name,cover.image_id; limit 10;')
+                content=f'search {json.dumps(query, ensure_ascii=False)}; fields name,cover.image_id,artworks.image_id,artworks.width,artworks.height; limit 10;')
             if response.status_code == 401:
                 _token = ("", "", 0)
             games = response.raise_for_status().json()
-            options = []
-            for game in games:
-                code = (game.get("cover") or {}).get("image_id", "")
-                if re.fullmatch("[A-Za-z0-9_-]{1,80}", code):
-                    options.append(dict(name=game["name"], code=code))
-            return options
+            return [option for game in games if (option := game_images(game))]
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(502, "Tidak bisa membaca IGDB. Cek akses atau coba lagi nanti.") from None
 
@@ -302,7 +326,7 @@ async def download(code, *, free=False):
         raise HTTPException(400, "Pilihan gambar tidak valid.")
     try:
         async with httpx.AsyncClient(timeout=10) as client:
-            url = f"https://images.igdb.com/igdb/image/upload/t_cover_big_2x/{code}.jpg"
+            url = f"https://images.igdb.com/igdb/image/upload/t_720p/{code}.jpg"
             if free:
                 url = f"https://www.freetogame.com/g/{code}/thumbnail.jpg"
             async with client.stream("GET", url) as response:
@@ -327,7 +351,8 @@ async def save(group, actor, action, *, content=None, code="", query=""):
             raise HTTPException(409, "Penerbitan IGDB belum aktif.")
         if (group["category"] != "Games" or not group["active"] or current.get("locked")
                 or current.get("source") == "Manual" or group["original"]
-                or (current.get("source") == "IGDB" and available(current.get("url", "")))):
+                or (current.get("source") == "IGDB" and current.get("framing") == 2
+                    and available(current.get("url", "")))):
             return "skipped"
     if action in ("lock", "unlock"):
         if not current.get("url"):
@@ -353,14 +378,14 @@ async def save(group, actor, action, *, content=None, code="", query=""):
                 return "review"
             content, source = await download(code), "IGDB"
         elif action == "pick":
-            if not any(v["code"] == code for v in await search(query)):
+            if not any(code in [v["code"], *v.get("alternatives", [])] for v in await search(query)):
                 raise HTTPException(409, "Pilihan berubah. Cari ulang judul game.")
             content, source = await download(code), "IGDB"
         elif action != "upload" or not content:
             raise HTTPException(400, "Pilih gambar dahulu.")
         async with _encode:
-            url = await asyncio.to_thread(convert, content)
-        current = dict(url=url, layout="fill", locked=action not in ("auto", "generate"), source=source)
+            url = await asyncio.to_thread(convert, content, poster=group["category"] == "Games")
+        current = dict(url=url, layout="fill", framing=2, locked=action not in ("auto", "generate"), source=source)
     params = dict(key=key, value=json.dumps(current), actor=actor)
     if old is None:
         changed = await db_execute_rowcount("""INSERT INTO site_settings(key,value,updated_by)

@@ -304,7 +304,7 @@ async def run():
                 saved = await game_media()
                 assert saved["locked"] and saved["url"].endswith(".webp")
                 with Image.open(Path(directory)/"products"/Path(saved["url"]).name) as cover:
-                    assert cover.size == (960,480)
+                    assert cover.size == (200,300)
                 assert (await public())[0]["image_url"] == saved["url"]
                 await schedule(row("mc10", 2500, brand="MAGIC CHESS GO GO", product_name="Magic Chess 10 Diamond"),
                                row("mc20", 4800, brand="MCGG", product_name="MCGG 20 Diamond"))
