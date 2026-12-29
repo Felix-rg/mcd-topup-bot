@@ -42,6 +42,7 @@ DDL = (
 
 
 async def install_auto_schema(engine):
+    from app.services.rewards import DDL as REWARDS_DDL
     async with engine.begin() as conn:
-        for statement in DDL + FINANCE_DDL:
+        for statement in DDL + FINANCE_DDL + REWARDS_DDL:
             await conn.execute(text(statement))

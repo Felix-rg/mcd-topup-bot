@@ -4187,6 +4187,7 @@ window.loadPromos = async function() {
     byId("page-title").innerText = "Manajemen Promo";
     byId("promo_actions").style.display = "block";
     byId("promo_container").style.display = "block";
+    void window.loadRewards(byId("giftPanel"), currentAdmin?.role === "owner");
     const globalSearchRow = document.querySelector(".admin-search-row");
     if (globalSearchRow) globalSearchRow.style.display = "none";
 

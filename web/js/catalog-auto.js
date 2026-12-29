@@ -207,6 +207,9 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             <span>${data.source_at ? "Data terakhir tetap tersimpan." : "Belum ada harga tersimpan."} ${cooling ? "Coba lagi "+date(data.next_fetch)+"." : ""}</span>
             ${hasPermission("api:monitor") ? '<button type="button" onclick="loadApiMonitor()">Periksa API</button>' : ""}</div>` : ""}
         ${controls()}
+        ${owner && data.funds ? `<div class="ca-guide"><strong>Dana Digiflazz</strong>
+        <p>Saldo ${rupiah(data.funds.balance)} · Pesanan berjalan ${rupiah(data.funds.committed)} · Cadangan ${rupiah(data.funds.floor)} · Bisa dipakai ${rupiah(data.funds.available)}</p>
+        <small>${data.funds.balance==null?"Saldo belum terbaca. Cek izin saldo dan koneksi Digiflazz.":data.funds.committed==null?"Ada pesanan tanpa modal. Periksa transaksi yang belum selesai.":"Saldo diperiksa lagi sebelum pelanggan membayar. Muat ulang untuk memperbarui ringkasan setiap 30 detik."}</small></div>` : ""}
         <p>Terakhir diambil ${date(data.source_at)}${data.next_fetch ? " · "+(data.sync_enabled ? "Jadwal berikutnya " : "Bisa diambil lagi ")+ date(data.next_fetch) : ""}${data.valid_until ? " · Harga berlaku sampai "+date(data.valid_until) : ""}</p>
         ${!data.available ? '<p class="ca-note">Akses harga belum aktif di server. Aktifkan DIGIFLAZZ_CATALOG_PRICE_LIST_ENABLED untuk membaca daftar akun buyer.</p>' : ""}
         ${data.stale ? '<p class="ca-note">Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang.</p>' : ""}

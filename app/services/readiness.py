@@ -24,6 +24,8 @@ async def schema(conn):
     """))
     require(not duplicate, "Ada SKU yang sama setelah normalisasi")
     for query in (
+        "SELECT digest,batch_id,claimed_by,promo_id FROM gift_codes LIMIT 0",
+        "SELECT id,amount,quantity,expires_at FROM gift_batches LIMIT 0",
         "SELECT revision,overhead FROM finance_catalog_snapshot LIMIT 0",
         "SELECT revision,period,payload FROM finance_policy WHERE revision=0",
         "SELECT order_id,gateway,merchant_fee FROM finance_quotes LIMIT 0",
@@ -46,6 +48,7 @@ async def schema(conn):
 
 
 async def shop(conn,settings,allow_recovery=False):
+    require(settings.digiflazz_balance_watch_enabled, "Aktifkan cek saldo Digiflazz sebelum membuka transaksi")
     require(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", settings.support_email),
             "Siapkan alamat dukungan pelanggan")
     require(await conn.scalar(text("SELECT COUNT(*) FROM admin WHERE active=1 AND role='owner'")),

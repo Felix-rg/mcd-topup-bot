@@ -1129,7 +1129,7 @@ async def polling_status_engine() -> None:
                 response = await pay_postpaid(sku, phone, order_id)
             else:
                 max_price = int(_float_value(product_cost) * (1 + max_price_margin_percent / 100)) if product_cost and max_price_margin_percent >= 0 else None
-                if managed:
+                if managed or settings.app_env in ("production", "staging") or settings.digiflazz_balance_watch_enabled:
                     max_price = product_cost
                 response = await kirim_digiflazz(sku, phone, order_id, max_price=max_price, callback_url=callback_url, testing=testing_enabled)
             data = digiflazz_response_data(response)

@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     digiflazz_catalog_price_list_enabled: bool = False
     digiflazz_transaction_send_enabled: bool = False
     digiflazz_transaction_status_enabled: bool = False
+    digiflazz_reserve_floor: int = Field(default=0, ge=0, le=1_000_000_000)
     digiflazz_balance_watch_enabled: bool = False
     digiflazz_deposit_enabled: bool = False
 

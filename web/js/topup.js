@@ -60,7 +60,8 @@ let initialPromos;
 let appliedPromoCode = null;
 let customerToken = shopStorage.getItem("customer_token") || "";
 let currentCustomer = null;
-const catalogPageSize = 10;
+const catalogPageSize = typeof window === "undefined" ? 10 :
+    window.innerWidth >= 1800 ? 16 : window.innerWidth >= 1560 ? 14 : window.innerWidth >= 1260 ? 12 : 10;
 let activeCategoryFilter = "Games";
 let catalogLimit = catalogPageSize;
 let finderLimit = catalogPageSize;
@@ -835,7 +836,16 @@ function setCustomerSession(token, customer) {
     const previousCustomerId = currentCustomer?.id || null;
     const previousPhone = document.getElementById("wa_pembeli")?.value || "";
     const transition = selectionPromoTransition(document.getElementById("promo_code")?.value, appliedPromoCode);
-    if (customerToken !== (token || "")) window.dispatchEvent(new Event("care-reset"));
+    if (customerToken !== (token || "")) {
+        window.dispatchEvent(new Event("care-reset"));
+        const gifts = document.getElementById("memberGifts");
+        if (gifts) {
+            gifts.hidden = true;
+            gifts.querySelector("form").reset();
+            gifts.querySelector("[role=status]").textContent = "";
+            gifts.querySelector("#memberVouchers").replaceChildren();
+        }
+    }
     customerToken = token || "";
     currentCustomer = customer || null;
     if (customerToken) shopStorage.setItem("customer_token", customerToken);
@@ -1098,7 +1108,7 @@ function renderMemberActivity(orders, ledger) {
     const labels = new Map(Object.entries({
         PAID:"Lunas", UNPAID:"Belum dibayar", EXPIRED:"Kedaluwarsa", FAILED:"Gagal",
         SUCCESS:"Berhasil", PROCESSING:"Diproses", PENDING:"Menunggu", REFUNDED:"Dana dikembalikan",
-        CANCELED:"Dibatalkan", CANCELLED:"Dibatalkan", WAITING_BALANCE:"Menunggu saldo",
+        CANCELED:"Dibatalkan", CANCELLED:"Dibatalkan", WAITING_BALANCE:"Sedang diproses",
         PENDING_PROVIDER:"Menunggu pemasok", CREDIT:"Saldo masuk", DEBIT:"Saldo keluar"
     }));
     const label = value => escapeHtml(labels.get(value) || value || "—");
@@ -1133,6 +1143,43 @@ function renderMemberActivity(orders, ledger) {
         : accountEmpty("Belum ada aktivitas saldo", "Riwayat isi saldo dan pembayaran akan muncul di sini.");
 }
 
+function renderGifts(vouchers) {
+    const root = document.getElementById("memberGifts");
+    if (!root) return;
+    root.hidden = trialStore;
+    if (trialStore) return;
+    const message = root.querySelector("[role=status]");
+    const form = root.querySelector("form");
+    form.onsubmit = async e=>{
+        e.preventDefault();
+        if (form.inert) return;
+        form.inert=true;
+        try {
+            const result = await customerFetch("/api/customer/redeem",{
+                method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:form.elements.code.value.trim()})
+            });
+            message.textContent = result.kind==="wallet" ? "Saldo bertambah "+formatCurrency(result.amount)+"." :
+                "Voucher siap dipakai. Salin kode di bawah dan masukkan saat checkout.";
+            form.reset();
+            await window.loadCustomerAccount();
+        } catch (error) { message.textContent=error.message; }
+        finally { form.inert=false; }
+    };
+    const list=document.getElementById("memberVouchers");
+    list.innerHTML=vouchers.map(v=>{
+        const date=new Date(v.expires_at.replace(" ","T").replace(/Z?$/,"Z")).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"});
+        return `<div class="mt-3 pt-2 border-top border-secondary"><strong>Potongan ${formatCurrency(v.amount)}</strong>
+            <small class="d-block">Min. belanja ${formatCurrency(v.minimum)} · Sekali pakai sampai ${escapeHtml(date)} WIB</small>
+            <button class="btn btn-sm btn-outline-warning mt-2" type="button" data-copy="${escapeHtml(v.code)}">Salin ${escapeHtml(v.code)}</button></div>`;
+    }).join("");
+    list.onclick=async e=>{
+        const code=e.target.closest("[data-copy]")?.dataset.copy;
+        if (!code) return;
+        try { await navigator.clipboard.writeText(code); message.textContent="Kode disalin. Tempel di kolom promo saat checkout."; }
+        catch { message.textContent="Kode promo kamu "+code; }
+    };
+}
+
 window.loadCustomerAccount = async function() {
     const authPanel = document.getElementById("customer_auth_panel");
     const dashboardPanel = document.getElementById("customer_dashboard_panel");
@@ -1144,12 +1191,14 @@ window.loadCustomerAccount = async function() {
         return;
     }
 
+    const loadingToken = customerToken;
     try {
         const [me, wallet, orders] = await Promise.all([
             customerFetch("/api/customer/me"),
             customerFetch("/api/customer/wallet"),
             customerFetch("/api/customer/orders")
         ]);
+        if (loadingToken !== customerToken) return;
         currentCustomer = me.customer;
         authPanel.hidden = true;
         dashboardPanel.style.display = "block";
@@ -1174,7 +1223,9 @@ window.loadCustomerAccount = async function() {
         setCustomerSession(customerToken, { ...currentCustomer, wallet_balance: wallet.balance || 0 });
 
         renderMemberActivity(orders.orders || [], wallet.ledger || []);
+        renderGifts(wallet.vouchers || []);
     } catch (error) {
+        if (loadingToken !== customerToken) return;
         setCustomerSession("", null);
         authPanel.hidden = false;
         dashboardPanel.style.display = "none";
@@ -2237,7 +2288,7 @@ function renderNominals(provider) {
         const isPostpaid = productType === "postpaid";
         const providerAvailable = p.buyer_product_status !== false && p.seller_product_status !== false;
         const hasStock = isPostpaid || p.unlimited_stock || p.stock === null || p.stock === undefined || Number(p.stock || 0) > 0;
-        const disabled = !providerAvailable || !hasStock;
+        const disabled = p.temporarily_unavailable || !providerAvailable || !hasStock;
         const effectivePrice = Number(p.price || 0);
         const originalPrice = Number(p.original_price || p.price || 0);
         const hasDiscount = originalPrice > effectivePrice;
@@ -2252,7 +2303,7 @@ function renderNominals(provider) {
                     ${hasDiscount ? `<div class="small text-decoration-line-through fw-semibold" style="color:#ff4d4f;">Rp ${originalPrice.toLocaleString('id-ID')}</div>` : ""}
                     <div class="price">${isPostpaid ? "Cek tagihan" : `Rp ${effectivePrice.toLocaleString('id-ID')}`}</div>
                     ${isPostpaid ? `<div class="small text-warning fw-semibold mt-1">Pascabayar</div>` : ""}
-                    ${disabled ? `<div class="small text-danger fw-semibold mt-1">${providerAvailable ? "Stok habis" : "Provider gangguan"}</div>` : ""}
+                    ${disabled ? `<div class="small text-danger fw-semibold mt-1">${p.temporarily_unavailable ? "Sementara tidak tersedia" : providerAvailable ? "Stok habis" : "Provider gangguan"}</div>` : ""}
                     ${hasDiscount && promoBadge ? `<div class="small text-warning fw-semibold mt-1">${escapeHtml(promoBadge)}</div>` : ""}
                     ${orderCount ? `<div class="small text-muted mt-1">${orderCount.toLocaleString("id-ID")} terjual · 30 hari</div>` : ""}
                 </button>

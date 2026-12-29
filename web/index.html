@@ -360,7 +360,15 @@
   }
   .poster-art::before { content:""; position:absolute; inset:-10%; background:var(--poster-bg) center/cover; filter:blur(16px) brightness(.5); }
   .game-card .poster-art img { position:absolute; inset:0; height:100%; aspect-ratio:3/4; object-fit:contain; }
-  @media (min-width:1200px) { .game-posters > .col-lg-3 { width:20%; } }
+  @media (min-width:1050px) { .game-posters > .col-lg-3 { width:20%; } }
+  @media (min-width:1260px) { .game-posters > .col-lg-3 { width:calc(100% / 6); } }
+  @media (min-width:1560px) { .game-posters > .col-lg-3 { width:calc(100% / 7); } }
+  @media (min-width:1800px) { .game-posters > .col-lg-3 { width:12.5%; } }
+  @media (min-width:1050px) {
+    #game-list { max-width:1840px; margin-inline:auto; }
+    .game-posters .game-title { padding:10px 6px 7px; font-size:.8rem; }
+    .game-posters .game-card-meta { padding:0 9px 10px; gap:4px; }
+  }
   .game-title {
     padding: 12px 8px; font-weight: 700; font-size: 0.85rem;
     text-transform: uppercase; color: #FFF; position: relative; z-index: 1;
@@ -1812,6 +1820,16 @@
               <div id="customer_order_rows" class="member-list"></div>
             </div>
             <div class="tab-pane fade" id="customerWalletTab" role="tabpanel" aria-label="Dompet">
+              <section id="memberGifts" class="mb-3 p-3 rounded-4 border border-secondary">
+                <strong>Tukar kode hadiah</strong>
+                <p class="small mt-1">Dapatkan saldo LIXAFA atau voucher potongan dari kode hadiahmu.</p>
+                <form id="giftRedeem" class="d-flex gap-2 flex-wrap">
+                  <input required name="code" maxlength="40" class="form-control" style="flex:1 1 170px;min-width:0" autocomplete="off" autocapitalize="characters" aria-label="Kode hadiah" placeholder="XXXX-XXXX-XXXX-XXXX">
+                  <button class="btn btn-warning fw-bold">Tukar</button>
+                </form>
+                <div class="small mt-2 text-warning" role="status"></div>
+                <div id="memberVouchers"></div>
+              </section>
               <div class="member-deposit">
                 <span>Isi saldo lewat Tripay. Sudah bayar tapi saldo belum masuk? Pilih Perbarui saldo.</span>
                 <span class="d-flex gap-2">
@@ -1845,7 +1863,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=59"></script>
+<script defer src="/web/js/topup.js?v=60"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 
 <script>

@@ -16,7 +16,7 @@ from fastapi import APIRouter, Request, Body, Depends, File, Form, Header, HTTPE
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.services import provider_media
+from app.services import provider_media, rewards
 from app.services.information import PAGES, read_information
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.engine import (
@@ -2926,13 +2926,45 @@ class AutoCatalogChange(BaseModel):
     key: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
+async def _reward_owner(admin: Dict[str, Any] = Depends(_require_permission("promos:manage"))):
+    if admin.get("role") != "owner":
+        raise HTTPException(403, "Hanya owner yang bisa mengelola hadiah.")
+    return admin
+
+
+@router.get("/api/rewards")
+async def gift_batches(_: Dict[str, Any] = Depends(_reward_owner)):
+    return await rewards.batches()
+
+
+@router.post("/api/rewards")
+async def issue_gifts(payload: rewards.Campaign, admin: Dict[str, Any] = Depends(_reward_owner)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409, "Keluar dari mode uji sebelum menerbitkan hadiah asli.")
+    row = await db_query("SELECT password FROM admin WHERE username=:name AND active=1",
+                         {"name": admin["username"]})
+    if not row or not await asyncio.to_thread(verify_password, payload.password.get_secret_value(), row[0][0]):
+        raise HTTPException(403, "Periksa kata sandi owner.")
+    return await rewards.issue(payload, admin["username"])
+
+
+@router.post("/api/rewards/{batch}/stop")
+async def stop_gifts(batch: str, admin: Dict[str, Any] = Depends(_reward_owner)):
+    return await rewards.stop(batch, admin["username"])
+
+
 @router.get("/api/catalog/auto")
 async def auto_catalog_status(
     status: Literal["", "pending", "selected", "reserve", "excluded", "blocked", "review"] = "",
     q: str = Query(default="", max_length=150), page: int = Query(default=1, ge=1, le=100_000),
     _: Dict[str, Any] = Depends(_require_permission("catalog:preview")),
 ):
-    return await catalog_automation.overview(status, q, page)
+    result = await catalog_automation.overview(status, q, page)
+    if _.get("role") == "owner":
+        from app.services import supplier_funds
+        result["funds"] = await supplier_funds.overview()
+    return result
 
 
 @router.post("/api/catalog/auto/refresh")
@@ -4656,7 +4688,7 @@ async def get_promos(_: Dict[str, Any] = Depends(_require_permission("promos:man
                END AS capacity_count,
                eligibility_rules
         FROM promos
-        WHERE archived_at IS NULL
+        WHERE archived_at IS NULL AND COALESCE(internal_code,'') NOT LIKE 'gift:%'
         ORDER BY COALESCE(priority, 0) DESC, created_at DESC
         """
     )

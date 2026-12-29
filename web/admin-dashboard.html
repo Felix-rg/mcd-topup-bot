@@ -15,6 +15,14 @@
 <link rel="stylesheet" href="/web/css/lixafa.css?v=1">
 <link rel="stylesheet" href="/web/css/care.css?v=2">
 <link rel="stylesheet" href="/web/css/provider-media.css?v=4">
+    <style>
+    #giftPanel {color:#eee;border:1px solid #493d27;border-radius:16px}
+    #giftPanel summary,#giftPanel [data-total]{color:#f7ce76;font-weight:700}
+    #giftPanel small {display:block;color:#bdbbb5;font-weight:400;margin-top:4px}
+    #giftPanel .gift-fields {display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));align-items:end;margin:16px 0}
+    #giftPanel input,#giftPanel select {width:100%;background:#202020;color:white;border:1px solid #494742;border-radius:9px;padding:9px;margin-top:5px}
+    #giftPanel article {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid #393631;padding:12px 0;overflow-wrap:anywhere}
+    </style>
 </head>
 <body class="admin-body">
     <nav class="navbar navbar-dark admin-topbar d-md-none sticky-top">
@@ -219,6 +227,7 @@
                 </div>
 
                 <div id="promo_container" style="display: none;">
+                    <details id="giftPanel" class="table-custom p-3 mb-3" hidden></details>
                     <div class="table-custom p-3">
                         <div class="promo-list-toolbar" aria-label="Filter daftar promo">
                             <div class="promo-list-search">
@@ -1094,11 +1103,12 @@
     <!-- Wajib untuk fungsionalitas Modal Bootstrap -->
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
     <script src="/web/js/admin-forms.js"></script>
-    <script src="/web/js/catalog-auto.js?v=12"></script>
+    <script src="/web/js/catalog-auto.js?v=13"></script>
     <script src="/web/js/finance.js?v=8"></script>
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
-    <script src="/web/js/dashboard.js?v=promo2"></script>
+    <script src="/web/js/rewards.js?v=1"></script>
+    <script src="/web/js/dashboard.js?v=promo3"></script>
     <script defer src="/web/js/care.js?v=3"></script>
 <script src="/web/js/provider-media.js?v=6"></script>
 </body>

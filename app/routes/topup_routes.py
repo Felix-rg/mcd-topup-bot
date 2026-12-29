@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from app.services import cover_art
+from app.services import cover_art, supplier_funds, rewards
 from app.services.store_footer import store_footer
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -997,7 +997,7 @@ async def _get_active_price_promos(
                    )
                END AS discount_spent
         FROM promos
-        WHERE active=1
+        WHERE active=1 AND COALESCE(internal_code,'') NOT LIKE 'gift:%'
         ORDER BY COALESCE(priority, 0) DESC, created_at DESC
         """
     )
@@ -1707,6 +1707,14 @@ async def update_customer_me(
     return {"success": True, "customer": refreshed}
 
 
+@router.post("/api/customer/redeem")
+async def redeem_gift(payload: rewards.Redemption, customer: Dict[str, Any] = Depends(_require_customer)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409, "Penukaran hadiah asli dijeda selama mode uji.")
+    return await rewards.redeem(payload.code, int(customer["id"]))
+
+
 @router.get("/api/customer/wallet")
 async def customer_wallet(customer: Dict[str, Any] = Depends(_require_customer)) -> Dict[str, Any]:
     rows = await db_query(
@@ -1721,6 +1729,7 @@ async def customer_wallet(customer: Dict[str, Any] = Depends(_require_customer))
     )
     return {
         "balance": await _wallet_balance(int(customer["id"])),
+        "vouchers": await rewards.vouchers(int(customer["id"])),
         "ledger": [
             {
                 "entry_type": row[0],
@@ -2420,6 +2429,7 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
     )
 
     async def persist_postpaid_order(connection, confirmed_quote: PromotionQuote, snapshot: dict[str, Any]) -> None:
+        await supplier_funds.check_order(connection, provider_cost)
         await _bind_order_idempotency(connection, idempotency_key, order_id)
         promo_values = order_promo_values(confirmed_quote, snapshot)
         await connection.execute(
@@ -2689,6 +2699,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     )
 
     async def persist_prepaid_order(connection, confirmed_quote: PromotionQuote, snapshot: dict[str, Any]) -> None:
+        await supplier_funds.check_order(connection, product_cost)
         await _bind_order_idempotency(connection, idempotency_key, order_id)
         promo_values = order_promo_values(confirmed_quote, snapshot)
         await connection.execute(
@@ -3439,6 +3450,7 @@ async def get_public_products():
     # Database timestamps are UTC without timezone in both SQLite and PostgreSQL.
     cutoff = now_utc.replace(tzinfo=None)
     covers = await provider_media.stored()
+    funds = await supplier_funds.overview() if settings.accepts_orders else None
     rows = await db_query(
         """
         SELECT
@@ -3463,7 +3475,7 @@ async def get_public_products():
             COALESCE(p.multi, 0),
             p.start_cut_off,
             p.end_cut_off,
-            COALESCE(t.sales,0), COALESCE(t.this_week,0), COALESCE(t.last_week,0)
+            COALESCE(t.sales,0), COALESCE(t.this_week,0), COALESCE(t.last_week,0), p.cost_price
         FROM products p
         LEFT JOIN (
             SELECT nominal, COUNT(*) AS sales,
@@ -3513,7 +3525,7 @@ async def get_public_products():
             end_cut_off,
             success_count,
             this_week,
-            last_week,
+            last_week, cost,
         ) = row
         if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
             continue
@@ -3544,6 +3556,8 @@ async def get_public_products():
             "start_cut_off": start_cut_off or "",
             "end_cut_off": end_cut_off or "",
             "order_count": int(success_count or 0),
+            "temporarily_unavailable": bool(funds is not None and str(product_type).lower() != "postpaid"
+                                            and not 0 < (cost or 0) <= funds["available"]),
             "_week": this_week, "_previous": last_week,
             "success_count": int(success_count or 0),
         }

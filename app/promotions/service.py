@@ -321,7 +321,7 @@ async def _refresh_authenticated_identity(
     )
 
 
-async def _active_promotion_rows(connection: AsyncConnection, *, lock: bool) -> list[dict[str, Any]]:
+async def _active_promotion_rows(connection: AsyncConnection, *, lock: bool, context: PromotionContext) -> list[dict[str, Any]]:
     suffix = " FOR UPDATE" if lock and not _is_sqlite(connection) else ""
     result = await connection.execute(
         text(
@@ -330,10 +330,19 @@ async def _active_promotion_rows(connection: AsyncConnection, *, lock: bool) -> 
             FROM promos
             WHERE COALESCE(active, 1)=1
               AND archived_at IS NULL
+              AND (COALESCE(internal_code,'') NOT LIKE 'gift:%' OR (
+                  code=:requested AND EXISTS (
+                      SELECT 1 FROM promotion_customer_targets ct
+                      WHERE ct.promo_id=promos.id AND ct.customer_id=:member
+                  ) AND NOT EXISTS (
+                      SELECT 1 FROM topup t WHERE t.promo_id=promos.id
+                      AND t.payment_status IN ('UNPAID','PAID','REFUNDED')
+                  )
+              ))
             ORDER BY COALESCE(priority, 0) DESC, created_at DESC
             """
             + suffix
-        )
+        ), {"requested": context.promo_code or "", "member": context.customer_id or -1}
     )
     return [_mapping(row) for row in result.mappings().all()]
 
@@ -531,7 +540,7 @@ async def _promotions_for_context(
 ) -> list[dict[str, Any]]:
     if lock:
         await _release_expired_with_connection(connection, now=context.now)
-    promotions = await _active_promotion_rows(connection, lock=lock)
+    promotions = await _active_promotion_rows(connection, lock=lock, context=context)
     await _attach_targets(connection, promotions)
     promo_ids = [int(promo["id"]) for promo in promotions]
     redemptions = await _load_redemptions(connection, promo_ids)
