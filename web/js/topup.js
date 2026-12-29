@@ -376,12 +376,31 @@ function setStoreAvailability(enabled, message = "Pembelian dan deposit sedang d
     }
 }
 
+function renderSupportLinks(data) {
+    for (const row of document.querySelectorAll(".lx-support-links")) {
+        row.replaceChildren();
+        for (const [value, pattern, base, label] of [
+            [data.support_telegram, /^[a-zA-Z][a-zA-Z0-9_]{4,31}$/, "https://t.me/", "Chat Telegram"],
+            [data.support_whatsapp, /^628[0-9]{8,11}$/, "https://wa.me/", "Chat WhatsApp"]
+        ]) {
+            if (!value || !pattern.test(value)) continue;
+            const link = document.createElement("a");
+            link.href = base + value;
+            link.textContent = label;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            row.append(link);
+        }
+    }
+}
+
 async function loadSiteBranding() {
     try {
         const res = await shopRequest("/api/site-settings");
         if (!res.ok) throw new Error("Status toko tidak tersedia");
         const data = await res.json();
         setStoreAvailability(data.checkout_enabled === true);
+        renderSupportLinks(data);
         const support = document.getElementById("storeSupport");
         if (support && /^[^\s@?]+@[^\s@?]+\.[^\s@?]+$/.test(data.support_email || "")) {
             support.href = "mailto:" + data.support_email;

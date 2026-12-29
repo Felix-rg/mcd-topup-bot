@@ -441,6 +441,29 @@ class AdminRoutesTests(unittest.TestCase):
         self.assertNotIn("Pengaturan privasi", self.client.get("/api/pages").text)
         self.assertNotIn("Pengaturan privasi", self.client.get("/informasi/tentang").text)
 
+    def test_public_support_channels(self):
+        from app.routes import topup_routes
+
+        self.app.include_router(topup_routes.router)
+        token, _ = self.login()
+        def save(**fields):
+            return self.client.put("/admin/api/site-settings", headers={"token":token}, json=fields)
+
+        self.assertEqual(save(support_telegram="https://t.me/CSFFATOPUP").status_code, 200)
+        settings = self.client.get("/api/site-settings").json()
+        self.assertEqual(settings["support_telegram"], "CSFFATOPUP")
+        html = self.client.get("/informasi/kontak").text
+        self.assertIn('href="https://t.me/CSFFATOPUP"', html.split("<footer")[0])
+        self.assertIn('href="https://t.me/CSFFATOPUP"', html.split("<footer")[1])
+        self.assertEqual(save(support_telegram="https://t.me.example.org/a").status_code, 422)
+        self.assertEqual(save(support_whatsapp="0812?text=abc").status_code, 422)
+        self.assertEqual(save(support_telegram="", support_whatsapp="+62 812-0000-1234").status_code, 200)
+        html = self.client.get("/informasi/kontak").text
+        self.assertIn('href="https://wa.me/6281200001234"', html)
+        self.assertNotIn("https://t.me/", html)
+        self.assertEqual(save(support_whatsapp="").status_code, 200)
+        self.assertNotIn("https://wa.me/", self.client.get("/informasi/kontak").text)
+
     def test_owner_can_manage_site_settings_and_pages(self):
         from app.routes import topup_routes
         from app.main import home

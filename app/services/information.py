@@ -67,11 +67,11 @@ Segera laporkan kesalahan nomor, ID atau server. Produk digital yang telah masuk
 Hasil pemeriksaan, opsi penyelesaian, metode pengembalian dan perkiraan waktu dipastikan melalui saluran pengaduan. Waktu masuk dana dapat berbeda menurut penyedia pembayaran. Jika belum selesai, minta pembaruan dengan nomor pesanan yang sama. Kamu tetap dapat menggunakan jalur penyelesaian sengketa konsumen yang tersedia."""),
     "kontak": ("Hubungi Kami", """Untuk masalah pesanan, akun atau permintaan terkait data pribadi, gunakan saluran bantuan LIXAFA.
 
-## Pelanggan dengan akun
-Buka menu akun di beranda, masuk, pilih Support dan kirim tiket bantuan. Cantumkan nomor pesanan jika ada, subjek dan penjelasan singkat.
+## Bantuan pesanan
+Buka LIXAFA Care atau pilih kontak resmi di atas. Sertakan nomor pesanan jika ada dan jelaskan kendalanya secara singkat.
 
-## Pembelian tanpa akun dan permintaan privasi
-Gunakan email bantuan yang tercantum di halaman ini jika tersedia. Sertakan nomor pesanan atau identitas akun yang relevan saja. Jangan mengirim OTP, PIN, kata sandi atau data kartu lengkap."""),
+## Keamanan dan privasi
+Untuk permintaan terkait data pribadi, gunakan email bantuan yang tercantum di halaman ini jika tersedia. Jangan mengirim OTP, PIN, kata sandi atau data kartu lengkap."""),
 }
 
 

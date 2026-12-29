@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from app.services import cover_art, supplier_funds, rewards
-from app.services.store_footer import store_footer
+from app.services.store_footer import store_footer, support_channels, support_buttons
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
@@ -3057,6 +3057,7 @@ async def get_public_site_settings() -> Dict[str, Any]:
         "footer_text": settings_map.get("footer_text") or "",
         "operator_info": settings_map.get("operator_info") or "",
         "support_email": settings_map.get("support_email") or settings.support_email or "",
+        **support_channels(settings_map, settings.support_telegram),
     }
 
 
@@ -3199,7 +3200,7 @@ async def latest_promo_page():
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>Promo Aktif - {site_name}</title>
-            <link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
+            <link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=2"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
         </head>
         <body class="lx-page offers">
             <main class="page-shell">
@@ -3255,6 +3256,8 @@ async def information_page(slug: str):
             blocks.append(f"<h2>{html.escape(line[3:])}</h2>")
         elif line:
             blocks.append(f"<p>{html.escape(line)}</p>")
+    if slug == "kontak":
+        blocks.insert(0, '<a href="/#bantuan" data-care-open>Buka LIXAFA Care</a>' + support_buttons(site))
     if slug == "tentang":
         blocks.append('<h2>Kredit visual</h2><p><a href="https://www.igdb.com/">IGDB</a> · '
                       '<a href="https://www.freetogame.com/">FreeToGame</a></p>')
@@ -3276,7 +3279,7 @@ async def information_page(slug: str):
     h1,h2{{line-height:1.28}}h1{{font-size:clamp(26px,4vw,38px);margin:10px 0 22px}}h2{{margin:30px 0 8px;font-size:20px}}
     p{{margin:0 0 14px;color:#cdc9c1}}.operator-contact{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
     @media(max-width:740px){{main{{display:flex;flex-direction:column-reverse;margin-top:24px}}nav{{margin-top:24px}}header{{font-size:14px}}}}
-    </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script></head><body class="lx-page info"><div class="info-shell"><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
+    </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=2"><script defer src="/web/js/footer.js?v=1"></script></head><body class="lx-page info"><div class="info-shell"><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
     <a href="/">← Beranda</a></header><main><nav aria-label="Informasi">{links}</nav>
     <article><small>{updated}</small><h1>{title}</h1>{''.join(blocks)}
     <div class="operator-contact"><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</div></article></main></div>{store_footer(site)}</body></html>""")
@@ -3406,7 +3409,7 @@ async def render_public_page(slug: str) -> HTMLResponse:
                 h1 {{ font-size:40px; }}
                 .promo-section {{ padding:20px; }}
             }}
-        </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
+        </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=2"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
     </head>
     <body class="lx-page detail">
         <main class="page-shell">

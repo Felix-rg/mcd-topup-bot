@@ -8,6 +8,37 @@ WEB = Path(__file__).resolve().parents[2] / "web"
 _FOOTER = Template((WEB / "footer.html").read_text(encoding="utf-8"))
 
 
+def telegram_username(value):
+    match = re.fullmatch(r"(?:(?:https://)?t\.me/|@)?([A-Za-z][A-Za-z0-9_]{4,31})/?",
+                         value.strip(), re.IGNORECASE | re.ASCII)
+    return match[1] if match else ""
+
+
+def whatsapp_number(value):
+    number = re.sub(r"[\s()-]", "", value)
+    number = re.sub(r"^(?:\+62|0)", "62", number)
+    return number if re.fullmatch(r"628[0-9]{8,11}", number) else ""
+
+
+def support_channels(values, default_telegram):
+    return {
+        "support_telegram": telegram_username(values.get("support_telegram", default_telegram) or ""),
+        "support_whatsapp": whatsapp_number(values.get("support_whatsapp") or ""),
+    }
+
+
+def support_buttons(site):
+    links = []
+    for key, title, url, clean in (
+        ("telegram", "Chat Telegram", "https://t.me/", telegram_username),
+        ("whatsapp", "Chat WhatsApp", "https://wa.me/", whatsapp_number),
+    ):
+        target = clean(site.get("support_" + key) or "")
+        if target:
+            links.append(f'<a href="{url}{target}" target="_blank" rel="noopener noreferrer">{title}</a>')
+    return '<div class="lx-support-links">' + "".join(links) + '</div>'
+
+
 def store_footer(site=None):
     home = site is None
     site = site or {}
@@ -19,7 +50,7 @@ def store_footer(site=None):
         brand=escape(site.get("site_name") or "LIXAFA"),
         logo=escape(site.get("logo_url") or "/web/lixafa.webp"),
         tagline=escape(site.get("footer_text") or "Top up game & produk digital dengan pembayaran praktis dan status pesanan yang jelas."),
-        contact=contact, root="" if home else "/",
+        contact=contact + support_buttons(site), root="" if home else "/",
         tracking='data-bs-toggle="modal" data-bs-target="#modalCekPesanan"' if home else "",
     )
 

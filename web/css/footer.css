@@ -63,6 +63,10 @@
   }
 
 
+.lx-support-links:not(:empty) {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.lx-support-links a {display:inline-flex;align-items:center;min-height:42px;padding:0 13px;border:1px solid #765f31;
+    border-radius:12px;color:#ffda88;background:#251f13;text-decoration:none;font:600 13px/1.4 Poppins,system-ui,sans-serif}
+.lx-support-links a:hover,.lx-support-links a:focus-visible {color:#171003;background:#ffda88}
 #footer #storeSupport {color:#f4cd75}
 @media(max-width:768px){
     .footer-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px 12px; }

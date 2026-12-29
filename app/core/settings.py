@@ -69,6 +69,7 @@ class Settings(BaseSettings):
     checkout_enabled: bool = False
     checkout_allowed_ips: str = ""
     support_email: str = ""
+    support_telegram: str = "CSFFATOPUP"
     nickname_lookup_url: str = ""
 
     @field_validator("checkout_allowed_ips")

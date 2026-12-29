@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.services import provider_media, rewards
 from app.services.information import PAGES, read_information
+from app.services.store_footer import support_channels, telegram_username, whatsapp_number
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
 from app.engine import (
     MAX_DIGIFLAZZ_PREPAID_STATUS_LOOKUP_AGE_DAYS,
@@ -180,6 +181,8 @@ class AdminUpdateRequest(BaseModel):
 class SiteSettingsUpdateRequest(BaseModel):
     operator_info: Optional[str] = Field(None, max_length=600)
     support_email: Optional[str] = Field(None, max_length=254)
+    support_telegram: Optional[str] = Field(None, max_length=64)
+    support_whatsapp: Optional[str] = Field(None, max_length=32)
     site_name: Optional[str] = None
     logo_url: Optional[str] = None
     footer_text: Optional[str] = None
@@ -2641,6 +2644,7 @@ async def get_site_settings(_: Dict[str, Any] = Depends(_require_permission("set
         "footer_text": settings_map.get("footer_text") or "",
         "operator_info": settings_map.get("operator_info") or "",
         "support_email": settings_map.get("support_email") or settings.support_email or "",
+        **support_channels(settings_map, settings.support_telegram),
     }
 
 
@@ -2651,7 +2655,17 @@ async def update_site_settings(
 ) -> Dict[str, Any]:
     if payload.support_email and not re.fullmatch(r"[^@\s?&#:]+@[^@\s?&#:]+\.[^@\s?&#:]+", payload.support_email.strip()):
         raise HTTPException(status_code=422, detail="Periksa email bantuan.")
-    await save_site_values(payload.model_dump(), admin)
+    values = payload.model_dump()
+    for field, normalize, message in (
+        ("support_telegram", telegram_username, "Isi username Telegram atau tautan t.me yang valid."),
+        ("support_whatsapp", whatsapp_number, "Isi nomor WhatsApp Indonesia berawalan 08 atau 628."),
+    ):
+        value = (values[field] or "").strip()
+        if value:
+            values[field] = normalize(value)
+            if not values[field]:
+                raise HTTPException(status_code=422, detail=message)
+    await save_site_values(values, admin)
     return {"success": True, "message": "Pengaturan website berhasil diperbarui"}
 
 

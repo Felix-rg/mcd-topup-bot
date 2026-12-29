@@ -5987,6 +5987,8 @@ function readSite() {
     return {
         operator_info: siteInput("operator").value.trim(),
         support_email: siteInput("email").value.trim(),
+        support_telegram: siteInput("telegram").value.trim(),
+        support_whatsapp: siteInput("whatsapp").value.trim(),
         site_name: siteInput("name").value.trim(),
         logo_url: siteInput("logo_url").value.trim(),
         footer_text: siteInput("footer_text").value.trim()
@@ -6026,6 +6028,8 @@ function previewSite(event) {
 function restoreSite() {
     siteInput("operator").value = savedSite.operator_info;
     siteInput("email").value = savedSite.support_email;
+    siteInput("telegram").value = savedSite.support_telegram || "";
+    siteInput("whatsapp").value = savedSite.support_whatsapp || "";
     siteInput("name").value = savedSite.site_name;
     siteInput("logo_url").value = savedSite.logo_url;
     siteInput("footer_text").value = savedSite.footer_text;
