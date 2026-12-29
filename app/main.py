@@ -11,7 +11,7 @@ from typing import Deque, Optional, Tuple
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy import text
@@ -20,6 +20,7 @@ from app.core.database import get_engine, initialize_database_runtime
 from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
+from app.services.store_footer import storefront_html
 from app.services import catalog_automation, media, provider_media
 from app.services.care import install as install_care
 from app.routes import topup_routes, trial, care
@@ -216,19 +217,20 @@ async def health(request: Request):
             "limited": bool(settings.accepts_orders and settings.checkout_allowed_ips)}
 
 
+@app.get("/web/index.html", include_in_schema=False)
 @app.get("/")
 def home():
     if connections.state.get("trial"):
         from fastapi.responses import RedirectResponse
         return RedirectResponse("/uji",status_code=307)
-    return FileResponse(WEB / "index.html")
+    return HTMLResponse(storefront_html())
 
 
 @app.get("/uji")
 def trial_home():
     if not connections.state.get("trial"):
         return PlainTextResponse("Mode uji tidak aktif. Buka beranda untuk melihat toko.",status_code=409)
-    return FileResponse(WEB / "index.html")
+    return HTMLResponse(storefront_html())
 
 
 app.add_middleware(

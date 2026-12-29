@@ -60,7 +60,11 @@ let initialPromos;
 let appliedPromoCode = null;
 let customerToken = shopStorage.getItem("customer_token") || "";
 let currentCustomer = null;
-let activeCategoryFilter = "ALL";
+const catalogPageSize = 10;
+let activeCategoryFilter = "Games";
+let catalogLimit = catalogPageSize;
+let finderLimit = catalogPageSize;
+let catalogError = false;
 let storefrontStats = {};
 let paymentChannels = [];
 let paymentChannelSource = "";
@@ -385,6 +389,8 @@ async function loadSiteBranding() {
         }
         const siteName = data.site_name || "LIXAFA";
         const logoUrl = safeMediaUrl(data.logo_url || "");
+        const footerLogo = document.querySelector(".footer-logo img");
+        if (footerLogo && logoUrl) footerLogo.src = logoUrl;
 
         document.title = `${siteName} | Top Up Game, Pulsa dan Produk Digital`;
 
@@ -1302,7 +1308,17 @@ function bindStorefrontInteractions() {
         if (orderButton) window.trackOrderFromAccount(orderButton.dataset.trackOrderId || "");
     });
 
-    document.getElementById("productSearchInput")?.addEventListener("input", renderGameList);
+    bindCatalogSearch();
+    document.getElementById("moreProducts")?.addEventListener("click", () => {
+        catalogLimit += catalogPageSize;
+        renderGameList(true);
+    });
+    document.querySelectorAll('#footer a[href="#home"],#footer a[href="#cara-topup"]').forEach(link =>
+        link.addEventListener("click", event => {
+            event.preventDefault();
+            scrollToSection(link.hash.slice(1));
+        }));
+    if (location.hash === "#cek-pesanan") bootstrap.Modal.getOrCreateInstance(trackingModal).show();
     document.getElementById("applyPromoButton")?.addEventListener("click", () => window.applyPromoCode());
     document.getElementById("retryQuoteButton")?.addEventListener("click", () => retryCheckoutQuote());
 
@@ -1453,6 +1469,7 @@ function visitPromoCatalog(url) {
     const params = new URLSearchParams(url.split("?")[1] || "");
     const sku = params.get("sku"), brand = params.get("provider"), category = params.get("category");
     const same = (a,b) => String(a).toLowerCase() === String(b).toLowerCase();
+    if (category === "ALL" && !sku && !brand) { setCategoryFilter("ALL"); scrollToSection("produk-section"); return true; }
     const matches = [];
     for (const c of productCategories) {
         if (category && !same(c.name,category)) continue;
@@ -1462,8 +1479,6 @@ function visitPromoCatalog(url) {
             matches.push({name:p.name,category:c.name});
         }
     }
-    const search = document.getElementById("productSearchInput");
-    if (search) search.value = "";
     if ((brand || sku) && matches.length===1) {
         const match = matches[0];
         openGameOrder(match.name,match.category);
@@ -1474,8 +1489,9 @@ function visitPromoCatalog(url) {
             return true;
         }
     }
-    if (brand && matches.length>1 && search) search.value=brand;
-    setCategoryFilter(matches[0] && category ? matches[0].category : "ALL");
+    if (brand && matches.length>1) { openFinder(brand); return true; }
+    if (matches.length && category) setCategoryFilter(matches[0].category);
+    else if (brand || category || sku) setCategoryFilter("ALL");
     scrollToSection("produk-section");
     if ((sku || brand || category) && (!matches.length || sku)) {
         const notice=document.createElement("p");
@@ -1563,15 +1579,18 @@ async function loadProducts() {
                 providerIndex[key] ??= provider;
             }
         }
-        const freeCredit = document.getElementById("free-credit");
-        if (freeCredit) freeCredit.hidden = !products.some(p=>p.media_source==="FreeToGame");
-        const credit = document.getElementById("media-credit");
-        if (credit) credit.hidden = !products.some(p=>p.media_source==="IGDB");
-        renderGameList();
         catalogReady = true;
+        catalogError = false;
+        if (!productCategories.some(c => c.name === activeCategoryFilter && c.providers?.length)) {
+            activeCategoryFilter = productCategories.find(c => c.providers?.length)?.name || "ALL";
+        }
+        renderGameList();
+        renderFinder();
         visitPromoCatalog(waitingPromoLink || "/" + window.location.hash);
         waitingPromoLink = "";
     } catch (e) {
+        catalogError = true;
+        renderFinder();
         console.error("Error load products:", e);
         if (container) {
             container.innerHTML = `<div class="empty-storefront">Katalog produk belum berhasil dimuat. Silakan muat ulang halaman atau coba lagi beberapa saat lagi.</div>`;
@@ -1856,19 +1875,99 @@ document.addEventListener("error", event => {
     else image.hidden = true;
 }, true);
 
-function providerMatchesSearch(provider, searchTerm) {
-    if (!searchTerm) return true;
-    const haystack = [
-        provider.name,
-        provider.description,
-        provider.promo_title,
-        provider.promo_text,
-        ...(provider.items || []).flatMap((item) => [item.name, item.sku, item.category])
-    ].join(" ").toLowerCase();
-    return haystack.includes(searchTerm);
+function categoryLabel(name) {
+    return name === "Data" ? "Paket Data" : name === "ALL" ? "Semua" : name;
+}
+
+function searchCatalog(query) {
+    const terms = query.trim().toLowerCase().split(/\s+/);
+    const results = [];
+    for (const {name: category, providers} of productCategories) {
+        for (const provider of providers || []) {
+            const name = provider.name.toLowerCase();
+            const label = (name + " " + categoryLabel(category)).toLowerCase();
+            const matches = text => terms.every(term => text.includes(term));
+            if (!matches(label) && !provider.items?.some(item =>
+                matches(label + " " + String(item.name || "").toLowerCase()))) continue;
+            results.push({provider, category, rank: name.startsWith(terms[0]) ? 0 : 1});
+        }
+    }
+    return results.sort((a,b) => a.rank - b.rank);
+}
+
+function renderFinder() {
+    const dialog = document.getElementById("catalogDialog");
+    if (!dialog?.open) return;
+    const query = document.getElementById("productSearchInput").value.trim();
+    const status = document.getElementById("finderStatus");
+    const results = document.getElementById("finderResults");
+    const matches = searchCatalog(query);
+    status.textContent = catalogError ? "Katalog gagal dimuat. Muat ulang halaman." :
+        !catalogReady ? "Memuat katalog…" : !matches.length ?
+        (query ? "Produk belum ketemu. Coba nama game atau operator lain." : "Belum ada produk.") :
+        query ? matches.length + " hasil · Pilih untuk melihat nominal" : "Semua kategori · Pilih produk untuk mulai";
+    results.innerHTML = matches.slice(0, finderLimit).map(({provider, category}) => {
+        const art = productArtwork(provider);
+        const price = Number(provider.min_price);
+        return `<button type="button" class="finder-item" data-provider-name="${escapeHtml(provider.name)}" data-product-category="${escapeHtml(category)}">
+            <img src="${escapeHtml(art.src)}" data-product-fallback="${escapeHtml(art.fallback)}" loading="lazy" alt="">
+            <span>${escapeHtml(provider.name)}<small>${escapeHtml(categoryLabel(category))} · ${Number(provider.product_count || provider.items?.length || 0)} pilihan${price > 0 ? " · Mulai " + formatCurrency(price) : ""}</small></span>
+            <b aria-hidden="true">›</b></button>`;
+    }).join("") + (matches.length > finderLimit ? '<button type="button" class="finder-more">Tampilkan lainnya</button>' : "");
+}
+
+function openFinder(query = "") {
+    const dialog = document.getElementById("catalogDialog");
+    const input = document.getElementById("productSearchInput");
+    input.value = query;
+    finderLimit = catalogPageSize;
+    if (!dialog.open) dialog.showModal();
+    renderFinder();
+    document.getElementById("finderResults").scrollTop = 0;
+    input.focus();
+}
+
+function bindCatalogSearch() {
+    const dialog = document.getElementById("catalogDialog");
+    const input = document.getElementById("productSearchInput");
+    const results = document.getElementById("finderResults");
+    document.getElementById("openFinder").addEventListener("click", event => {
+        event.preventDefault();
+        openFinder();
+    });
+    document.getElementById("closeFinder").onclick = () => dialog.close();
+    dialog.addEventListener("click", event => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        if (event.clientX < rect.left || event.clientX > rect.right ||
+            event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
+    });
+    input.addEventListener("input", () => {
+        finderLimit = catalogPageSize;
+        renderFinder();
+        results.scrollTop = 0;
+    });
+    input.addEventListener("keydown", event => {
+        if (event.key === "Enter" && !event.isComposing) results.querySelector(".finder-item")?.click();
+    });
+    results.addEventListener("click", event => {
+        if (event.target.closest(".finder-more")) {
+            const next = finderLimit;
+            finderLimit += catalogPageSize;
+            renderFinder();
+            results.children[next]?.focus();
+            return;
+        }
+        const item = event.target.closest(".finder-item");
+        if (!item) return;
+        dialog.close();
+        openGameOrder(item.dataset.providerName, item.dataset.productCategory);
+        document.getElementById("game-title").focus({preventScroll:true});
+    });
 }
 
 function setCategoryFilter(categoryName) {
+    catalogLimit = catalogPageSize;
     activeCategoryFilter = categoryName || "ALL";
     renderGameList();
 }
@@ -1878,15 +1977,12 @@ window.setCategoryFilter = setCategoryFilter;
 function renderCategoryFilters(categories) {
     const container = document.getElementById("categoryFilterBar");
     if (!container) return;
-    const buttons = [
-        `<button type="button" class="category-filter-btn ${activeCategoryFilter === "ALL" ? "active" : ""}"
-            data-category="ALL" aria-pressed="${activeCategoryFilter === "ALL" ? "true" : "false"}">Semua</button>`,
-        ...categories.map((category) => {
-            const categoryName = category.name || "";
-            return `<button type="button" class="category-filter-btn ${activeCategoryFilter === categoryName ? "active" : ""}"
-                data-category="${escapeHtml(categoryName)}" aria-pressed="${activeCategoryFilter === categoryName ? "true" : "false"}">${escapeHtml(categoryName === "Data" ? "Paket Data" : categoryName || "Kategori")}</button>`;
-        })
-    ];
+    const names = categories.map(category => category.name);
+    const buttons = [...names.filter(n => n === "Games"), ...names.filter(n => n !== "Games"), "ALL"].map(name => {
+        const active = activeCategoryFilter === name;
+        return `<button type="button" class="category-filter-btn ${active ? "active" : ""}"
+            data-category="${escapeHtml(name)}" aria-pressed="${active}">${escapeHtml(categoryLabel(name))}</button>`;
+    });
     container.innerHTML = buttons.join("");
 }
 
@@ -1920,44 +2016,38 @@ function renderProviderCard(provider, category = provider.category) {
         </div>`;
 }
 
-function renderGameList() {
+function renderGameList(append = false) {
     const container = document.getElementById("game-list");
-    container.innerHTML = "";
-    const searchTerm = (document.getElementById("productSearchInput")?.value || "").trim().toLowerCase();
-
-    if (productCategories.length > 0) {
+    const more = document.getElementById("moreProducts");
+    if (!append) {
+        container.replaceChildren();
         renderCategoryFilters(productCategories);
-        let renderedCount = 0;
-        productCategories
-            .filter((category) => activeCategoryFilter === "ALL" || category.name === activeCategoryFilter)
-            .forEach(category => {
-            const providers = (Array.isArray(category.providers) ? category.providers : [])
-                .filter((provider) => providerMatchesSearch(provider, searchTerm));
-            if (!providers.length) return;
-            renderedCount += providers.length;
-
-            container.innerHTML += `
+    }
+    let offset = 0;
+    const start = append ? catalogLimit - catalogPageSize : 0;
+    for (const category of productCategories) {
+        if (activeCategoryFilter !== "ALL" && category.name !== activeCategoryFilter) continue;
+        const providers = category.providers || [];
+        const batch = providers.slice(Math.max(0, start - offset), Math.max(0, catalogLimit - offset));
+        offset += providers.length;
+        if (!batch.length) continue;
+        let row = container.lastElementChild?.querySelector(".row");
+        if (!row || row.dataset.group !== category.name) {
+            container.insertAdjacentHTML("beforeend", `
                 <div class="game-category-block">
                     <div class="d-flex justify-content-between align-items-center mb-3">
-                        <div>
-                            <div class="text-uppercase small text-muted fw-bold">Kategori</div>
-                            <h5 class="mb-0 text-white">${escapeHtml(category.name === "Data" ? "Paket Data" : category.name || "Kategori")}</h5>
-                        </div>
+                        <h3 class="h5 mb-0 text-white">${escapeHtml(categoryLabel(category.name))}</h3>
                         <span class="badge rounded-pill text-bg-dark border border-warning-subtle">${providers.length} provider</span>
                     </div>
-                    <div class="row g-3${category.name === "Games" ? " game-posters" : ""}">
-                        ${providers.map(provider => renderProviderCard(provider, category.name)).join("")}
-                    </div>
-                </div>`;
-        });
-        if (!renderedCount) {
-            container.innerHTML = `<div class="empty-storefront">Produk tidak ditemukan. Coba kata kunci atau kategori lain.</div>`;
+                    <div data-group="${escapeHtml(category.name)}" class="row g-3${category.name === "Games" ? " game-posters" : ""}"></div>
+                </div>`);
+            row = container.lastElementChild.querySelector(".row");
         }
-        return;
+        row.insertAdjacentHTML("beforeend", batch.map(provider => renderProviderCard(provider, category.name)).join(""));
     }
-
-    renderCategoryFilters([]);
-    container.innerHTML = '<div class="empty-storefront">Belum ada produk yang bisa dibeli.</div>';
+    if (!offset) container.innerHTML = '<div class="empty-storefront">Belum ada produk yang bisa dibeli.</div>';
+    if (more) more.hidden = offset <= catalogLimit;
+    if (append) container.querySelectorAll(".game-card")[start]?.focus({preventScroll:true});
 }
 
 function groupFlatCatalog(items) {
@@ -1980,13 +2070,27 @@ function groupFlatCatalog(items) {
     return Array.from(groups, ([name, brands]) => ({name, providers:[...brands.values()]}));
 }
 
+function describeProvider(name, category, delivery, postpaid, hasZone) {
+    if (delivery === "pln") return ["Beli token listrik prabayar untuk meter PLN tujuan.", "Isi nomor meter atau ID pelanggan PLN. Cocokkan nama pelanggan sebelum membayar."];
+    if (delivery === "wallet") return [`Isi saldo akun ${name} sesuai nominal pilihanmu.`, `Masukkan nomor HP yang terdaftar di ${name}. Cek kembali nomor penerima sebelum membayar.`];
+    if (delivery === "voucher") return [`Beli voucher digital ${name}. Kode bisa dilihat di detail pesanan setelah berhasil.`, "Isi nomor HP penerima. Pilih voucher yang sesuai dengan wilayah dan jenis akunmu."];
+    if (postpaid) return [`Periksa dan bayar tagihan ${name}.`, "Salin nomor pelanggan dari tagihan. Periksa nama dan jumlah tagihan sebelum membayar."];
+    if (category === "Data") return [`Pilih paket internet ${name} sesuai kuota dan masa aktif yang kamu butuhkan.`, `Isi nomor ${name} yang akan menerima paket. Periksa ketentuan wilayah pada paket pilihanmu.`];
+    if (category === "Pulsa") return [`Isi pulsa prabayar untuk nomor ${name}.`, `Ketik nomor HP ${name} tujuan mulai dari 08 tanpa spasi. Pastikan operatornya sesuai.`];
+    if (hasZone) return [`Top up Diamond ${name} ke akun dan server yang kamu pilih.`, "Buka profil game. Jika tertulis 12345678 (1234), isi User ID dengan 12345678 dan Zone ID dengan 1234, tanpa tanda kurung."];
+    if (category === "Games") {
+        if (/free fire/i.test(name)) return ["Top up Diamond Free Fire untuk membeli item di dalam game.", "Buka profil Free Fire, salin UID di bawah nama pemain, lalu tempel ke kolom ID. Jangan isi dengan nickname."];
+        if (/pubg/i.test(name)) return ["Isi UC PUBG Mobile untuk membeli item dan aksesori di dalam game.", "Buka profil PUBG Mobile dan salin Character ID berupa angka. Tempel ID pemain tujuan ke kolom di bawah."];
+        if (/valorant/i.test(name)) return ["Isi VALORANT Points (VP) untuk membeli skin dan item di toko game.", "Masukkan Riot ID lengkap dengan tag, misalnya Pemain#ID1. Periksa kembali nama dan tag akun."];
+        return [`Top up ${name} sesuai nominal yang tersedia.`, "Buka profil game dan salin ID akun tujuan ke kolom di bawah. Periksa kembali ID sebelum membayar."];
+    }
+    return [`Pilih produk ${name} dan periksa total sebelum membayar.`, "Isi ID akun atau nomor penerima sesuai produk pilihanmu."];
+}
+
 function openGameOrder(provider, category) {
     if (!category && productCategories.filter(c => c.providers?.some(p =>
         p.name.toLowerCase() === provider.toLowerCase())).length > 1) {
-        const search = document.getElementById("productSearchInput");
-        if (search) search.value = provider;
-        setCategoryFilter("ALL");
-        scrollToSection("produk-section");
+        openFinder(provider);
         return;
     }
     invalidatePaymentQuote();
@@ -1994,7 +2098,10 @@ function openGameOrder(provider, category) {
     selectedProviderData = category
         ? productCategories.find(c => c.name === category)?.providers.find(p => p.name === provider)
         : getProviderData(provider);
-    if (category && !selectedProviderData) return;
+    if (!selectedProviderData) {
+        openFinder(provider);
+        return;
+    }
     selectedSku = null;
     selectedItemName = null;
     selectedPrice = null;
@@ -2010,12 +2117,8 @@ function openGameOrder(provider, category) {
     providerImage.alt = provider;
     providerImage.dataset.productFallback = art.fallback;
     providerImage.src = art.src;
-    const gameMeta = document.getElementById("game-meta");
-    if (gameMeta) {
-        gameMeta.innerText = selectedProviderData?.description || "";
-        gameMeta.style.display = selectedProviderData?.description ? "block" : "none";
-    }
-    
+    const productCategory = selectedProviderData?.category;
+    providerImage.classList.toggle("poster-icon", productCategory === "Games");
     const inputContainer = document.getElementById("dynamic-input-container");
     const providerItems = selectedProviderData?.items || products.filter(p => p.provider === provider);
     const providerIsPostpaid = providerItems.length > 0 && providerItems.every((item) => String(item.product_type || "prepaid").toLowerCase() === "postpaid");
@@ -2049,6 +2152,20 @@ function openGameOrder(provider, category) {
         `;
     }
     
+    const hasZone = Boolean(inputContainer.querySelector("#zone_id"));
+    const [description, instructions] = describeProvider(provider, productCategory, delivery, providerIsPostpaid, hasZone);
+    document.getElementById("game-meta").textContent = description;
+    document.getElementById("providerInstructions").textContent = instructions;
+    const target = inputContainer.querySelector("#user_id");
+    target.setAttribute("aria-describedby", delivery ? "providerInstructions delivery-hint" : "providerInstructions");
+    if (hasZone) inputContainer.querySelector("#zone_id").setAttribute("aria-describedby", "providerInstructions");
+    if (!delivery && !providerIsPostpaid && !hasZone && ["Games", "Pulsa"].includes(productCategory)) {
+        const phone = productCategory === "Pulsa";
+        const riot = !phone && /valorant/i.test(provider);
+        inputContainer.querySelector("label").textContent = phone ? "Nomor HP tujuan" : riot ? "Riot ID" : /pubg/i.test(provider) ? "Character ID" : "ID pemain";
+        target.placeholder = phone ? "08xxxxxxxxxx" : riot ? "Pemain#ID1" : "Masukkan ID pemain";
+        if (phone || /free fire|pubg/i.test(provider)) target.inputMode = "numeric";
+    }
     document.getElementById("nickname-box").style.display = "none";
     document.getElementById("player-nickname").innerText = "";
     document.getElementById("player-nickname").dataset.name = "";

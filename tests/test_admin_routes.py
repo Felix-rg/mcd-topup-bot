@@ -442,6 +442,11 @@ class AdminRoutesTests(unittest.TestCase):
         self.assertNotIn("Pengaturan privasi", self.client.get("/informasi/tentang").text)
 
     def test_owner_can_manage_site_settings_and_pages(self):
+        from app.routes import topup_routes
+        from app.main import home
+
+        self.app.include_router(topup_routes.router)
+        self.app.get("/")(home)
         token, _ = self.login()
 
         settings_response = self.client.put(
@@ -469,6 +474,17 @@ class AdminRoutesTests(unittest.TestCase):
             },
         )
         self.assertEqual(create_page.status_code, 200)
+        for path in ("/p/info-test", "/informasi/tentang"):
+            html = self.client.get(path).text
+            self.assertEqual(html.count('<footer id="footer">'), 1)
+            self.assertIn("Footer test", html)
+            self.assertIn('href="/#cek-pesanan"', html)
+        storefront = self.client.get("/").text
+        self.assertEqual(storefront.count('<footer id="footer">'), 1)
+        self.assertGreater(storefront.index('<footer id="footer">'), storefront.index('<!-- /order-view -->'))
+        self.assertNotIn("Sampul game dari", storefront)
+        self.assertIn('id="openFinder"', storefront)
+        self.assertNotIn('id="productSearchInput"', storefront.split('id="produk-section"')[1].split('</section>')[0])
 
         pages = self.client.get("/admin/api/pages", headers={"token": token})
         self.assertEqual(pages.status_code, 200)

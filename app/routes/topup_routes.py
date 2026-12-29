@@ -16,6 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from app.services import cover_art
+from app.services.store_footer import store_footer
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy import text
@@ -3187,7 +3188,7 @@ async def latest_promo_page():
             <meta charset="UTF-8">
             <meta name="viewport" content="width=device-width, initial-scale=1.0">
             <title>Promo Aktif - {site_name}</title>
-            <link rel="stylesheet" href="/web/css/lixafa.css?v=1"><script defer src="/web/js/offers.js?v=1"></script>
+            <link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
         </head>
         <body class="lx-page offers">
             <main class="page-shell">
@@ -3202,8 +3203,9 @@ async def latest_promo_page():
                 </header>
                 <section class="offer-list" aria-label="Daftar promo">{cards_html}</section>
                 <p hidden id="noOffer">Promo tidak ditemukan. Coba nama produk atau kode lain.</p>
-                <footer><a href="/#produk-section">Lihat semua produk →</a></footer>
+                <p><a href="/#produk-section?category=ALL">Lihat semua produk →</a></p>
             </main>
+            {store_footer(settings_data)}
         </body>
         </html>
         """
@@ -3242,27 +3244,31 @@ async def information_page(slug: str):
             blocks.append(f"<h2>{html.escape(line[3:])}</h2>")
         elif line:
             blocks.append(f"<p>{html.escape(line)}</p>")
+    if slug == "tentang":
+        blocks.append('<h2>Kredit visual</h2><p><a href="https://www.igdb.com/">IGDB</a> · '
+                      '<a href="https://www.freetogame.com/">FreeToGame</a></p>')
     email = html.escape(site["support_email"])
-    contact = f'<a href="mailto:{email}">{email}</a>' if email else "Bantuan melalui tiket di menu akun"
+    contact = f'<a href="mailto:{email}">{email}</a>' if email else "Bantuan melalui LIXAFA Care"
     identity = html.escape(site["operator_info"])
     updated = "Diperbarui " + html.escape(page["updated"]) if page["updated"] else "Informasi layanan"
     title = html.escape(page["title"])
     return HTMLResponse(f"""<!doctype html><html lang="id"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{title} · {name}</title><style>
-    *{{box-sizing:border-box}}body{{background:#0e0e0e;color:#eeeae1;font:16px/1.72 system-ui;margin:auto;max-width:1090px;padding:0 5% 60px;overflow-wrap:anywhere}}
+    *{{box-sizing:border-box}}body{{background:#0e0e0e;color:#eeeae1;font:16px/1.72 system-ui;margin:0;overflow-wrap:anywhere}}
+    .info-shell{{max-width:1090px;margin:auto;padding:0 5% 60px}}
     header,header a{{display:flex;align-items:center;gap:12px}}header{{justify-content:space-between;padding:22px 0;border-bottom:1px solid #363126}}
     a,small{{color:#ecc675}}a{{text-decoration:none}}a:hover{{text-decoration:underline}}
     main{{display:grid;grid-template-columns:220px 1fr;gap:5%;margin-top:40px}}
     nav a{{display:block;padding:10px 14px;border-radius:10px;color:#cec7ba;font-size:14px}}
     [aria-current=page]{{color:#ffd77b;background:#2c2519}}
     h1,h2{{line-height:1.28}}h1{{font-size:clamp(26px,4vw,38px);margin:10px 0 22px}}h2{{margin:30px 0 8px;font-size:20px}}
-    p{{margin:0 0 14px;color:#cdc9c1}}footer{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
+    p{{margin:0 0 14px;color:#cdc9c1}}.operator-contact{{margin-top:32px;border-top:1px solid #363126;padding-top:20px;white-space:pre-line}}
     @media(max-width:740px){{main{{display:flex;flex-direction:column-reverse;margin-top:24px}}nav{{margin-top:24px}}header{{font-size:14px}}}}
-    </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"></head><body class="lx-page info"><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
+    </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script></head><body class="lx-page info"><div class="info-shell"><header><a href="/"><img src="{logo}" width="36" height="36" alt=""><b>{name}</b></a>
     <a href="/">← Beranda</a></header><main><nav aria-label="Informasi">{links}</nav>
     <article><small>{updated}</small><h1>{title}</h1>{''.join(blocks)}
-    <footer><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</footer></article></main></body></html>""")
+    <div class="operator-contact"><b>Kontak pengelola</b><br>{identity or name}<br>{contact}</div></article></main></div>{store_footer(site)}</body></html>""")
 
 
 @router.get("/p/{slug}", response_class=HTMLResponse)
@@ -3389,7 +3395,7 @@ async def render_public_page(slug: str) -> HTMLResponse:
                 h1 {{ font-size:40px; }}
                 .promo-section {{ padding:20px; }}
             }}
-        </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><script defer src="/web/js/offers.js?v=1"></script>
+        </style><link rel="stylesheet" href="/web/css/lixafa.css?v=1"><link rel="stylesheet" href="/web/css/footer.css?v=1"><script defer src="/web/js/footer.js?v=1"></script><script defer src="/web/js/offers.js?v=1"></script>
     </head>
     <body class="lx-page detail">
         <main class="page-shell">
@@ -3413,6 +3419,7 @@ async def render_public_page(slug: str) -> HTMLResponse:
             {promo_extra_html}
             {terms_section}
         </main>
+        {store_footer(settings_data)}
     </body>
     </html>
     """

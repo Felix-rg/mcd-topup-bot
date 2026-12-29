@@ -1079,6 +1079,7 @@ class CustomerWalletTests(unittest.TestCase):
         promo_page = self.client.get("/promo/latest", follow_redirects=False)
         self.assertEqual(promo_page.status_code, 200)
         self.assertIn("2 Promo Aktif", promo_page.text)
+        self.assertEqual(promo_page.text.count('<footer id="footer">'), 1)
         self.assertIn("/web/css/lixafa.css", promo_page.text)
         self.assertIn('id="findOffer"', promo_page.text)
         self.assertIn("/web/js/offers.js", promo_page.text)
