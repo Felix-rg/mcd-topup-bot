@@ -55,18 +55,29 @@ services:
       timeout: 8s
       retries: 3
 
-  proxy:
-    image: caddy:2-alpine
-    environment:
+  # One-off validation must never claim the live proxy's fixed address or TLS storage.
+  proxy-check:
+    profiles: [maintenance]
+    image: &caddy-image caddy:2-alpine
+    environment: &caddy-env
       LIXAFA_HOST: ${LIXAFA_HOST}
+    network_mode: none
+    volumes:
+      - &shop-config ./deploy/Caddyfile:/etc/caddy/shop.caddy:ro
+      - &proxy-config ./deploy/${LIXAFA_PROXY_CONFIG:-Caddyfile}:/etc/caddy/Caddyfile:ro
+    command: ["caddy", "validate", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
+
+  proxy:
+    image: *caddy-image
+    environment: *caddy-env
     restart: unless-stopped
     networks:
       edge:
         ipv4_address: 172.29.86.2
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/shop.caddy:ro
-      - ./deploy/${LIXAFA_PROXY_CONFIG:-Caddyfile}:/etc/caddy/Caddyfile:ro
+      - *shop-config
+      - *proxy-config
       - https_data:/data
       - https_config:/config
     depends_on:

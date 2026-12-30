@@ -37,8 +37,10 @@ def write(content):
 os.umask(0o077)
 run("--profile", "maintenance", "run", "--rm", "-T", "ops", "check")
 proxy = dict(os.environ, LIXAFA_PROXY_CONFIG="PanelCaddyfile")
-run("run", "--rm", "--no-deps", "-T", "proxy", "caddy", "validate", "--config",
-    "/etc/caddy/Caddyfile", "--adapter", "caddyfile", env=proxy)
+try:
+    run("--profile", "maintenance", "run", "--rm", "--no-deps", "-T", "proxy-check", env=proxy)
+except subprocess.CalledProcessError:
+    raise SystemExit("Validasi Caddy gagal. Proxy aktif belum diubah. Periksa pesan di atas.") from None
 try:
     run("up", "-d", "--no-deps", "--wait", "proxy", env=proxy)
     for _ in range(30):
