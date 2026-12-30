@@ -52,6 +52,10 @@ class Rate(Model):
     flat: Money = 0
     bps: int = Field(default=0, ge=0, le=9000)
     available: bool = True
+    confirmed_zero: bool = False
+
+    def configured(self):
+        return bool(self.flat or self.bps or self.confirmed_zero)
 
     def fee(self, price):
         return self.flat + ceildiv(price * self.bps, 10000)
@@ -85,7 +89,7 @@ class Policy(Model):
     categories: dict[Name, Rule] = Field(default_factory=dict, max_length=100)
     products: dict[Name, Rule] = Field(default_factory=dict, max_length=500)
     rates: list[Rate] = Field(
-        default_factory=lambda: [Rate(name="Tripay")], min_length=1, max_length=20
+        default_factory=lambda: [Rate(name="Tripay")], min_length=1, max_length=100
     )
     allocation: list[Money] = Field(
         default_factory=lambda: [40, 20, 15, 15, 10], min_length=5, max_length=5
@@ -105,8 +109,8 @@ class Policy(Model):
         if len({r.name.casefold() for r in self.rates}) != len(self.rates):
             raise ValueError("Nama tarif harus unik")
         rate = self.planning_rate()
-        if self.publish and not (rate.flat or rate.bps):
-            raise ValueError("Isi asumsi biaya pembayaran sebelum publikasi otomatis")
+        if self.publish and not rate.configured():
+            raise ValueError("Isi biaya toko atau konfirmasi biaya Rp0 pada tarif acuan")
         if self.rates[0].name != "Tripay" or not self.rates[0].available:
             raise ValueError("Tarif pertama harus Tripay aktif")
         if any(
@@ -332,6 +336,7 @@ async def capture(
     fee = 0 if internal else (quoted if quoted is not None else rate.fee(price) if rate else 0)
     gain = price - cost - fee - overhead - rule.reserve
     if p.guard:
+        # A zero planning assumption must not turn a missing checkout quote into a free payment.
         if not internal and quoted is None and not (rate and (rate.flat or rate.bps)):
             raise HTTPException(409, "Biaya merchant belum tersedia")
         if prepaid:

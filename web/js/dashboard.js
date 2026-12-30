@@ -1124,7 +1124,7 @@ window.loadProducts = async function(onlyAuto = false) {
         if (request !== productRequest) return;
         allGroupedProducts = grouped;
         const products = Object.values(grouped).flatMap(group => Object.values(group).flat());
-        const [query, category, origin] = ["query","category","origin"].map(k => byId("px-"+k));
+        const [query, category, origin, offer] = ["query","category","origin","offer"].map(k => byId("px-"+k));
         const previous = category.value;
         category.replaceChildren(new Option("Semua kategori",""), ...Object.keys(grouped).map(k => new Option(k,k)));
         if (Object.hasOwn(grouped,previous)) category.value = previous;
@@ -1133,7 +1133,7 @@ window.loadProducts = async function(onlyAuto = false) {
         const groupOf = p => p.storefront_visible ? "active" : p.catalog_managed ? "paused" : "archive";
         const guide = {
             active:"Produk yang tampil di etalase. Pesanan tetap mengikuti pengaturan checkout.",
-            paused:"Produk otomatis yang sedang tersembunyi. Bisa tayang lagi saat penjualan aktif dan penawarannya memenuhi aturan.",
+            paused:"Termasuk produk lama dari sinkronisasi sebelumnya. Jumlah ini berbeda dari penawaran yang disisihkan pada sinkronisasi terakhir.",
             archive:"Produk manual yang dinonaktifkan atau masih berupa draf. Cek harga dan ketersediaan sebelum mengaktifkan."
         };
         for (const button of views) {
@@ -1144,17 +1144,22 @@ window.loadProducts = async function(onlyAuto = false) {
             for (const button of views) button.setAttribute("aria-pressed",String(button.dataset.view===view));
             byId("px-guide").textContent=guide[view];
             origin.hidden=view!=="active";
+            offer.hidden=view!=="paused";
             const term = query.value.trim().toLowerCase();
             const matches = products.filter(p =>
                 (!category.value || p.category === category.value) &&
                 (!origin.value || p.catalog_managed === (origin.value === "auto")) &&
                 groupOf(p) === view &&
-                [p.name,p.provider,p.sku].some(value => String(value).toLowerCase().includes(term)));
+                (!offer.value || p.catalog_source_missing === (offer.value === "missing")) &&
+                [p.name,p.provider,p.sku,p.catalog_search].some(value => String(value || "").toLowerCase().includes(term)));
             const pages = Math.max(1, Math.ceil(matches.length / 30));
-            container.innerHTML = '<div class="px-count" role="status">'+matches.length+' produk dalam daftar ini</div>';
+            const missing = matches.filter(p=>p.catalog_source_missing).length;
+            const breakdown = view==="paused" && matches.length && !offer.value ?
+                " · " + missing + " SKU terakhir tidak ditemukan di daftar harga terbaru" : "";
+            container.innerHTML = '<div class="px-count" role="status">'+matches.length+' produk dalam daftar ini'+breakdown+'</div>';
             if (!matches.length) {
                 const empty = {active:"Belum ada produk tayang. Cek persetujuan dan status penjualan di Katalog Digiflazz.",paused:"Tidak ada produk otomatis yang tersembunyi.",archive:"Arsip manual kosong."};
-                const message = query.value || category.value || origin.value ? "Tidak ada hasil. Coba reset filter." : empty[view];
+                const message = query.value || category.value || origin.value || offer.value ? "Tidak ada hasil. Coba reset filter." : empty[view];
                 container.insertAdjacentHTML("beforeend", '<p>'+message+'</p>');
                 return;
             }
@@ -1171,10 +1176,10 @@ window.loadProducts = async function(onlyAuto = false) {
             }
         }
         const refresh = () => { page = 1; render(); };
-        for (const input of [query,category,origin]) input.oninput = refresh;
-        function reset() { query.value = category.value = origin.value = ""; refresh(); }
+        for (const input of [query,category,origin,offer]) input.oninput = refresh;
+        function reset() { query.value = category.value = origin.value = offer.value = ""; refresh(); }
         byId("px-reset").onclick = reset;
-        query.value = category.value = "";
+        query.value = category.value = offer.value = "";
         origin.value = onlyAuto === true ? "auto" : "";
         byId("category_nav").style.display = "block";
         render();
@@ -1204,6 +1209,7 @@ function productCard(p, canPreview) {
         ${p.product_type==="postpaid"?"<div><small>PPOB</small><strong>Sesuai tagihan</strong></div>":`<div><small>Harga jual dasar</small><strong>${formatCurrency(p.price)}</strong>
         <small>Modal ${formatCurrency(p.cost)} · Laba ${formatCurrency(p.profit)}</small></div>`}
         <div><b class="${p.storefront_visible ? "px-on" : "px-off"}">${p.storefront_visible ? "Tayang" : "Tidak tayang"}</b>
+        ${!p.storefront_visible && p.catalog_search ? `<small>SKU terakhir · ${escapeHtml(p.catalog_search)}</small>` : ""}
         ${!p.storefront_visible ? `<small>${escapeHtml(p.visibility_reason || "")}</small>` : ""}
         <small>${Number(p.success_count || 0)} sukses dari ${Number(p.order_count || 0)} pesanan</small></div>
         <div class="px-toolbar"></div>`;
@@ -1214,7 +1220,8 @@ function productCard(p, canPreview) {
         card.lastElementChild.append(button);
     }
     if (p.catalog_managed) {
-        if (canPreview) action("Cek penawaran", () => window.loadCatalog({q:p.catalog_search || p.name}));
+        if (canPreview && p.catalog_source_missing) action("Cari penawaran sejenis", () => window.loadCatalog({q:p.provider}));
+        else if (canPreview) action("Cek penawaran", () => window.loadCatalog({q:p.catalog_search || p.name}));
     } else {
         action("Edit", window.showEditModal);
         action(p.active ? "Nonaktifkan" : "Aktifkan", window.toggleProduct);

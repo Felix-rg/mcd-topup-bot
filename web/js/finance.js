@@ -44,12 +44,16 @@ window.financeLab = function (root, owner, openPricing=false) {
     }
     return Math.round(Number(value) * 100);
   }
+  const rateLabel = r => !r ? "Belum diketahui" :
+    [r.flat && rp(r.flat), r.bps && fmt(r.bps / 100) + "%"].filter(Boolean).join(" + ") || "Rp0";
   const row = (kind, v, locked = false) => {
     if (["categories","products"].includes(kind))
       return `<div data-row="${kind}" class="row g-2">${field("key", kind === "categories" ? "Kategori (mis. Pulsa)" : "Kode SKU", v.key, "text")}
       ${ruleFields(v.rule)}<div><button type="button" data-delete class="btn btn-outline-danger btn-sm">Hapus aturan</button></div></div>`;
     const exp = kind === "expenses";
-    return `<div class="row g-2 mb-1" data-row="${kind}">${field("name", exp ? "Nama biaya" : "Penyedia", v.name, "text").replace("<input ", locked ? "<input readonly " : "<input " )}
+    return `<div class="row g-2 mb-1" data-row="${kind}">${locked
+              ? '<div class="col-sm-4"><strong>Cadangan Tripay</strong><input type="hidden" name="name" value="Tripay"><small class="d-block">Wajib ada. Bukan prioritas pembayaran.</small></div>'
+              : field("name", exp ? "Nama biaya" : "Nama tarif", v.name, "text")}
             ${field("amount", exp ? "Nominal (Rp)" : "Biaya tetap (Rp)", exp ? v.amount : v.flat)}
             ${
               exp
@@ -65,7 +69,8 @@ window.financeLab = function (root, owner, openPricing=false) {
                     .join("")}</select></label>`
                 : percent("bps", "Tarif", v.bps)
             }
-            ${exp || locked ? "" : check("available", "Sertakan di simulasi", v.available)}
+            ${exp ? "" : `<div data-zero hidden>${check("confirmed_zero","Saya pastikan biaya toko Rp0",v.confirmed_zero)}</div>`}
+            ${exp || locked ? "" : check("available", "Gunakan tarif ini", v.available)}
             ${locked ? '<input type="checkbox" name="available" checked hidden>' : '<div><button type="button" data-delete class="btn btn-sm btn-outline-danger">Hapus baris</button></div>'}</div>`;
   };
   function trend(data) {
@@ -114,14 +119,17 @@ window.financeLab = function (root, owner, openPricing=false) {
       ${check("history","Gunakan jumlah bulan lalu jika tersedia",p.history)}
       <output id="lf-cost"></output></fieldset>
       <fieldset><legend>2 · Biaya pembayaran</legend>
-      <p>Contoh tarif Rp750 + 0,75%. Isi 750 di biaya tetap dan 0,75 di tarif. Gunakan angka dari akun merchant Anda.</p>
-      <div><button type="button" class="btn btn-warning" data-import>Ambil tarif Tripay</button>
+      <p>Di Tripay, pilih siapa yang membayar biaya. Di sini, hanya bagian toko yang masuk ke hitungan harga jual.</p>
+      <label>Tarif untuk usulan harga<select name="pricing_rate" required class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
+      <output data-rate-summary aria-live="polite"></output>
+      <div class="lf-bar"><button type="button" class="btn btn-warning" data-import>Ambil tarif Tripay</button>
       <button type="button" class="btn btn-outline-secondary" data-connect>API & pemasok</button></div>
       <div data-offers aria-live="polite" class="my-2"></div>
+      <p>Saat checkout, biaya dari penyedia diutamakan. Jika biaya toko tidak terbaca, sistem mencari tarif metode lalu cadangan Tripay. Saat proteksi aktif, estimasi Rp0 saja tidak cukup untuk melanjutkan checkout.</p>
+      <details data-edit-rates><summary>Atur cadangan dan tarif manual</summary>
+      <small>Jika semua biaya dibayar pelanggan, isi kedua kolom dengan 0 lalu konfirmasi. Penyedia selain Tripay hanya untuk simulasi harga.</small>
       ${group("rates","Tambah tarif manual / pembanding",p.rates)}
-      <small>Tripay adalah tarif cadangan. Pilih metode dari API untuk mengisi biayanya. Tarif manual penyedia lain hanya untuk simulasi. Perubahan berlaku setelah disimpan.</small>
-                  <label class="col-sm-6">Tarif untuk usulan harga<select name="pricing_rate" class="form-select">${p.rates.filter(r => r.available).map(r => `<option ${r.name === p.pricing_rate ? "selected" : ""}>${esc(r.name)}</option>`).join("")}</select></label>
-
+      </details>
       </fieldset><fieldset><legend>3 · Harga jual</legend>
       <p>Atur laba per produk. Pembulatan Rp100 membuat harga naik ke kelipatan 100 berikutnya jika perlu.</p>
       <div class="row g-2" data-general>${ruleFields(p.rule)}</div>
@@ -185,12 +193,31 @@ window.financeLab = function (root, owner, openPricing=false) {
     const pick = find('[name="pricing_rate"]');
     if (!pick) return;
     const previous = pick.value;
-    const names = Array.from(root.querySelectorAll('[data-row="rates"]'))
-      .filter(r => r.querySelector('[name="available"]').checked)
-      .map(r => r.querySelector('[name="name"]').value.trim()).filter(Boolean);
-    pick.replaceChildren(...names.map(name => new Option(supported(name) ? name : name + " · simulasi saja", name)));
+    const rows = Array.from(root.querySelectorAll('[data-row="rates"]'));
+    const names = [];
+    let summary = "Pilih tarif acuan.";
+    for (const r of rows) {
+      const name = r.querySelector("[name=name]").value.trim();
+      const flat = r.querySelector("[name=amount]").value;
+      const pct = r.querySelector("[name=bps]").value.trim().replace(",", ".");
+      const zero = flat !== "" && Number(flat) === 0 && /^0+([.]0{1,2})?$/.test(pct);
+      const verified = r.querySelector("[name=confirmed_zero]");
+      r.querySelector("[data-zero]").hidden = !zero;
+      if (!zero) verified.checked = false;
+      if (!name || !r.querySelector("[name=available]").checked) continue;
+      names.push(name);
+      if (previous === name) {
+        summary = zero && !verified.checked ? "Rp0 belum dikonfirmasi. Cek tarif di bawah sebelum menerapkan harga otomatis." :
+          flat && /^\d+([.]\d{1,2})?$/.test(pct) ?
+            "Biaya toko untuk usulan harga · " + rateLabel({flat:Number(flat),bps:Number(pct)*100}) :
+            "Lengkapi kedua kolom tarif.";
+      }
+    }
+    pick.replaceChildren(...names.map(name => new Option(name === "Tripay" ? "Tripay · cadangan" :
+      supported(name) ? name : name + " · simulasi saja", name)));
     if (names.includes(previous)) pick.value = previous;
     else pick.selectedIndex = -1;
+    find("[data-rate-summary]").textContent = summary;
   }
   async function showPricing(panel, policy) {
     try {
@@ -374,11 +401,11 @@ window.financeLab = function (root, owner, openPricing=false) {
                 ${section(
                   "Simulasi biaya pembayaran",
                   table(
-                    ["Penyedia", "Potongan", "Koneksi"],
+                    ["Tarif", "Biaya toko", "Penggunaan"],
                     d.simulation.map((r) => [
                       r.name,
                       rp(r.fee),
-                      r.live ? "Adapter tersedia" : "Simulasi",
+                      r.name === d.policy.pricing_rate ? "Acuan harga" : r.name === "Tripay" ? "Cadangan" : supported(r.name) ? "Per metode" : r.live ? "Terhubung" : "Simulasi",
                     ]),
                   ),
                 )}
@@ -540,7 +567,10 @@ window.financeLab = function (root, owner, openPricing=false) {
         if(e.target.closest("#lf-settle, #lf-legacy"))dirty=true;
         if (!e.target.closest("#lf-config")) return;
         invalidate(); updateGuide();
-        if (e.target.closest('[data-row="rates"]')) refreshRates();
+        if (e.target.closest('[data-row="rates"]') || e.target.name === "pricing_rate") {
+          if (e.target.name === "name") e.target.closest("[data-row]").querySelector("[name=confirmed_zero]").checked=false;
+          refreshRates();
+        }
       };
       root.onclick = async (e) => {
         const a = e.target.dataset;
@@ -558,35 +588,45 @@ window.financeLab = function (root, owner, openPricing=false) {
             const result = await api(endpoint + "tripay-rates");
             if (n !== request || !panel.isConnected) return;
             offers = result.rates;
-            panel.textContent = offers.length ? "Pilih metode untuk mengisi formulir. Tarif belum disimpan." :
-              "Tidak ada metode aktif dengan rincian biaya merchant lengkap. Tarif lama tetap.";
-            offers.forEach((rate,i) => {
-              const button = document.createElement("button");
-              button.type = "button";
-              button.className = "btn btn-outline-warning btn-sm m-1";
-              button.dataset.offer = i;
-              button.textContent = rate.name + " · " + rp(rate.flat) + " + " + fmt(rate.bps/100) + "%";
-              panel.append(button);
-            });
+            if (!offers.length) {
+              panel.textContent = "Tidak ada metode aktif dengan rincian biaya toko lengkap. Tarif lama tetap.";
+              return;
+            }
+            panel.innerHTML = `<p>Tarif dasar per metode. Tagihan akhir mengikuti nominal dan batas biaya Tripay.</p>
+              <button type="button" class="btn btn-outline-warning" data-all-rates>Impor semua (${offers.length})</button>
+              <p data-rate-note>Impor mengisi formulir saja. Pilih acuan harga secara terpisah.</p>
+              <div class="lf-offers">${offers.map((r,i)=>`<div>
+                <strong>${esc(r.name.slice(7))}</strong>
+                <span>Toko <b>${esc(rateLabel(r))}</b></span>
+                <span>Pelanggan <b>${esc(rateLabel(r.customer))}</b></span>
+                <button type="button" class="btn btn-sm btn-outline-warning" data-offer="${i}" aria-label="Impor ${esc(r.name)}">Impor</button>
+              </div>`).join("")}</div>`;
           } catch {
             panel.textContent = "Gagal membaca tarif. Periksa koneksi Tripay dan izin API. Tarif lama tetap.";
           } finally { e.target.disabled = false; }
           return;
         }
-        if ("offer" in a) {
-          const rate = offers[Number(a.offer)];
-          const rows = Array.from(root.querySelectorAll('[data-row="rates"]'));
-          const old = rows.find(r=>r.querySelector('[name=name]').value.trim().toLowerCase() === rate.name.toLowerCase());
-          if (old && !await officeConfirm("Ganti tarif " + rate.name + " di formulir dengan angka dari API?")) return;
-          if (!old && rows.length >= 20) return officeInfo("Maksimal 20 tarif. Hapus satu tarif dulu.");
-          const html = row("rates",{...rate,available:true});
-          if (old) old.outerHTML = html;
-          else find('[data-rows=rates]').insertAdjacentHTML("beforeend",html);
+        if ("offer" in a || "allRates" in a) {
+          const selected = "allRates" in a ? offers : [offers[Number(a.offer)]];
+          const rows = [...root.querySelectorAll('[data-row="rates"]')];
+          const existing = new Map(rows.map(r=>[r.querySelector("[name=name]").value.trim().toLowerCase(),r]));
+          if (existing.size !== rows.length) return officeInfo("Perbaiki nama tarif yang sama sebelum impor.");
+          const changes = selected.map(rate=>({rate,old:existing.get(rate.name.toLowerCase())}));
+          const updates = changes.filter(c=>c.old).length;
+          if (rows.length + changes.length - updates > 100) return officeInfo("Maksimal 100 tarif. Impor per metode atau hapus tarif lama.");
+          const version = editVersion;
+          if (updates && !await officeConfirm("Perbarui " + updates + " tarif yang sudah ada di formulir? Cadangan dan pilihan acuan harga tetap.")) return;
+          if (version !== editVersion || !e.target.isConnected) return;
+          for (const {rate,old} of changes) {
+            const html = row("rates", {...rate,confirmed_zero:rate.flat===0 && rate.bps===0,
+              available:old ? old.querySelector("[name=available]").checked : true});
+            if (old) old.outerHTML = html;
+            else find('[data-rows=rates]').insertAdjacentHTML("beforeend",html);
+          }
           invalidate();
           updateGuide();
           refreshRates();
-          find('[name=pricing_rate]').value = rate.name;
-          find('[name=pricing_rate]').focus();
+          find("[data-rate-note]").textContent = changes.length + " tarif masuk formulir. Acuan harga tetap. Tinjau dan simpan di langkah 5.";
           return;
         }
         if (a.add && ["categories","products"].includes(a.add)) {
@@ -600,6 +640,7 @@ window.financeLab = function (root, owner, openPricing=false) {
           if(Array.from(root.querySelectorAll('[data-row="products"] input[name=key]')).some(input=>input.value===selectedKey))
             return officeInfo("Produk ini sudah memiliki aturan. Edit aturan yang ada.");
         }
+        if (a.add === "rates" && root.querySelectorAll('[data-row="rates"]').length >= 100) return officeInfo("Maksimal 100 tarif.");
         if (a.add)
           find('[data-rows="' + a.add + '"]').insertAdjacentHTML(
             "beforeend",
@@ -706,17 +747,26 @@ window.financeLab = function (root, owner, openPricing=false) {
                 f.querySelectorAll('[data-row="' + k + '"]'),
               ).map((r) => {
                 const v = (n) => r.querySelector('[name="' + n + '"]');
-                const name = v("name").value,
+                const name = v("name").value.trim(),
                   amount = Number(v("amount").value);
                 return k === "expenses"
                   ? { name, amount, period: v("period").value }
                   : {
                       name,
                       flat: amount,
+                      confirmed_zero: v("confirmed_zero").checked,
                       bps: basis(v("bps")),
                       available: v("available").checked,
                     };
               });
+            const selected = p.rates.find(r => r.name === p.pricing_rate && r.available);
+            if (p.publish && selected && !(selected.flat || selected.bps || selected.confirmed_zero)) {
+              find('[data-step="1"]').click();
+              find("[data-edit-rates]").open = true;
+              const target = [...f.querySelectorAll('[data-row="rates"]')][p.rates.indexOf(selected)];
+              target.querySelector("[name=confirmed_zero]").focus();
+              return officeInfo("Konfirmasi biaya toko Rp0 untuk " + selected.name + " atau isi tarifnya.");
+            }
             if (p.allocation.reduce((a,b)=>a+b,0) !== 100) throw new Error("Pembagian laba harus tepat 100%. Cek langkah 4.");
             const signature = JSON.stringify(p);
             if (approvedPreview !== signature) {

@@ -102,11 +102,14 @@ async def run():
             assert sorted(r.status_code for r in calls) in ([200, 409], [200, 429]), [r.text for r in calls]
             buyer.assert_awaited_once()
             assert (await client.post(base+"/refresh", headers=owner)).status_code == 429
-            async def visible_admin_skus():
+            async def admin_products():
                 response = await client.get("/admin/api/products", headers=owner)
                 assert response.status_code == 200
-                return {p["sku"] for group in response.json().values() for items in group.values()
-                        for p in items if p["catalog_managed"] and p["storefront_visible"]}
+                return [p for group in response.json().values() for items in group.values()
+                        for p in items if p["catalog_managed"]]
+
+            async def visible_admin_skus():
+                return {p["sku"] for p in await admin_products() if p["storefront_visible"]}
 
             preview = await overview()
             assert preview["summary"]["total"] == 5 and preview["summary"]["pending"] == 1
@@ -198,6 +201,8 @@ async def run():
             assert not await public()
             hike = (await overview(status="review"))["items"][0]
             assert hike["previous"] == 19500
+            held = next(p for p in await admin_products() if p["sku"] == sku)
+            assert not held["catalog_source_missing"] and held["visibility_reason"] == hike["reason"]
             await change("approve_price", key=hike["key"])
             assert (await public())[0]["price"] == 31500
             await schedule(row("G", 18000))
@@ -244,6 +249,9 @@ async def run():
             assert not await public()
             await change("sales_on")
             assert len(await public()) == 1
+            old = [p for p in await admin_products() if p["catalog_search"] == "H"]
+            assert len(old) == 1 and not old[0]["storefront_visible"]
+            assert old[0]["catalog_source_missing"] and "daftar harga terbaru" in old[0]["visibility_reason"]
             # Draft and even saved finance rules must not reprice the cached catalog.
             finance_base = "/admin/api/finance/"
             draft = dict(revision=0, policy={

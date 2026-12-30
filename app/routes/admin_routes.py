@@ -3139,7 +3139,7 @@ async def suggest_product_price(
     rate = policy.planning_rate()
     result = {
         "price": rec["price"], "safe": rec["safe"] and rec["price"] > cost,
-        "missing_fee": not (rate.flat or rate.bps), "default_policy": revision == 0,
+        "missing_fee": not rate.configured(), "default_policy": revision == 0,
         "scope": "produk" if sku in policy.products else "kategori" if category in policy.categories else "umum",
     }
     if "finance:view" in permissions:
@@ -3152,8 +3152,17 @@ async def suggest_product_price(
 
 @router.get("/api/products")
 async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("products:manage"))) -> Dict[str, Any]:
-    rows = await db_query(
-        """
+    # Read the last buyer SKU and the current offer in one snapshot. A duplicate
+    # buyer SKU must not multiply the number of products in the admin panel.
+    async with db_transaction() as conn:
+        source = ("CAST(detail AS JSON) ->> 'sku'" if conn.dialect.name == "postgresql"
+                  else "json_extract(detail, '$.sku')")
+        rows = await db_query(
+            f"""
+        WITH latest AS (
+            SELECT LOWER({source}) AS buyer_sku, MIN(position) AS pos, COUNT(*) AS matches
+            FROM catalog_auto_offers GROUP BY 1
+        )
         SELECT
             p.sku,
             p.provider,
@@ -3193,15 +3202,18 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
                 FROM topup t
                 WHERE t.nominal=p.sku AND t.topup_status='SUCCESS'
             ) AS success_count,
-            NOT EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
-                        AND (a.active=0 OR a.valid_until<=CURRENT_TIMESTAMP)),
-            (SELECT a.source_sku FROM catalog_auto_listings a WHERE a.sku=p.sku),
-            EXISTS (SELECT 1 FROM catalog_auto_listings a WHERE a.sku=p.sku
-                    AND a.active=1 AND a.valid_until<=CURRENT_TIMESTAMP)
+            (a.sku IS NULL OR (a.active=1 AND a.valid_until>CURRENT_TIMESTAMP)),
+            a.source_sku, (a.active=1 AND a.valid_until<=CURRENT_TIMESTAMP),
+            s.enabled, s.source_at, latest.matches,
+            CASE WHEN p.active=0 OR a.active=0 THEN o.detail END
         FROM products p
+        LEFT JOIN catalog_auto_listings a ON a.sku=p.sku
+        LEFT JOIN catalog_auto_state s ON s.id=1
+        LEFT JOIN latest ON latest.buyer_sku=LOWER(a.source_sku)
+        LEFT JOIN catalog_auto_offers o ON o.position=latest.pos
         ORDER BY COALESCE(p.category, ''), COALESCE(p.provider, ''), COALESCE(p.display_order, 0), p.name
-        """
-    )
+            """, connection=conn,
+        )
 
     grouped: Dict[str, Any] = {}
     for row in rows:
@@ -3236,22 +3248,39 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
             provider_description,
             order_count,
             success_count,
-            listing_valid, source_sku, expired,
+            listing_valid, source_sku, expired, sales_enabled, source_at, matches, detail,
         ) = row
         managed = catalog_routing.managed(sku)
         visible = bool(active and listing_valid) and (
             not managed or catalog_routing.open_for_sale(start_cut_off, end_cut_off)
         )
+        missing_source = not matches if managed and source_sku and source_at else None
         reason = ""
         if not visible:
             if not managed:
                 reason = "Produk manual nonaktif atau masih berupa draf."
+            elif not catalog_automation.available():
+                reason = "Akses daftar harga Digiflazz belum aktif."
+            elif not sales_enabled:
+                reason = "Penjualan Digiflazz dijeda."
             elif expired:
                 reason = "Harga sudah kedaluwarsa. Perbarui daftar harga di katalog."
+            elif missing_source:
+                reason = "SKU terakhir tidak ada di daftar harga terbaru. Cek SKU di akun buyer atau cari pemasok lain."
+            elif matches and matches > 1:
+                reason = "SKU buyer ganda di daftar harga terbaru."
+            elif detail:
+                offer = json.loads(detail)
+                if offer.get("product") and offer["product"] != sku:
+                    reason = "SKU terakhir kini dipetakan ke produk lain."
+                elif offer.get("status") == "selected":
+                    reason = "Penawaran terpilih, tetapi produk belum terbit. Periksa masa berlaku harga."
+                else:
+                    reason = offer.get("reason") or "Penawaran tidak terpilih."
             elif active and listing_valid:
                 reason = "Di luar jam layanan atau jadwal pemasok tidak terbaca."
             else:
-                reason = "Penawaran tidak terpilih saat penghitungan terakhir atau penjualan dijeda."
+                reason = "Belum ada penawaran yang cocok untuk produk ini."
         cat_name = category or "Lainnya"
         provider_name = provider or "Lainnya"
         grouped.setdefault(cat_name, {}).setdefault(provider_name, []).append(
@@ -3260,6 +3289,7 @@ async def get_admin_products(_: Dict[str, Any] = Depends(_require_permission("pr
                 "storefront_visible": visible,
                 "visibility_reason": reason,
                 "catalog_search": source_sku if managed else None,
+                "catalog_source_missing": missing_source,
                 "sku": sku,
                 "provider": provider_name,
                 "name": name,

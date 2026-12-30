@@ -215,6 +215,8 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         ${data.stale ? '<p class="ca-note">Harga kedaluwarsa. Ambil harga baru agar produk bisa tayang.</p>' : ""}
         <div class="ca-summary">${[["Penawaran",s.total],["Terpilih",s.selected],["Terbit",data.published],["Perlu dicek",s.review]].map(([label,n]) =>
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
+        <p>Penawaran berasal dari daftar harga terakhir. Satu produk bisa punya beberapa pemasok. Produk lama yang tidak lagi terbit tetap tercatat di menu Produk.</p>
+        <small>${Object.entries(labels).filter(([k])=>s[k]).map(([k,v])=>v+" "+Number(s[k])).join(" · ")}</small>
         ${gameResults()}
         ${exclusions(s)}
         ${s.unmapped_total ? `<details class="ca-why"><summary>Belum dipetakan · ${Number(s.unmapped_total)} penawaran</summary>
@@ -243,7 +245,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
                 ${Object.entries(labels).map(([v,label]) => `<option value="${v}" ${status === v ? "selected" : ""}>${label} (${s[v] || 0})</option>`).join("")}
             </select><button>Cari</button>
         </form>
-        <div>${data.items.map(offer).join("") || `<p class="ca-empty">${s.total ? "Tidak ada penawaran yang cocok." : "Belum ada daftar harga. Ambil harga untuk melihat hasil seleksi."}</p>`}</div>
+        <div>${data.items.map(offer).join("") || `<p class="ca-empty">${s.total ? "Tidak ada hasil di daftar harga terakhir. Pilih Semua status lalu cari SKU buyer atau nama merek. Cek juga jadwal sinkronisasi." : "Belum ada daftar harga. Ambil harga untuk melihat hasil seleksi."}</p>`}</div>
         <footer class="ca-row"><span class="ca-grow">${data.total} penawaran · Halaman ${page} dari ${pages}</span>
             <button data-action="prev" ${page <= 1 ? "disabled" : ""}>Sebelumnya</button>
             <button data-action="next" ${page >= pages ? "disabled" : ""}>Berikutnya</button>

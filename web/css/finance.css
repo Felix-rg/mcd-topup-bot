@@ -44,3 +44,12 @@
  #finance_lab #lf-config{padding:12px!important}
  #finance_lab #lf-config fieldset{min-width:0;padding:10px}
 }
+
+#lf-config [data-rate-summary] {margin:8px 0 16px}
+#lf-config [data-offers] p {margin:10px 0}
+#lf-config .lf-offers {display:grid;gap:8px;max-height:24rem;overflow:auto}
+#lf-config .lf-offers>div {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:12px;background:#141412;border-radius:12px;border:1px solid #383630}
+#lf-config .lf-offers span {font-size:14px;color:#c9c6bd;grid-column:1}
+#lf-config .lf-offers b {color:#fff;font-variant-numeric:tabular-nums}
+#lf-config .lf-offers button {grid-area:1/2/4/3;min-height:44px}
+#lf-config [data-zero] label {color:#ffda87}
