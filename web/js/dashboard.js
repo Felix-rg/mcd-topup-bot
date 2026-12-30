@@ -1,8 +1,3 @@
-const token = localStorage.getItem("admin_token");
-if (!token) {
-    window.location.href = "/admin";
-}
-
 let addModal;
 let editModal;
 let promoAddModal;
@@ -544,7 +539,7 @@ function adminNotice(value, status) {
 }
 
 async function api(url, options = {}) {
-    const headers = { ...(options.headers || {}), token };
+    const headers = { ...(options.headers || {}) };
     let res, raw;
     try {
         res = await fetch(url, { ...options, headers });
@@ -4919,7 +4914,7 @@ window.downloadReportCsv = async function() {
     const url = `/admin/api/reports/export${params.toString() ? `?${params.toString()}` : ""}`;
 
     try {
-        const res = await fetch(url, { headers: { token } });
+        const res = await fetch(url);
         if (!res.ok) throw new Error("Export CSV gagal.");
         const blob = await res.blob();
         const link = document.createElement("a");
@@ -5533,7 +5528,7 @@ function tripayReview(data) {
     const channels = data.provider_live?.tripay_channels;
     const event = review.last_event;
     const account = review.live_endpoint && !review.development_key && data.providers?.tripay?.configured;
-    const callback = data.callback_url === location.origin + "/callback" && location.protocol === "https:";
+    const callback = data.callback_url === data.app_base_url + "/callback" && location.protocol === "https:";
     const last = !event ? "Belum ada notifikasi" : !event.signed ? "Tanda tangan tidak valid"
         : !event.accepted ? "Perlu diperiksa" : event.paid ? "Notifikasi lunas diterima" : "Notifikasi diterima";
     return `<section class="api-settings-card mb-3" aria-label="Pemeriksaan Tripay">
@@ -5579,7 +5574,7 @@ function providerSetup(data) {
       ${owner ? `<section class="rounded border p-3 mb-3">
         <div class="d-flex align-items-center justify-content-between gap-2 flex-wrap">
         <strong>Mode uji etalase · ${config.trial?"ON":"OFF"}</strong>
-        <a class="btn btn-outline-warning" href="${config.trial?"/uji":"/"}" target="_blank" rel="noopener">Lihat tampilan pelanggan ↗</a></div>
+        <a class="btn btn-outline-warning" href="${config.trial?"/uji":escapeHtml(data.app_base_url + "/")}" target="_blank" rel="noopener">Lihat tampilan pelanggan ↗</a></div>
         <p class="small mt-2">${config.trial?"Semua pengunjung melihat simulasi. Checkout asli tetap ditutup saat mode uji dimatikan.":"Aktifkan untuk mencoba pembelian di halaman pelanggan. Semua pengunjung masuk simulasi dan checkout asli dijeda."} Pesanan asli sebelumnya tetap diproses.</p>
         ${config.owner_origin===location.origin ? `${start("etalase")}${password}
         <button class="btn btn-warning mt-2" role="switch" aria-checked="${!!config.trial}" value="${config.trial?"trial_off":"trial_on"}">${config.trial?"Matikan":"Aktifkan"} mode uji</button>
@@ -6160,10 +6155,13 @@ window.filterTable = function() {
     });
 };
 
-window.logout = function() {
-    localStorage.removeItem("admin_token");
-    localStorage.removeItem("admin_user");
-    window.location.href = "/admin";
+window.logout = async function() {
+    try {
+        await api("/admin/logout", {method: "POST"});
+        window.location.replace("/admin");
+    } catch (error) {
+        showError(error, "Gagal keluar. Periksa koneksi dan coba lagi.");
+    }
 };
 
 document.addEventListener("DOMContentLoaded", async () => {

@@ -3,6 +3,7 @@ import csv
 import io
 import json
 import re
+import time
 from enum import Enum
 from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
@@ -12,9 +13,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Request, Body, Depends, File, Form, Header, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Request, Body, Depends, File, Form, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy.ext.asyncio import AsyncConnection
+from sqlalchemy import bindparam, text
 
 from app.services import provider_media, rewards
 from app.services.information import PAGES, read_information
@@ -28,7 +30,8 @@ from app.engine import (
 )
 from app.services import finance, catalog_automation, catalog_routing
 from app.services.catalog_rules import Policy
-from app.security import create_access_token, decode_access_token, verify_password
+from app.security import verify_password
+from app.services import admin_security
 from app.services.digiflazz_service import (
     DIGIFLAZZ_OUTCOME_DEFINITIVE_FAILURE,
     DIGIFLAZZ_OUTCOME_PENDING,
@@ -149,18 +152,8 @@ ROLE_PERMISSIONS = {
 
 class AdminLoginRequest(BaseModel):
     username: str = Field(..., min_length=3, max_length=100)
-    password: str = Field(..., min_length=6)
-
-
-class AdminLoginResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
-    expires_in_minutes: int
-    username: str
-    role: str
-    permissions: list[str]
-    token: Optional[str] = None
-    message: Optional[str] = None
+    password: str = Field(..., min_length=6, max_length=512)
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
 
 
 class AdminCreateRequest(BaseModel):
@@ -2168,36 +2161,9 @@ async def _ensure_default_admin() -> None:
     )
 
 
-async def _require_admin(token: Optional[str] = Header(None, alias="token")) -> Dict[str, Any]:
-    if token is None:
-        raise HTTPException(status_code=401, detail="Token admin diperlukan")
-
-    payload = decode_access_token(token)
-    if not payload or payload.get("customer_id") or payload.get("role") == "customer":
-        raise HTTPException(status_code=401, detail="Token admin tidak valid")
-
-    admin_id = payload.get("admin_id")
-    username = payload.get("sub")
-    if admin_id:
-        row = await db_query(
-            "SELECT id, username, role, permissions, active, created_at, updated_at FROM admin WHERE id=:id",
-            {"id": admin_id},
-        )
-    else:
-        row = await db_query(
-            "SELECT id, username, role, permissions, active, created_at, updated_at FROM admin WHERE username=:username",
-            {"username": username},
-        )
-
-    if not row:
-        raise HTTPException(status_code=401, detail="Admin tidak ditemukan")
-
-    admin = _admin_dict(row[0])
-    if not admin["active"]:
-        raise HTTPException(status_code=403, detail="Akun admin nonaktif")
-
-    payload.update(admin)
-    return payload
+async def _require_admin(request: Request) -> Dict[str, Any]:
+    row = await admin_security.authenticate(request, settings)
+    return {**_admin_dict(row[:7]), "session_id": row[7], "admin_id": row[0], "sub": row[1]}
 
 
 def _require_permission(permission: str):
@@ -2258,7 +2224,7 @@ async def get_provider_status(request: Request, _: Dict[str, Any] = Depends(_req
         from app.services.payment_sandbox import public_state
         provider_payload["connection_state"]["sandbox"] = public_state(connections.state)
         provider_payload["connection_state"]["trial"] = bool(connections.state.get("trial"))
-        provider_payload["connection_state"]["owner_origin"] = settings.app_base_url.rstrip("/")
+        provider_payload["connection_state"]["owner_origin"] = admin_security.origin(settings)
         from ipaddress import ip_address
         try:
             client = ip_address(request.client.host if request.client else "")
@@ -2616,10 +2582,16 @@ async def update_admin_account(
     if not updates:
         raise HTTPException(status_code=400, detail="Tidak ada data yang diperbarui")
 
-    await db_execute(
-        f"UPDATE admin SET {', '.join(updates)}, updated_at=CURRENT_TIMESTAMP WHERE id=:id",
-        values,
-    )
+    async with db_transaction() as conn:
+        await db_execute(
+            f"UPDATE admin SET {', '.join(updates)}, updated_at=CURRENT_TIMESTAMP WHERE id=:id",
+            values, connection=conn,
+        )
+        await db_execute("UPDATE admin_sessions SET ended=:now WHERE admin_id=:id AND ended IS NULL",
+                         {"id": admin_id, "now": int(time.time())}, connection=conn)
+        if payload.password is not None:
+            await db_execute("DELETE FROM admin_factors WHERE admin_id=:id AND activated=0",
+                             {"id": admin_id}, connection=conn)
     return {"success": True, "message": "Admin berhasil diperbarui"}
 
 
@@ -2892,43 +2864,64 @@ async def delete_site_page(page_id: int, _: Dict[str, Any] = Depends(_require_pe
     return {"success": True, "message": "Halaman berhasil dihapus"}
 
 
-@router.post("/login", response_model=AdminLoginResponse)
-async def admin_login(payload: AdminLoginRequest) -> Dict[str, Any]:
+@router.post("/login")
+async def admin_login(payload: AdminLoginRequest, request: Request, response: Response):
     await _ensure_default_admin()
-    row = await db_query(
+    rows = await db_query(
         "SELECT id, password, role, permissions, active FROM admin WHERE username=:username",
         {"username": payload.username},
     )
-    if not row:
-        raise HTTPException(status_code=401, detail="Kredensial tidak valid")
-
-    admin_id, password_hash, role, raw_permissions, active = row[0]
+    if not rows or not await asyncio.to_thread(verify_password, payload.password, rows[0][1]):
+        raise HTTPException(401, "Nama pengguna atau kata sandi salah.")
+    uid, password_hash, role, raw_permissions, active = rows[0]
     if not active:
-        raise HTTPException(status_code=403, detail="Akun admin nonaktif")
+        raise HTTPException(403, "Akun admin nonaktif")
+    response.headers["Cache-Control"] = "no-store"
+    result = await admin_security.issue(request, response, settings, uid, password_hash, payload)
+    if "step" in result:
+        return result
+    role = _normalize_role(role)
+    return {**result, "username": payload.username, "role": role,
+            "permissions": _parse_permissions(raw_permissions, role),
+            "expires_in_minutes": min(480, settings.jwt_access_token_expire_minutes),
+            "message": "Login berhasil"}
 
-    if not verify_password(payload.password, password_hash):
-        raise HTTPException(status_code=401, detail="Kredensial tidak valid")
 
-    normalized_role = _normalize_role(role)
-    permissions = _parse_permissions(raw_permissions, normalized_role)
-    token = create_access_token(
-        {
-            "admin_id": admin_id,
-            "sub": payload.username,
-            "role": normalized_role,
-            "permissions": permissions,
-        }
-    )
-    return {
-        "access_token": token,
-        "token_type": "bearer",
-        "expires_in_minutes": settings.jwt_access_token_expire_minutes,
-        "username": payload.username,
-        "role": normalized_role,
-        "permissions": permissions,
-        "token": token,
-        "message": "Login berhasil",
-    }
+@router.get("/api/sessions")
+async def sessions(admin=Depends(_require_admin)):
+    return {"sessions": await admin_security.history(admin),
+            "mfa": admin_security.mfa_required(settings), "owner": admin["role"] == "owner"}
+
+
+@router.post("/api/sessions/seen")
+async def acknowledge_logins(ids: Annotated[list[str], Body(max_length=200)], admin=Depends(_require_admin)):
+    if admin["role"] != "owner":
+        raise HTTPException(403, "Khusus pemilik toko.")
+    if ids:
+        async with db_transaction() as conn:
+            await conn.execute(text("UPDATE admin_sessions SET seen=1 WHERE id IN :ids")
+                               .bindparams(bindparam("ids", expanding=True)), {"ids": ids})
+    return {"ok": True}
+
+
+@router.delete("/api/sessions/{sid}")
+async def revoke_session(sid: str, admin=Depends(_require_admin)):
+    query = "UPDATE admin_sessions SET ended=:now WHERE id=:sid AND ended IS NULL"
+    if admin["role"] != "owner":
+        query += " AND admin_id=:uid"
+    changed = await db_execute_rowcount(query, {"sid":sid, "uid":admin["id"], "now":int(time.time())})
+    if not changed:
+        raise HTTPException(404, "Sesi tidak ditemukan atau sudah berakhir.")
+    return {"ok": True}
+
+
+@router.post("/logout")
+async def logout(response: Response, admin=Depends(_require_admin)):
+    await revoke_session(admin["session_id"], admin)
+    response.delete_cookie(admin_security.cookie_name(settings, "admin"), path="/",
+                           secure=admin_security.origin(settings).startswith("https://"),
+                           httponly=True, samesite="strict")
+    return {"ok": True}
 
 
 class AutoCatalogChange(BaseModel):

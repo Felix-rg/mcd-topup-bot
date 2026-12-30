@@ -613,7 +613,6 @@ window.financeLab = function (root, owner, openPricing=false) {
           try {
             const response = await fetch(
               endpoint + "export?period=" + encodeURIComponent(d.period),
-              { headers: { token } },
             );
             if (!response.ok) throw new Error("Ekspor Excel gagal.");
             const link = document.createElement("a");

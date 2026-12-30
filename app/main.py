@@ -9,9 +9,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Deque, Optional, Tuple
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from sqlalchemy import text
@@ -21,7 +21,7 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services.store_footer import storefront_html
-from app.services import catalog_automation, catalog_popularity, media, provider_media
+from app.services import admin_security, catalog_automation, catalog_popularity, media, provider_media
 from app.services.care import install as install_care
 from app.routes import topup_routes, trial, care
 from app.routes.admin_routes import router as admin_router
@@ -147,7 +147,19 @@ async def rate_limit_middleware(request: Request, call_next):
 
 @app.middleware("http")
 async def storefront_guard(request: Request, call_next):
-    path = request.url.path.rstrip("/")
+    path = request.scope["path"].rstrip("/")
+    if path.startswith("/web/") and Path(path).name in ("admin.html", "admin-dashboard.html"):
+        return Response(status_code=404)
+    if settings.admin_panel and not path and str(request.base_url).rstrip("/") == admin_security.origin(settings):
+        return RedirectResponse("/admin", status_code=303)
+    if path.startswith("/admin"):
+        actual = str(request.base_url).rstrip("/")
+        if admin_security.mfa_required(settings) and actual != admin_security.origin(settings):
+            return Response(status_code=404)
+        source = request.headers.get("origin")
+        changing = request.method not in ("GET", "HEAD", "OPTIONS")
+        if (source or (changing and admin_security.mfa_required(settings))) and source != actual:
+            return JSONResponse({"detail": "Buka panel di alamat resmi."}, status_code=403)
     if request.method in ("POST", "PUT") and path in ("/api/care", "/admin/api/care", "/admin/api/care/live/config", "/admin/api/care/trial/config"):
         size = request.headers.get("content-length", "")
         if not re.fullmatch(r"[0-9]{1,7}", size) or int(size) > 1450000:
@@ -225,7 +237,6 @@ async def health(request: Request):
 @app.get("/")
 def home():
     if connections.state.get("trial"):
-        from fastapi.responses import RedirectResponse
         return RedirectResponse("/uji",status_code=307)
     return HTMLResponse(storefront_html())
 
@@ -257,7 +268,13 @@ def admin_login_page() -> FileResponse:
 
 
 @app.get("/admin-dashboard")
-def admin_dashboard_page() -> FileResponse:
+async def admin_dashboard_page(request: Request):
+    try:
+        await admin_security.authenticate(request, settings)
+    except HTTPException as error:
+        if error.status_code != 401:
+            raise
+        return RedirectResponse("/admin", status_code=303)
     return FileResponse(WEB / "admin-dashboard.html")
 
 

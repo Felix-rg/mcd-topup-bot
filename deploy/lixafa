@@ -10,7 +10,16 @@ case "${1:-}" in
     compose up -d --wait db
     compose run --rm ops initialize
     ;;
-  owner) compose run --rm ops owner ;;
+  owner|recover-admin) compose run --rm ops "$1" ;;
+  secure-admin)
+    compose build app ops
+    compose run --rm -T ops migrate-admin
+    compose run --rm -T ops check
+    compose up -d --no-deps --wait app
+    ;;
+  panel)
+    python3 deploy/panel.py
+    ;;
   migrate-care|migrate-catalog|migrate-google|check|backup|verify|report) compose run --rm -T ops "$1" ;;
   start)
     compose up -d --wait db
@@ -31,5 +40,5 @@ case "${1:-}" in
     tar -tf "$dest/snapshots.tar" >/dev/null
     echo "$dest/snapshots.tar"
     ;;
-  *) echo 'config DOMAIN | build | initialize | owner | migrate-care | migrate-catalog | migrate-google | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
+  *) echo 'config DOMAIN | secure-admin | panel | recover-admin | build | initialize | owner | migrate-care | migrate-catalog | migrate-google | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
 esac

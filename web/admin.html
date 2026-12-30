@@ -29,21 +29,36 @@ href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
 
 <h4 class="text-center mb-2 fw-bold" id="loginTitle">Dashboard LIXAFA</h4>
 
-<p class="text-center text-white-50 small mb-4">Masuk untuk mengelola produk, media, dan promo.</p>
+<p id="hint" class="text-center small mb-4">Masuk dengan akun admin toko.</p>
+<div id="credentials">
 
 <label for="username">Nama pengguna</label>
-<input type="text" autocomplete="username" id="username"
+<input type="text" required minlength="3" autocomplete="username" id="username"
 class="form-control mb-2"
 placeholder="Nama pengguna">
 
 <label for="password">Kata sandi</label>
-<input type="password" autocomplete="current-password" id="password"
+<input type="password" required minlength="6" autocomplete="current-password" id="password"
 class="form-control mb-3"
 placeholder="Kata sandi">
 
-<button type="submit" class="btn btn-dark w-100">
-Masuk
-</button>
+</div>
+<div id="verification" hidden>
+  <div id="enroll" hidden class="text-center mb-3">
+    <img id="qr" width="200" class="rounded-3 mw-100" alt="Kode QR untuk aplikasi autentikator">
+    <details class="my-2 small">
+      <summary class="text-warning">Pakai HP yang sama? Lihat kunci manual</summary>
+      <p>Tambahkan akun berbasis waktu di aplikasi autentikator dengan kunci ini.</p>
+      <code class="text-break text-light user-select-all" id="manual"></code>
+    </details>
+    <p class="small">Berlaku 5 menit. Jangan bagikan kunci atau QR ini.</p>
+  </div>
+  <label for="otp">Kode 6 digit dari aplikasi</label>
+  <input id="otp" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6"
+         class="form-control text-center mb-3 fs-5" style="letter-spacing:.35em" placeholder="000000">
+</div>
+<button type="submit" id="enter" class="btn btn-dark w-100">Masuk</button>
+<button type="button" id="back" hidden class="btn btn-link text-warning w-100 mt-2">Ganti akun</button>
 
 <div id="msg" role="alert" class="text-danger mt-2 text-center"></div>
 
@@ -51,7 +66,7 @@ Masuk
 
 </div>
 
-<script src="/web/js/admin.js?v=4"></script>
+<script src="/web/js/admin.js?v=5"></script>
 
 </body>
 </html>

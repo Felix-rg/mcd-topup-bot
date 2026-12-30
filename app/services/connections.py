@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from app.core import connections as vault
 from app.core.settings import settings
+from app.services import admin_security
 from app.database import db_query, db_transaction
 from app.security import verify_password
 from app.services import catalog_automation, provider_profiles, api_builder
@@ -82,7 +83,7 @@ async def manage(request, admin):
         raise HTTPException(403, "Hanya owner di VPS yang dapat mengatur akun.")
     if len(settings.secret_key.strip()) < 32 or settings.secret_key == settings.jwt_secret_key:
         raise HTTPException(409, "Konfigurasi kunci server belum siap.")
-    if request.headers.get("origin") != settings.app_base_url.rstrip("/") or not settings.app_base_url.startswith("https://"):
+    if request.headers.get("origin") != admin_security.origin(settings) or not settings.app_base_url.startswith("https://"):
         raise HTTPException(403, "Buka dashboard melalui alamat HTTPS resmi APP_BASE_URL.")
     try:
         raw = await request.body()

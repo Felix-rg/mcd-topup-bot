@@ -23,6 +23,7 @@ from app.core.database import get_engine, init_db
 from app.core.auto_schema import install_auto_schema
 from app.services.google_identity import install_google_schema
 from app.services.care import install as install_care
+from app.services.admin_security import install as install_admin
 from app.core.security import hash_password
 from app.core.settings import settings
 from app.services.media import UPLOAD_ROOT
@@ -223,6 +224,9 @@ async def recover():
         require(not tables, "Pemulihan hanya boleh ke database kosong")
     await asyncio.to_thread(recover_files)
     await install_auto_schema(get_engine())
+    await install_admin(get_engine())
+    async with get_engine().begin() as conn:
+        await conn.execute(text("DELETE FROM admin_sessions"))
     await install_care()
     await check()
     await asyncio.to_thread(backup)
@@ -271,11 +275,29 @@ async def owner():
     print("Pemilik berhasil dibuat")
 
 
+async def recover_admin():
+    require(sys.stdin.isatty(), "Gunakan terminal interaktif di VPS.")
+    name = input("Nama pengguna yang kehilangan akses > ").strip()
+    require(input(f"Ketik RESET {name} untuk mengganti sandi dan 2FA > ") == f"RESET {name}", "Dibatalkan")
+    password = getpass.getpass("Kata sandi baru (16–128 karakter) > ")
+    require(16 <= len(password) <= 128 and password == getpass.getpass("Ulangi sandi > "), "Periksa kata sandi")
+    async with get_engine().begin() as conn:
+        uid = await conn.scalar(text("UPDATE admin SET password=:pwd WHERE username=:name AND active=1 RETURNING id"),
+                                {"name": name, "pwd": hash_password(password)})
+        require(uid, "Akun aktif tidak ditemukan")
+        await conn.execute(text("DELETE FROM admin_factors WHERE admin_id=:id"), {"id":uid})
+        await conn.execute(text("UPDATE admin_sessions SET ended=:now WHERE admin_id=:id AND ended IS NULL"),
+                           {"id":uid, "now":int(datetime.now(timezone.utc).timestamp())})
+    print("Semua sesi akun ditutup. Masuk sekarang dan pasangkan ulang autentikator.")
+
+
 async def check():
     from app.services.readiness import schema, shop
     async with get_engine().connect() as conn:
         try:
             await schema(conn)
+            await conn.execute(text("SELECT credential,mfa FROM admin_sessions LIMIT 0"))
+            await conn.execute(text("SELECT last_step FROM admin_factors LIMIT 0"))
             if settings.accepts_orders:
                 await shop(conn, settings, allow_recovery=True)
                 latest_backup()
@@ -312,7 +334,13 @@ async def main(command):
         require(await lock.scalar(text("SELECT pg_try_advisory_lock(:n)"), {"n": LOCK}),
                 "Operasi lain masih berjalan")
         try:
-            if command == "migrate-catalog":
+            if command == "migrate-admin":
+                await asyncio.to_thread(backup)
+                await install_admin(get_engine())
+                print("Tabel keamanan admin siap.")
+            elif command == "recover-admin":
+                await recover_admin()
+            elif command == "migrate-catalog":
                 require(not settings.accepts_orders, "Tutup checkout saat migrasi")
                 await asyncio.to_thread(backup)
                 await install_auto_schema(get_engine())
@@ -343,5 +371,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("migrate-care", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("recover-admin", "migrate-admin", "migrate-care", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

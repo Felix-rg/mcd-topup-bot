@@ -20,31 +20,59 @@ async function loadLoginBranding() {
     }
 }
 
+const field = id => document.getElementById(id);
+localStorage.removeItem("admin_token");
+localStorage.removeItem("admin_user");
+field("back").onclick = () => location.replace("/admin");
+
 async function login() {
-    const username = document.getElementById("username").value;
-    const password = document.getElementById("password").value;
-    const message = document.getElementById("msg");
-
-    const res = await fetch("/admin/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ username, password })
-    });
-
-    const data = await res.json();
-    if (res.status !== 200) {
-        message.innerText = data.detail || "Login gagal";
-        return;
+    const submit = field("enter");
+    const message = field("msg");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    message.textContent = "";
+    try {
+        const res = await fetch("/admin/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                username: field("username").value.trim(), password: field("password").value,
+                otp: field("otp").value || null
+            })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+            message.textContent = res.status === 429 ? "Terlalu banyak percobaan. Tunggu satu menit."
+                : typeof data.detail === "string" ? data.detail : "Periksa isian dan coba lagi.";
+            field("otp").select();
+            return;
+        }
+        if (data.step) {
+            const enrolling = data.step === "enroll";
+            field("credentials").hidden = true;
+            field("verification").hidden = field("back").hidden = false;
+            field("enroll").hidden = !enrolling;
+            field("hint").textContent = enrolling
+                ? "Pindai kode ini dengan Google Authenticator atau aplikasi sejenis."
+                : "Buka aplikasi autentikator untuk menyelesaikan login.";
+            if (enrolling) {
+                field("qr").src = data.qr;
+                field("manual").textContent = data.key;
+            }
+            field("otp").required = true;
+            field("otp").value = "";
+            field("otp").focus();
+            submit.textContent = "Verifikasi dan masuk";
+            return;
+        }
+        field("password").value = "";
+        window.location.replace("/admin-dashboard");
+    } catch {
+        message.textContent = "Koneksi terputus. Silakan coba lagi.";
+    } finally {
+        submit.disabled = false;
     }
-
-    localStorage.setItem("admin_token", data.token);
-    localStorage.setItem("admin_user", JSON.stringify({
-        username: data.username,
-        role: data.role,
-        permissions: data.permissions || []
-    }));
-
-    window.location.href = "/admin-dashboard";
 }
 
+window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
 document.addEventListener("DOMContentLoaded", loadLoginBranding);

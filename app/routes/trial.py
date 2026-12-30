@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from app.core import connections as vault
 from app.core.settings import settings
+from app.services import admin_security
 from app.routes import topup_routes as shop
 from app.services import payment_sandbox as gateway
 
@@ -442,7 +443,7 @@ async def checkout(body: dict, request: Request):
         if key:
             if not owner(request) or request.headers.get(
                 "origin"
-            ) != settings.app_base_url.rstrip("/"):
+            ) != admin_security.origin(settings):
                 raise HTTPException(403, "Buka kembali sesi uji dari dashboard owner.")
             last = vault.state.get("sandbox", {}).get(key, {}).get("invoice", {})
             result = await gateway.run(

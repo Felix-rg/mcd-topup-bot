@@ -146,9 +146,7 @@
         $("error").textContent = e?.message || e || "";
     };
     async function request(path = "", body, method = "GET", image = false) {
-        const headers = staff ? {
-            token
-        } : {
+        const headers = staff ? {} : {
             ...orderAccessHeaders(orderId),
             "X-Care-Guest": window.careGuest()
         };

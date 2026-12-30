@@ -3,6 +3,7 @@ x-app: &app
   env_file: .env.store
   environment: &app-env
     APP_ENV: production
+    ADMIN_PANEL: ${LIXAFA_ADMIN_PANEL:-false}
     LIXAFA_CONNECTIONS: "1"
     APP_BASE_URL: https://${LIXAFA_HOST:?domain required}
     ALLOWED_ORIGINS: https://${LIXAFA_HOST}
@@ -64,7 +65,8 @@ services:
         ipv4_address: 172.29.86.2
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./deploy/Caddyfile:/etc/caddy/shop.caddy:ro
+      - ./deploy/${LIXAFA_PROXY_CONFIG:-Caddyfile}:/etc/caddy/Caddyfile:ro
       - https_data:/data
       - https_config:/config
     depends_on:

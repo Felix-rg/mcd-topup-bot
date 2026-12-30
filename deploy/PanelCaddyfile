@@ -1,0 +1,18 @@
+# Keep the shop's existing HTTPS and www redirects intact.
+import /etc/caddy/shop.caddy
+
+panel.{$LIXAFA_HOST} {
+	encode zstd gzip
+	request_body {
+		max_size 6MB
+	}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Robots-Tag noindex
+	}
+	respond /panel-ready 204
+	reverse_proxy app:8000
+}

@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     digiflazz_balance_watch_enabled: bool = False
     digiflazz_deposit_enabled: bool = False
 
+    admin_panel: bool = False
+    admin_totp_required: bool = False
     default_admin_username: str = "admin"
     default_admin_password: str = ""
 
