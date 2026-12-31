@@ -146,6 +146,13 @@ async def run():
             await wallet.wallet_add_entry(customer_id=customer_id, entry_type="CREDIT", amount=25000,
                                           reference_type="fixture", reference_id="init", note="local")
             data = dict(nominal=sku, phone=phone, target_id="123456789", method="WALLET", confirmed_total=21000)
+            assert (await public())[0]["game_target"] == "zone"
+            for bad in ({}, {"user_id": "123456", "zone_id": "000"}, {"user_id": "123456", "zone_id": "abc"}):
+                rejected = await client.post("/topup", json={**data, **bad}, headers=headers)
+                assert rejected.status_code == 400 and "Zone ID" in rejected.text
+            assert not await db.db_query("SELECT id FROM topup")
+            assert await wallet.wallet_balance(customer_id) == 25000
+            data.update(user_id="123456", zone_id="789")
             await db.db_execute("UPDATE catalog_auto_listings SET active=0 WHERE sku=:sku", {"sku": sku})
             assert not await public()
             assert (await client.post("/topup", json=data, headers=headers)).status_code in (400,409)
@@ -334,6 +341,23 @@ async def run():
                     (Path(directory)/"products"/Path((await game_media())["url"]).name).unlink()
                     assert (await game_media())["broken"]
                     assert (await public())[0]["image_url"].startswith("/api/provider-cover.svg?")
+            # Missing API instructions: owner checks the buyer panel for this SKU.
+            await change("policy", policy={"rules":[{"category":"Games","brands":["Sample Game","Arena Of Valor"]}]})
+            sample = row("sample", 9000, brand="Sample Game", product_name="Credits")
+            aov = row("aov", 24710, brand="ARENA OF VALOR", product_name="AOV 130 Vouchers")
+            await schedule(sample, aov)
+            review = await overview()
+            assert not await public()
+            await change("target_zone", expected=409, key=feeds_key(review, "aov"))
+            await change("target_openid", key=feeds_key(review, "aov"))
+            await change("target_zone", key=feeds_key(review, "sample"))
+            for code in ("aov", "sample"):
+                await change("approve_new", key=feeds_key(await overview(), code))
+            assert {p["provider"]:p["game_target"] for p in await public()} == {
+                "Sample Game":"zone", "Arena Of Valor":"openid"}
+            await schedule(sample, {**aov, "desc": "Masukkan User ID"})
+            assert [p["provider"] for p in await public()] == ["Sample Game"]
+            await change("target_openid", expected=409, key=feeds_key(await overview(), "aov"))
             # Data and airtime share a carrier but never a storefront SKU.
             await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
                                                       {"category":"Data","brands":["Telkomsel"]}]})

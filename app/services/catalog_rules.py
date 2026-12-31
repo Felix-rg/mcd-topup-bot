@@ -44,9 +44,59 @@ def game_name(value):
     return None
 
 
+AOV_BRANDS = {"aov", "arena of valor", "garena aov", "garena arena of valor"}
+CODE_HINT = re.compile(r"\b(redeem|gift ?card|kode (?:digital|voucher)|voucher (?:code|pin)|pin|serial number|sn)\b")
+ZONE_HINT = re.compile(r"\b(?:server|zone|zona|zoneid|serverid|idserver|idzone|region)\b")
+JOINED_IDS = re.compile(
+    r"(?:(?:no(?:mor)? pelanggan|customer no|tujuan|format)\s*[:=]\s*)?"
+    r"(?:gabungan (?:antara )?(?:user ?id|uid) dan zone ?id|(?:user ?id|uid)\s*\+\s*zone ?id)"
+    r"(?: tanpa (?:spasi|pemisah))?\.?"
+)
+PLAYER_HINT = re.compile(r"\b(?:user ?id|player ?id|uid|id pemain|character ?id|open ?id)\b")
+
+
+def aov_currency(brand, name):
+    return clean(brand) in AOV_BRANDS and bool(re.search(r"\b[0-9][0-9.,]*\s*vouchers?\b", clean(name)))
+
+
 def game_voucher(raw):
-    facts = " ".join(clean(raw.get(k)) for k in ("brand", "product_name", "type", "desc"))
-    return bool(re.search(r"\b(vouchers?|redeem|gift ?card|kode digital|serial number)\b", facts))
+    facts = " ".join(clean(raw.get(k)) for k in ("brand", "product_name", "type", "desc")).replace("_", " ")
+    if CODE_HINT.search(facts):
+        return True
+    # Vouchers are also the in-game currency for Arena of Valor.
+    if aov_currency(raw.get("brand"), raw.get("product_name")):
+        return False
+    return bool(re.search(r"\bvouchers?\b", facts))
+
+
+def default_game_target(brand):
+    name = clean(brand)
+    if name in MAGIC_ALIASES or name in {"mobile legends", "mobile legends bang bang", "mobile legends: bang bang"}:
+        return "zone"
+    if name in AOV_BRANDS or name in {"free fire", "pubg mobile"}:
+        return "numeric"
+    return "riot" if name == "valorant" else "player"
+
+
+def game_target_from_offer(raw):
+    """Only infer concatenation from an explicit, ordered buyer instruction."""
+    mode = default_game_target(raw.get("brand"))
+    desc = clean(raw.get("desc")).replace("_", " ")
+    title = clean(f'{raw.get("product_name")} {raw.get("type")}').replace("_", " ")
+    facts = title + " " + desc
+    if re.search(r"\b(password|kata sandi|otp|email|login|fisik|pascabayar|tagihan|postpaid|(?:nomor|no) (?:hp|wa)|whatsapp)\b", facts):
+        return None
+    if ZONE_HINT.search(facts):
+        if mode in {"zone", "player"} and JOINED_IDS.fullmatch(desc) and not ZONE_HINT.search(title):
+            return "zone"
+        return None
+    if re.search(r"\bopen ?id\b", desc):
+        if len(set(PLAYER_HINT.findall(desc))) > 1 or re.search(r"\b(bukan|jangan|tanpa|kecuali)\b", desc):
+            return None
+        return "openid" if mode == "player" or clean(raw.get("brand")) in AOV_BRANDS else None
+    if mode == "zone" and PLAYER_HINT.search(desc):
+        return None
+    return mode
 
 
 class Rule(BaseModel):
@@ -244,9 +294,18 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         rule = rules.get(category)
         custom = channels.get((clean(raw.get("category")), clean(raw.get("brand"))))
         direct = category == "Games" and not brand and clean(raw.get("brand")) in games
-        if direct and not game_voucher(raw):
+        is_game = category == "Games"
+        is_code = is_game and game_voucher(raw)
+        game_mode = game_target_from_offer(raw) if is_game and not is_code else None
+        if is_game and not is_code:
+            # A saved voucher channel must never capture a direct top-up by brand.
+            custom = None
+        if direct and not is_code:
             brand = ("Games", games[clean(raw["brand"])], "game")
-            item.update(kind="game", key=sha256_json([item["key"], "Games", "game"]))
+            identity = [item["key"], "Games", "game"]
+            if game_mode in {"zone", "openid"}:
+                identity.append(game_mode)
+            item.update(kind="game", key=sha256_json(identity))
         elif direct and not custom:
             item["unsupported"] = True
             item["reason"] = item["reason"] or "Pilih kategori voucher untuk kode digital"
@@ -263,7 +322,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if item["reason"]:
             continue
         if not category or not brand or category != brand[0]:
-            if category == "Games" and game_name(raw.get("brand")) and not game_voucher(raw):
+            if category == "Games" and game_name(raw.get("brand")) and not is_code:
                 item["reason"] = "Centang provider di Games lalu simpan"
             else:
                 item.update(reason="Kategori atau merek belum didukung", unsupported=True)
@@ -317,11 +376,17 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
                     or (clean(custom.source) in {"games", "streaming"} and "voucher" not in facts)):
                 item["reason"] = "Jenis pengiriman tidak sesuai kategori"
                 continue
+        if is_game:
+            if custom:
+                if PLAYER_HINT.search(facts.replace("_", " ")) or ZONE_HINT.search(facts.replace("_", " ")):
+                    item["reason"] = "Kode voucher dan ID game bertentangan. Periksa tujuan di Digiflazz."
+                    continue
+            else:
+                if not game_mode:
+                    item["reason"] = "Format tujuan belum didukung atau bertentangan. Periksa deskripsi di Digiflazz."
+                    continue
+                item["game_target"] = game_mode
         if item.get("kind") == "game":
-            facts = clean(f'{item["name"]} {product_type} {raw.get("desc")}').replace("_", " ")
-            if re.search(r"\b(server|zone|zona|zoneid|serverid|password|email|login|fisik|pascabayar|tagihan|postpaid|nomor hp|no hp)\b", facts):
-                item["reason"] = "Tujuan perlu diperiksa. Form game ini hanya mendukung satu ID pemain."
-                continue
             # Only an unambiguous COD Mobile denomination can be grouped across sellers.
             n = None
             if clean(brand[1]) in {"call of duty mobile", "codm", "call of duty: mobile"}:
@@ -338,11 +403,23 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if n and desc and desc != clean(item["name"]) and exact_unit(desc, brand[1], brand[2]) != n:
             n = None
         if not n or product_type not in {"umum", "reguler", "regular", "normal", "general", "prepaid"}:
-            if decision.get("action") != "separate":
+            approved = decision.get("action") == "separate"
+            if item.get("kind") == "game" and desc in {"", "-", clean(item["name"])}:
+                # The buyer website may have instructions missing from the API.
+                # Allow only documented encodings and bind the choice to this seller/variant.
+                options = {"separate": item["game_target"], "target_openid": "openid"}
+                if item["game_target"] == "player":
+                    options["target_zone"] = "zone"
+                if decision.get("action") in options:
+                    item["game_target"] = options[decision["action"]]
+                    approved = True
+                else:
+                    item["target_options"] = options
+            if not approved:
                 reason = ("Pastikan isi ulang langsung, kuota, wilayah dan masa aktif"
                           if category == "Data" else "Periksa nominal, varian dan deskripsi")
-                if item.get("kind") == "game":
-                    reason = "Pastikan nominal sesuai dan isi ulang hanya memerlukan satu ID pemain"
+                if item.get("game_target"):
+                    reason = "Cocokkan nominal dan format tujuan dengan petunjuk produk di Digiflazz"
                 if custom:
                     reason = {"voucher":"Pastikan kode digital dikirim lewat SN dengan tujuan nomor HP",
                               "wallet":"Pastikan isi saldo langsung ke nomor HP",
@@ -354,7 +431,13 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         else:
             group = [category, brand[1], brand[2], n, product_type]
             title = f"{brand[1]} {n} {brand[2]}" if category == "Games" else f"{brand[1]} Rp{n:,}".replace(",", ".")
-        public_sku = PREFIX + (custom.kind + "-" if custom else "") + sha256_json(group)[:24]
+        # A change of target layout must not reuse a quote or route for another layout.
+        tag = custom.kind + "-" if custom else ""
+        if custom and custom.kind == "voucher" and aov_currency(brand[1], title):
+            tag = "voucher-code-"
+        if item.get("kind") == "game" and item["game_target"] in {"zone", "openid"}:
+            tag = item["game_target"] + "-"
+        public_sku = PREFIX + tag + sha256_json(group)[:24]
         price = rule.selling_price(item["cost"])
         if pricing and (not pricing[0].auto_categories or category in pricing[0].auto_categories):
             from app.services.finance import recommend

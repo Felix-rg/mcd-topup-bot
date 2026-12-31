@@ -1460,6 +1460,8 @@ class TopupRequest(BaseModel):
     confirmed_total: Optional[int] = Field(default=None, strict=True, ge=0)
     phone: Optional[str] = Field(default=None, max_length=30)
     target_id: Optional[str] = Field(default=None, max_length=255)
+    user_id: Optional[str] = Field(default=None, max_length=255)
+    zone_id: Optional[str] = Field(default=None, max_length=255)
     nominal: Optional[str] = Field(default=None, max_length=100)
     method: Optional[str] = Field(default=None, max_length=50)
     promo_code: Optional[str] = Field(default=None, max_length=64)
@@ -2656,6 +2658,12 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             content=promotion_failure_payload(exc.reason, exc.detail),
         )
     sku = str(product.get("sku") or normalize_sku(sku))
+    if catalog_routing.legacy_aov_voucher(sku, product["provider"], product["name"]):
+        raise HTTPException(409, "Tujuan produk sedang diperbarui. Muat ulang katalog.")
+    catalog_routing.validate_game_target(
+        catalog_routing.game_target(sku, product["provider"], product["category"]),
+        target_id, data.user_id, data.zone_id,
+    )
     kind = catalog_routing.delivery_kind(sku)
     if kind == "pln" and not re.fullmatch(r"[0-9]{11,12}", target_id):
         raise HTTPException(400, "Periksa nomor meter atau ID pelanggan PLN (11–12 digit).")
@@ -3533,6 +3541,8 @@ async def get_public_products():
         if catalog_routing.managed(sku) and not catalog_routing.open_for_sale(start_cut_off, end_cut_off):
             continue
         normalized_provider = normalized_provider_name(provider, name, category)
+        if catalog_routing.legacy_aov_voucher(sku, normalized_provider, name):
+            continue
         delivery = catalog_routing.delivery_kind(sku)
         normalized_category = category if delivery else normalized_category_name(category, normalized_provider)
         product = {
@@ -3542,6 +3552,7 @@ async def get_public_products():
             "price": float(price or 0),
             "category": normalized_category,
             "delivery": delivery,
+            "game_target": catalog_routing.game_target(sku, normalized_provider, normalized_category),
             "description": description or "",
             "image_url": image_url or "",
             "logo_url": logo_url or "",

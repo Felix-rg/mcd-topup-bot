@@ -241,3 +241,59 @@ def test_game_results_explain_pending_and_unavailable_offers():
     assert not choices
     assert summary["game_sources"][0]["statuses"] == {"pending": 1, "excluded": 1, "review": 1}
     assert plan(feed, Policy(), NOW)[0][0]["reason"] == "Centang provider di Games lalu simpan"
+
+
+def test_aov_currency_never_reuses_voucher_approval():
+    from app.services.catalog_automation import _game_sources
+    from app.services.catalog_routing import delivery_kind, game_target, legacy_aov_voucher
+    name = "ARENA OF VALOR"
+    channel = dict(source="Games", brand=name, category="Voucher Game", kind="voucher")
+    direct = row("a130", 24710, brand=name, product_name="AOV 130 Vouchers", desc="Masukkan User ID")
+    code = row("a1430", 238925, brand=name, product_name="AOV 1430 Vouchers", desc="Kode voucher lewat SN")
+    assert _game_sources([direct, code]) == [dict(brand=name, direct=1, voucher=1)]
+    assert legacy_aov_voucher("lx-auto-voucher-123", name, direct["product_name"])
+    assert not plan([direct], Policy(channels=[channel]), NOW)[1]
+    policy = Policy(rules=[Rule(category="Games", brands=[name])], channels=[channel])
+    items, choices, _ = plan([direct, code], policy, NOW)
+    assert not choices and items[0]["game_target"] == "numeric" and all(i["separate"] for i in items)
+    decisions = {i["key"]: {"action": "separate"} for i in items}
+    approved, choices, _ = plan([direct, code], policy, NOW, decisions=decisions)
+    assert len(choices) == 2
+    assert approved[0]["category"] == "Games" and not delivery_kind(approved[0]["product"])
+    assert game_target(approved[0]["product"], name, "Games") == "numeric"
+    assert delivery_kind(approved[1]["product"]) == "voucher"
+    assert not legacy_aov_voucher(approved[1]["product"], name, code["product_name"])
+    for desc in ("Open ID", "Masukkan server", "Kode voucher dan User ID", "Login"):
+        assert not plan([{**direct, "desc": desc}], policy, NOW, decisions=decisions)[1]
+
+
+@pytest.mark.parametrize("desc,mode", [("User ID + Zone ID", "zone"),
+                                       ("no pelanggan = gabungan antara user_id dan zone_id", "zone"),
+                                       ("Open ID", "openid"), ("Masukkan UID", "player")])
+def test_new_game_format_pinned_to_offer(desc, mode):
+    from app.services.catalog_routing import game_target
+    name = "Sample Game"
+    policy = Policy(rules=[Rule(category="Games", brands=[name])])
+    feed = [row("x", 5000, brand=name, product_name="100 Credits", desc=desc)]
+    item = plan(feed, policy, NOW)[0][0]
+    assert item["separate"] and item["game_target"] == mode
+    decisions = {item["key"]: {"action": "separate"}}
+    chosen, = plan(feed, policy, NOW, decisions=decisions)[1].values()
+    assert game_target(chosen["product"], name, "Games") == mode
+    assert not plan([{**feed[0], "seller_name": "Other"}], policy, NOW, decisions=decisions)[1]
+    for invalid in ("Zone ID + User ID", "User ID | Zone ID", "User ID + Zone ID pakai titik", "ID dan server"):
+        bad = plan([{**feed[0], "desc": invalid}], policy, NOW)[0][0]
+        assert bad["status"] == "excluded" and not bad.get("separate")
+
+
+def test_checkout_game_format_validation():
+    from fastapi import HTTPException
+    from app.services.catalog_routing import validate_game_target
+    validate_game_target("zone", "1234007", "1234", "007")
+    validate_game_target("numeric", "1234007", None, None)
+    validate_game_target("riot", "Pemain#ID1", None, None)
+    for args in [("zone", "12347", "1234", "007"), ("numeric", "1234", None, "7"),
+                 ("numeric", "A123", None, None), ("riot", "Pemain", None, None),
+                 ("player", "123 (45)", None, None)]:
+        with pytest.raises(HTTPException):
+            validate_game_target(*args)

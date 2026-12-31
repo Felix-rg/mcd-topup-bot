@@ -1,12 +1,13 @@
 """Keep the storefront SKU stable and pin the provider SKU before any possible send."""
 from datetime import datetime, timezone
+import re
 
 from fastapi import HTTPException
 from sqlalchemy import text
 
 from app.database import db_query, db_transaction
 from app.services import catalog_automation
-from app.services.catalog_rules import PREFIX, clean, cutoff
+from app.services.catalog_rules import PREFIX, aov_currency, clean, cutoff, default_game_target
 
 
 def managed(sku):
@@ -18,6 +19,39 @@ def delivery_kind(sku):
         if clean(sku).startswith(PREFIX + kind + "-"):
             return kind
     return ""
+
+
+def legacy_aov_voucher(sku, provider, name):
+    # Until the first replan, old phone-based listings have no verified delivery type.
+    return (delivery_kind(sku) == "voucher" and not clean(sku).startswith(PREFIX + "voucher-code-")
+            and aov_currency(provider, name))
+
+
+def game_target(sku, provider, category):
+    if category != "Games" or not managed(sku) or delivery_kind(sku):
+        return ""
+    for mode in ("zone", "openid"):
+        if clean(sku).startswith(PREFIX + mode + "-"):
+            return mode
+    return default_game_target(provider)
+
+
+def validate_game_target(mode, target, user_id, zone_id):
+    if not mode:
+        return
+    if mode == "zone":
+        if not (re.fullmatch(r"[0-9]+", user_id or "") and re.fullmatch(r"[0-9]+", zone_id or "")
+                and user_id + zone_id == target):
+            raise HTTPException(400, "Periksa User ID dan Zone ID. Isi keduanya dengan angka.")
+        return
+    if zone_id or (user_id and user_id != target):
+        raise HTTPException(400, "Produk ini hanya memerlukan satu ID akun.")
+    if mode == "numeric" and not re.fullmatch(r"[0-9]+", target):
+        raise HTTPException(400, "Masukkan ID pemain berupa angka.")
+    if mode == "riot" and not re.fullmatch(r"[^#\r\n]+#[^#\s]+", target):
+        raise HTTPException(400, "Masukkan Riot ID lengkap dengan tag, misalnya Pemain#ID1.")
+    if mode in {"player", "openid"} and not re.fullmatch(r"[a-zA-Z0-9_-]+", target):
+        raise HTTPException(400, "Salin ID akun tanpa spasi atau tanda kurung.")
 
 
 def require_manual(sku):

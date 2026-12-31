@@ -2926,7 +2926,7 @@ async def logout(response: Response, admin=Depends(_require_admin)):
 
 class AutoCatalogChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["policy", "activate", "pause", "block", "separate", "approve_price", "reset",
+    action: Literal["policy", "activate", "pause", "block", "separate", "target_zone", "target_openid", "approve_price", "reset",
                     "sync_on", "sync_off", "publish_on", "publish_off", "sales_on", "sales_off", "approve_new"]
     revision: int = Field(ge=0)
     policy: Optional[Policy] = None

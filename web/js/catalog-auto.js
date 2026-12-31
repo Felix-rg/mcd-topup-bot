@@ -142,12 +142,19 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             </form></details>`;
     }
 
+    const targetNames = {
+        zone: "User ID + Zone ID · 123456 dan 007 dikirim sebagai 123456007",
+        numeric: "ID pemain · angka saja",
+        openid: "Open ID · satu kolom",
+        riot: "Riot ID · nama#tag",
+        player: "ID pemain · satu kolom tanpa server",
+    };
     function offer(item, index) {
         const raw = item.raw;
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
         const controls = owner ? [
             item.status === "pending" && !data.stale ? btn("approve_new","Setujui produk") : "",
-            item.separate ? btn("separate",item.kind==="game"?"Tinjau isi ulang":item.kind?"Tinjau produk":item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
+            item.separate ? btn("separate",item.game_target?"Tinjau isi ulang":item.kind?"Tinjau produk":item.category==="Data"?"Tinjau paket":"Jual terpisah") : "",
             item.previous ? btn("approve_price","Setujui perubahan") : "",
             item.decision ? btn("reset","Atur ulang") : "",
             item.status !== "blocked" ? btn("block","Blokir penawaran") : "",
@@ -155,6 +162,8 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         return `<article class="ca-offer">
             <div><strong>${esc(item.name || "Tanpa nama")}</strong>
                 <small>${esc(item.brand)} · ${esc(raw.type || "Tanpa tipe")} · ${esc(item.sku || "Tanpa SKU")}</small>
+                ${item.game_target && !item.target_options ? '<small><b>Tujuan</b> · '+esc(targetNames[item.game_target])+'</small>' : ""}
+                ${item.game_target && (!raw.desc || raw.desc === item.name || raw.desc === "-") ? "<small>Cek petunjuk tujuan di panel Digiflazz sebelum menyetujui.</small>" : ""}
                 ${raw.desc && raw.desc !== item.name ? `<small>${esc(raw.desc)}</small>` : ""}
             </div>
             <div><strong>${esc(item.seller || "Tanpa pemasok")}</strong>
@@ -383,6 +392,14 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         if (!owner) return;
         if (action === "refresh") return void load("refresh");
         const item = data.items[button.dataset.row];
+        if (action === "separate" && item?.target_options) {
+            const choices = Object.fromEntries(Object.entries(item.target_options).map(([op,mode])=>[op,targetNames[mode]]));
+            const answer = await officeForm("Tinjau isi ulang",
+                [["format","Format tujuan di Digiflazz",choices]], "Setujui format",
+                item.name+" · "+item.seller+" · "+item.sku+". Cek petunjuk di panel Digiflazz. Pilih hanya jika urutan dan pemisah cocok. Kalau ragu, batalkan.");
+            if (answer?.format) void load("change",{action:answer.format,revision:data.revision,key:item.key});
+            return;
+        }
         const prompts = {
             sync_on:"Perbarui harga dan stok berkala? Pengaturan publikasi dan penjualan tetap sama.",
             sync_off:"Hentikan pengambilan berkala? Produk lama tetap tayang selama harga valid. Ambil harga manual sebelum kedaluwarsa.",
@@ -391,7 +408,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             sales_on:"Tayangkan "+data.summary.selected+" produk terpilih yang valid?"+(data.sync_enabled ? "" : " Sinkronisasi mati, harga harus diperbarui manual."),
             sales_off:"Sembunyikan semua produk Digiflazz? Pesanan yang belum terkirim bisa tertahan. Sinkronisasi dan produk manual tidak berubah.",
             approve_new:"Setujui "+item?.name+" dengan harga saat ini "+rupiah(item?.price)+"? Jika penjualan aktif, produk bisa langsung tayang. Harga dan pemasok bisa berubah mengikuti aturan.",
-            separate:item?.kind ? item.name+" · "+item.brand+" · "+(item.raw.desc||"Tanpa deskripsi")+". "+item.reason+". Setujui sesuai aturan publikasi?" : item?.category==="Data" ? "Terbitkan sesuai aturan toko? "+item.name+" · "+(item.raw.desc||"Tanpa deskripsi")+". Pastikan paket dikirim langsung ke nomor HP, kuota, wilayah dan masa aktif sesuai." : "Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
+            separate:item?.game_target ? item.name+" · "+item.seller+"\nFormat toko · "+targetNames[item.game_target]+"\nDigiflazz · "+(item.raw.desc||"Tanpa deskripsi")+"\nSudah cocok dengan petunjuk pengisian di Digiflazz? Setujui hanya jika format dan nominal sesuai." : item?.kind ? item.name+" · "+item.brand+" · "+(item.raw.desc||"Tanpa deskripsi")+". "+item.reason+". Setujui sesuai aturan publikasi?" : item?.category==="Data" ? "Terbitkan sesuai aturan toko? "+item.name+" · "+(item.raw.desc||"Tanpa deskripsi")+". Pastikan paket dikirim langsung ke nomor HP, kuota, wilayah dan masa aktif sesuai." : "Jual "+item?.name+" sebagai produk tersendiri dari "+item?.seller+"? Pastikan varian dan tujuan sudah sesuai.",
             block:"Keluarkan SKU "+item?.sku+" dari pilihan pemasok?",
             reset:"Hapus keputusan manual untuk SKU "+item?.sku+"?",
             approve_price:"Setujui perubahan harga jual "+rupiah(item?.previous)+" menjadi "+rupiah(item?.price)+"?",

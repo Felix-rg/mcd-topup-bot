@@ -2154,7 +2154,7 @@ function describeProvider(name, category, delivery, postpaid, hasZone) {
     if (postpaid) return [`Periksa dan bayar tagihan ${name}.`, "Salin nomor pelanggan dari tagihan. Periksa nama dan jumlah tagihan sebelum membayar."];
     if (category === "Data") return [`Pilih paket internet ${name} sesuai kuota dan masa aktif yang kamu butuhkan.`, `Isi nomor ${name} yang akan menerima paket. Periksa ketentuan wilayah pada paket pilihanmu.`];
     if (category === "Pulsa") return [`Isi pulsa prabayar untuk nomor ${name}.`, `Ketik nomor HP ${name} tujuan mulai dari 08 tanpa spasi. Pastikan operatornya sesuai.`];
-    if (hasZone) return [`Top up Diamond ${name} ke akun dan server yang kamu pilih.`, "Buka profil game. Jika tertulis 12345678 (1234), isi User ID dengan 12345678 dan Zone ID dengan 1234, tanpa tanda kurung."];
+    if (hasZone) return [`Top up ${name} ke akun dan server yang kamu pilih.`, "Buka profil game. Jika tertulis 12345678 (1234), isi User ID dengan 12345678 dan Zone ID dengan 1234, tanpa tanda kurung."];
     if (category === "Games") {
         if (/^(call of duty:? mobile|codm)$/i.test(name)) return ["Isi CP Call of Duty Mobile ke akun tujuan.", "Buka profil game dan salin ID pemain. Pastikan ID dan wilayah akun sesuai sebelum membayar."];
         if (/free fire/i.test(name)) return ["Top up Diamond Free Fire untuk membeli item di dalam game.", "Buka profil Free Fire, salin UID di bawah nama pemain, lalu tempel ke kolom ID. Jangan isi dengan nickname."];
@@ -2163,6 +2163,84 @@ function describeProvider(name, category, delivery, postpaid, hasZone) {
         return [`Top up ${name} sesuai nominal yang tersedia.`, "Buka profil game dan salin ID akun tujuan ke kolom di bawah. Periksa kembali ID sebelum membayar."];
     }
     return [`Pilih produk ${name} dan periksa total sebelum membayar.`, "Isi ID akun atau nomor penerima sesuai produk pilihanmu."];
+}
+
+function renderDestination(item = null) {
+    const provider = selectedProvider;
+    const productCategory = selectedProviderData?.category;
+    const inputContainer = document.getElementById("dynamic-input-container");
+    const providerItems = selectedProviderData?.items || products.filter(p => p.provider === provider);
+    const providerIsPostpaid = providerItems.length > 0 && providerItems.every((item) => String(item.product_type || "prepaid").toLowerCase() === "postpaid");
+    const delivery = (item || providerItems[0])?.delivery;
+    const gameTarget = (item || providerItems[0])?.game_target || "";
+    if (item && inputContainer.dataset.gameTarget === gameTarget) return;
+    inputContainer.dataset.gameTarget = gameTarget;
+    document.getElementById("nickname-box").style.display = "none";
+    document.getElementById("player-nickname").innerText = "";
+    document.getElementById("player-nickname").dataset.name = "";
+    clearTimeout(typingTimer);
+    nicknameSequence++;
+    if (!item && providerItems.some(p => (p.game_target || "") !== gameTarget)) {
+        inputContainer.dataset.gameTarget = "pending";
+        inputContainer.textContent = "Pilih nominal dulu untuk melihat kolom tujuan.";
+        document.getElementById("game-meta").textContent = "Top up " + provider;
+        document.getElementById("providerInstructions").textContent = "Format ID berbeda untuk tiap jenis produk.";
+        return;
+    }
+    if (delivery) {
+        const meter = delivery === "pln";
+        const label = meter ? "Nomor meter / ID pelanggan PLN" : delivery === "wallet" ? "Nomor HP akun "+provider : "Nomor HP penerima";
+        const hint = meter ? "Masukkan 11 atau 12 digit. Token tersedia di detail pesanan setelah berhasil."
+            : delivery === "wallet" ? "Pastikan nomor ini terdaftar di dompet digital tujuan."
+            : "Buka detail pesanan setelah berhasil untuk melihat kode voucher. Simpan kode untuk kamu sendiri.";
+        inputContainer.innerHTML = `<div class="col-12"><label class="form-label-custom" for="user_id">${escapeHtml(label)}</label>
+            <input type="tel" inputmode="numeric" id="user_id" class="form-control" maxlength="${meter?12:13}"
+            placeholder="${meter?"Contoh 12345678901":"08xxxxxxxxxx"}" aria-describedby="delivery-hint">
+            <small id="delivery-hint" class="d-block mt-2">${hint}</small></div>`;
+    } else if (providerIsPostpaid) {
+        inputContainer.innerHTML = `
+            <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="tel" inputmode="numeric" maxlength="30" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
+        `;
+    } else if (selectedProviderData?.category === "Data") {
+        document.getElementById("game-title").innerText = "Paket Data · " + provider;
+        inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
+    } else if (gameTarget === "zone" || (!gameTarget && (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
+               (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))))) {
+        inputContainer.innerHTML = `
+            <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
+            <div class="col-5"><label class="form-label-custom" for="zone_id">Zone ID</label><input type="text" inputmode="numeric" id="zone_id" class="form-control" placeholder="1234" autocomplete="off"></div>
+        `;
+    } else {
+        inputContainer.innerHTML = `
+            <div class="col-12"><label class="form-label-custom" for="user_id">ID akun atau nomor tujuan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan ID atau nomor" autocomplete="off"></div>
+        `;
+    }
+    
+    const hasZone = Boolean(inputContainer.querySelector("#zone_id"));
+    let [description, instructions] = describeProvider(provider, productCategory, delivery, providerIsPostpaid, hasZone);
+    if (gameTarget === "openid") {
+        description = "Top up " + provider + " langsung ke akun tujuan.";
+        instructions = "Salin Open ID dari akun game. Jangan gunakan nickname atau nomor HP.";
+    } else if (gameTarget === "numeric" && /^(garena )?(aov|arena of valor)$/i.test(provider)) {
+        description = "Vouchers langsung masuk ke akun Arena of Valor.";
+        instructions = "Buka profil Arena of Valor dan salin User ID berupa angka. Cek lagi ID tujuan sebelum bayar.";
+    }
+    document.getElementById("game-meta").textContent = description;
+    document.getElementById("providerInstructions").textContent = instructions;
+    const target = inputContainer.querySelector("#user_id");
+    target.setAttribute("aria-describedby", delivery ? "providerInstructions delivery-hint" : "providerInstructions");
+    if (hasZone) inputContainer.querySelector("#zone_id").setAttribute("aria-describedby", "providerInstructions");
+    if (!delivery && !providerIsPostpaid && !hasZone && ["Games", "Pulsa"].includes(productCategory)) {
+        const phone = productCategory === "Pulsa";
+        const riot = gameTarget === "riot" || (!gameTarget && !phone && /valorant/i.test(provider));
+        inputContainer.querySelector("label").textContent = phone ? "Nomor HP tujuan" : riot ? "Riot ID" : /pubg/i.test(provider) ? "Character ID" : "ID pemain";
+        target.placeholder = phone ? "08xxxxxxxxxx" : riot ? "Pemain#ID1" : "Masukkan ID pemain";
+        if (gameTarget === "openid") {
+            inputContainer.querySelector("label").textContent = "Open ID";
+            target.placeholder = "Masukkan Open ID";
+        }
+        if (phone || gameTarget === "numeric" || (!gameTarget && /free fire|pubg/i.test(provider))) target.inputMode = "numeric";
+    }
 }
 
 function openGameOrder(provider, category) {
@@ -2197,58 +2275,7 @@ function openGameOrder(provider, category) {
     providerImage.src = art.src;
     const productCategory = selectedProviderData?.category;
     providerImage.classList.toggle("poster-icon", productCategory === "Games");
-    const inputContainer = document.getElementById("dynamic-input-container");
-    const providerItems = selectedProviderData?.items || products.filter(p => p.provider === provider);
-    const providerIsPostpaid = providerItems.length > 0 && providerItems.every((item) => String(item.product_type || "prepaid").toLowerCase() === "postpaid");
-    const delivery = providerItems[0]?.delivery;
-    if (delivery) {
-        const meter = delivery === "pln";
-        const label = meter ? "Nomor meter / ID pelanggan PLN" : delivery === "wallet" ? "Nomor HP akun "+provider : "Nomor HP penerima";
-        const hint = meter ? "Masukkan 11 atau 12 digit. Token tersedia di detail pesanan setelah berhasil."
-            : delivery === "wallet" ? "Pastikan nomor ini terdaftar di dompet digital tujuan."
-            : "Buka detail pesanan setelah berhasil untuk melihat kode voucher. Simpan kode untuk kamu sendiri.";
-        inputContainer.innerHTML = `<div class="col-12"><label class="form-label-custom" for="user_id">${escapeHtml(label)}</label>
-            <input type="tel" inputmode="numeric" id="user_id" class="form-control" maxlength="${meter?12:13}"
-            placeholder="${meter?"Contoh 12345678901":"08xxxxxxxxxx"}" aria-describedby="delivery-hint">
-            <small id="delivery-hint" class="d-block mt-2">${hint}</small></div>`;
-    } else if (providerIsPostpaid) {
-        inputContainer.innerHTML = `
-            <div class="col-12"><label class="form-label-custom" for="user_id">Nomor pelanggan</label><input type="tel" inputmode="numeric" maxlength="30" id="user_id" class="form-control" placeholder="Masukkan nomor pelanggan" autocomplete="off"></div>
-        `;
-    } else if (selectedProviderData?.category === "Data") {
-        document.getElementById("game-title").innerText = "Paket Data · " + provider;
-        inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
-    } else if (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
-               (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))) {
-        inputContainer.innerHTML = `
-            <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
-            <div class="col-5"><label class="form-label-custom" for="zone_id">Zone ID</label><input type="text" inputmode="numeric" id="zone_id" class="form-control" placeholder="1234" autocomplete="off"></div>
-        `;
-    } else {
-        inputContainer.innerHTML = `
-            <div class="col-12"><label class="form-label-custom" for="user_id">ID akun atau nomor tujuan</label><input type="text" id="user_id" class="form-control" placeholder="Masukkan ID atau nomor" autocomplete="off"></div>
-        `;
-    }
-    
-    const hasZone = Boolean(inputContainer.querySelector("#zone_id"));
-    const [description, instructions] = describeProvider(provider, productCategory, delivery, providerIsPostpaid, hasZone);
-    document.getElementById("game-meta").textContent = description;
-    document.getElementById("providerInstructions").textContent = instructions;
-    const target = inputContainer.querySelector("#user_id");
-    target.setAttribute("aria-describedby", delivery ? "providerInstructions delivery-hint" : "providerInstructions");
-    if (hasZone) inputContainer.querySelector("#zone_id").setAttribute("aria-describedby", "providerInstructions");
-    if (!delivery && !providerIsPostpaid && !hasZone && ["Games", "Pulsa"].includes(productCategory)) {
-        const phone = productCategory === "Pulsa";
-        const riot = !phone && /valorant/i.test(provider);
-        inputContainer.querySelector("label").textContent = phone ? "Nomor HP tujuan" : riot ? "Riot ID" : /pubg/i.test(provider) ? "Character ID" : "ID pemain";
-        target.placeholder = phone ? "08xxxxxxxxxx" : riot ? "Pemain#ID1" : "Masukkan ID pemain";
-        if (phone || /free fire|pubg/i.test(provider)) target.inputMode = "numeric";
-    }
-    document.getElementById("nickname-box").style.display = "none";
-    document.getElementById("player-nickname").innerText = "";
-    document.getElementById("player-nickname").dataset.name = "";
-    clearTimeout(typingTimer);
-    nicknameSequence++;
+    renderDestination();
     const homeView = document.getElementById("home-view");
     const orderView = document.getElementById("order-view");
     homeView.style.display = "none";
@@ -2336,6 +2363,7 @@ function selectSku(sku, name, price, originalPrice, element) {
     selectedItemName = name;
     selectedPrice = price;
     selectedProduct = findCheckoutProduct(selectedSku);
+    if (selectedProduct && selectedProviderData?.category === "Games") renderDestination(selectedProduct);
     pendingPostpaidOrder = null;
     lastConfirmedQuoteKey = "";
     window.selectedOriginalPrice = originalPrice;
@@ -3026,6 +3054,16 @@ async function validasiSebelumBeli() {
         Swal.fire("Cek nomor tujuan", "Masukkan nomor HP tujuan 10–13 digit, diawali 08.", "warning");
         return;
     }
+    const mode = selectedProduct?.game_target;
+    if (mode === "numeric" && !/^[0-9]+$/.test(uid)) {
+        return Swal.fire("Cek ID pemain", "Masukkan ID berupa angka.", "warning");
+    }
+    if (mode === "riot" && !/^[^#\r\n]+#[^#\s]+$/.test(uid)) {
+        return Swal.fire("Cek Riot ID", "Masukkan nama dan tag, misalnya Pemain#ID1.", "warning");
+    }
+    if (["player", "openid"].includes(mode) && !/^[a-zA-Z0-9_-]+$/.test(uid)) {
+        return Swal.fire("Cek ID akun", "Salin ID akun tanpa spasi atau tanda kurung.", "warning");
+    }
     const accountId = zid ? `${uid} (${zid})` : uid;
     const checkoutPhone = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(checkoutPhone)) {
@@ -3170,6 +3208,7 @@ async function eksekusiBeli() {
         const postpaid = isSelectedPostpaid();
         const payload = {
             phone: wa_pembeli, method, promo_code: appliedPromoCode, confirmed_total: lastConfirmedAmount,
+            ...(zid ? {user_id: uid, zone_id: zid} : {}),
             ...(postpaid ? { preview_only: false, customer_no: uid, sku: selectedSku }
                 : { target_id, provider: selectedProvider, nominal: selectedSku, nickname })
         };
