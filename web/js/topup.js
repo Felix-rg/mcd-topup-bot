@@ -2204,6 +2204,11 @@ function renderDestination(item = null) {
     } else if (selectedProviderData?.category === "Data") {
         document.getElementById("game-title").innerText = "Paket Data · " + provider;
         inputContainer.innerHTML = '<div class="col-12"><label class="form-label-custom" for="user_id">Nomor HP tujuan</label><input type="tel" inputmode="numeric" id="user_id" maxlength="13" class="form-control" placeholder="08xxxxxxxxxx"></div>';
+    } else if (gameTarget === "uidserver") {
+        inputContainer.innerHTML = `
+            <div class="col-12 col-sm-6"><label class="form-label-custom" for="user_id">UID</label><input type="text" id="user_id" class="form-control" placeholder="Salin UID akun" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
+            <div class="col-12 col-sm-6"><label class="form-label-custom" for="zone_id">Server</label><input type="text" id="zone_id" class="form-control" placeholder="Server karakter" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
+        `;
     } else if (gameTarget === "zone" || (!gameTarget && (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
                (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))))) {
         inputContainer.innerHTML = `
@@ -2218,7 +2223,10 @@ function renderDestination(item = null) {
     
     const hasZone = Boolean(inputContainer.querySelector("#zone_id"));
     let [description, instructions] = describeProvider(provider, productCategory, delivery, providerIsPostpaid, hasZone);
-    if (gameTarget === "openid") {
+    if (gameTarget === "uidserver") {
+        description = "Top up " + provider + " ke karakter di server pilihanmu.";
+        instructions = "Salin UID dan server karakter dari game ke kolom masing-masing. Jangan sertakan tanda kurung atau |. Cocokkan keduanya sebelum membayar.";
+    } else if (gameTarget === "openid") {
         description = "Top up " + provider + " langsung ke akun tujuan.";
         instructions = "Salin Open ID dari akun game. Jangan gunakan nickname atau nomor HP.";
     } else if (gameTarget === "numeric" && /^(garena )?(aov|arena of valor)$/i.test(provider)) {
@@ -2403,7 +2411,9 @@ function getCheckoutQuoteContext(promoCode = appliedPromoCode) {
     const method = normalizePaymentCode(document.getElementById("method")?.value);
     const normalizedPromoCode = normalizeVoucherCode(promoCode);
     const normalizedSku = normalizeCheckoutSku(selectedSku);
-    const targetId = zoneId ? `${uid}${zoneId}` : uid;
+    const targetId = selectedProduct?.game_target === "uidserver"
+        ? (uid && zoneId ? uid + "|" + zoneId : "")
+        : uid + zoneId;
     const key = JSON.stringify([
         normalizedSku,
         method,
@@ -2919,6 +2929,7 @@ function cekNicknameOtomatis() {
     const { uid, zoneId } = getCheckoutQuoteContext();
     name.dataset.name = "";
     box.style.display = "none";
+    if (document.getElementById("dynamic-input-container")?.dataset.gameTarget === "uidserver") return;
     if (!checkoutEnabled || selectedProviderData?.items?.[0]?.delivery || selectedProviderData?.items?.[0]?.product_type === "postpaid" || isSelectedPostpaid() || uid.length < 3 || (document.getElementById("zone_id") && !zoneId)) return;
     box.style.display = "flex";
     name.textContent = "Memeriksa tujuan…";
@@ -3064,14 +3075,17 @@ async function validasiSebelumBeli() {
     if (["player", "openid"].includes(mode) && !/^[a-zA-Z0-9_-]+$/.test(uid)) {
         return Swal.fire("Cek ID akun", "Salin ID akun tanpa spasi atau tanda kurung.", "warning");
     }
-    const accountId = zid ? `${uid} (${zid})` : uid;
+    if (mode === "uidserver" && (!/^[A-Za-z0-9_-]+$/.test(uid) || !/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/.test(zid))) {
+        return Swal.fire("Cek UID dan Server", "Isi UID dan server di kolom terpisah tanpa tanda | atau kurung.", "warning");
+    }
+    const accountId = mode === "uidserver" ? "UID " + uid + " · Server " + zid : zid ? `${uid} (${zid})` : uid;
     const checkoutPhone = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(checkoutPhone)) {
         Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan bantuan pesanan.", "warning");
         return;
     }
 
-    if (document.getElementById("zone_id") && (!/^\d+$/.test(uid) || !/^\d+$/.test(zid))) {
+    if (mode !== "uidserver" && document.getElementById("zone_id") && (!/^\d+$/.test(uid) || !/^\d+$/.test(zid))) {
         Swal.fire("Cek ID tujuan", "Isi User ID dan Zone ID dengan angka.", "warning");
         return;
     }
@@ -3193,7 +3207,7 @@ async function eksekusiBeli() {
         return;
     }
     
-    const target_id = zid ? `${uid}${zid}` : uid; 
+    const target_id = getCheckoutQuoteContext().targetId;
     const method = normalizePaymentCode(document.getElementById("method")?.value);
     const nickname = document.getElementById("player-nickname").dataset.name || "-";
     if (!checkoutIdempotencyKey || attemptContext !== lastConfirmedQuoteKey) {

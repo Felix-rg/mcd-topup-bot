@@ -143,6 +143,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     }
 
     const targetNames = {
+        uidserver: "UID | Server · 123456 dan 007 dikirim sebagai 123456|007",
         zone: "User ID + Zone ID · 123456 dan 007 dikirim sebagai 123456007",
         numeric: "ID pemain · angka saja",
         openid: "Open ID · satu kolom",

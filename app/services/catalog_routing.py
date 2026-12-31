@@ -7,7 +7,7 @@ from sqlalchemy import text
 
 from app.database import db_query, db_transaction
 from app.services import catalog_automation
-from app.services.catalog_rules import PREFIX, aov_currency, clean, cutoff, default_game_target
+from app.services.catalog_rules import PREFIX, SWORD_BRANDS, aov_currency, clean, cutoff, default_game_target
 
 
 def managed(sku):
@@ -30,7 +30,9 @@ def legacy_aov_voucher(sku, provider, name):
 def game_target(sku, provider, category):
     if category != "Games" or not managed(sku) or delivery_kind(sku):
         return ""
-    for mode in ("zone", "openid"):
+    if clean(provider) in SWORD_BRANDS and not clean(sku).startswith(PREFIX + "uidserver-"):
+        return "unverified"
+    for mode in ("zone", "openid", "uidserver"):
         if clean(sku).startswith(PREFIX + mode + "-"):
             return mode
     return default_game_target(provider)
@@ -38,6 +40,14 @@ def game_target(sku, provider, category):
 
 def validate_game_target(mode, target, user_id, zone_id):
     if not mode:
+        return
+    if mode == "unverified":
+        raise HTTPException(409, "Format tujuan sedang diperbarui. Muat ulang katalog.")
+    if mode == "uidserver":
+        if not (re.fullmatch(r"[A-Za-z0-9_-]+", user_id or "")
+                and re.fullmatch(r"[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*", zone_id or "")
+                and f"{user_id}|{zone_id}" == target):
+            raise HTTPException(400, "Periksa UID dan Server. Isi keduanya di kolom terpisah tanpa tanda |.")
         return
     if mode == "zone":
         if not (re.fullmatch(r"[0-9]+", user_id or "") and re.fullmatch(r"[0-9]+", zone_id or "")

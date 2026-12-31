@@ -356,13 +356,13 @@ async def change(action, actor, revision, *, policy=None, key=None):
                 control, value = action.split("_")
                 field = {"sync": "sync_enabled", "publish": "publish_new", "sales": "enabled"}[control]
                 state[field] = int(value == "on")
-        elif action in ("separate", "target_zone", "target_openid", "block", "reset", "approve_price"):
+        elif action in ("separate", "target_zone", "target_openid", "target_server", "block", "reset", "approve_price"):
             detail = await conn.scalar(text("SELECT detail FROM catalog_auto_offers WHERE decision_key=:key"),
                                        {"key": key})
             if not detail:
                 raise HTTPException(404, "Penawaran tidak ditemukan")
             item = json.loads(detail)
-            if action in ("target_zone", "target_openid") and (
+            if action in ("target_zone", "target_openid", "target_server") and (
                     not item.get("separate") or action not in item.get("target_options", {})):
                 raise HTTPException(409, "Format tujuan tidak tersedia untuk penawaran ini.")
             if action == "separate" and not item.get("separate"):

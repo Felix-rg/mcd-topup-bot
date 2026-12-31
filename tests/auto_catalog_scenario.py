@@ -358,6 +358,32 @@ async def run():
             await schedule(sample, {**aov, "desc": "Masukkan User ID"})
             assert [p["provider"] for p in await public()] == ["Sample Game"]
             await change("target_openid", expected=409, key=feeds_key(await overview(), "aov"))
+            # Pipe-separated destination from the buyer panel, including its leading zeroes.
+            await change("policy", policy={"rules":[{"category":"Games","brands":["Sword of Justice"]}]})
+            jade = row("jade", 9000, brand="Sword of Justice", product_name="Sword Of Justice 60 Jade",
+                       desc="Format no tujuan [UID]|[Server]")
+            await schedule(jade)
+            key = feeds_key(await overview(), "jade")
+            await change("target_zone", expected=409, key=key)
+            await change("separate", key=key)
+            await change("approve_new", key=key)
+            product, = await public()
+            assert product["game_target"] == "uidserver" and not product["delivery"]
+            await wallet.wallet_add_entry(customer_id=customer_id, entry_type="CREDIT", amount=30000,
+                                          reference_type="fixture", reference_id="jade", note="local")
+            jade_headers = {**headers, "Idempotency-Key":"test-jade"}
+            payload = dict(nominal=product["sku"], phone=phone, user_id="12345", zone_id="007",
+                           method="WALLET", confirmed_total=int(product["price"]))
+            balance = await wallet.wallet_balance(customer_id)
+            for wrong in ("12345", "12345007", "007|12345", phone):
+                bad = await client.post("/topup", json={**payload, "target_id": wrong}, headers=jade_headers)
+                assert bad.status_code == 400 and "Server" in bad.text
+            assert await wallet.wallet_balance(customer_id) == balance
+            result = await client.post("/topup", json={**payload, "target_id":"12345|007"}, headers=jade_headers)
+            assert result.status_code == 200, result.text
+            with patch.object(engine, "kirim_digiflazz", AsyncMock(return_value={"_provider_outcome":"SENT_UNKNOWN"})) as send:
+                await engine.polling_status_engine()
+                assert send.await_args.args == ("jade", "12345|007", result.json()["id"])
             # Data and airtime share a carrier but never a storefront SKU.
             await change("policy", policy={"rules":[{"category":"Games"}, {"category":"Pulsa"},
                                                       {"category":"Data","brands":["Telkomsel"]}]})

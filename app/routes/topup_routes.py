@@ -3545,6 +3545,9 @@ async def get_public_products():
             continue
         delivery = catalog_routing.delivery_kind(sku)
         normalized_category = category if delivery else normalized_category_name(category, normalized_provider)
+        game_target = catalog_routing.game_target(sku, normalized_provider, normalized_category)
+        if game_target == "unverified":
+            continue
         product = {
             "sku": sku,
             "provider": normalized_provider,
@@ -3552,7 +3555,7 @@ async def get_public_products():
             "price": float(price or 0),
             "category": normalized_category,
             "delivery": delivery,
-            "game_target": catalog_routing.game_target(sku, normalized_provider, normalized_category),
+            "game_target": game_target,
             "description": description or "",
             "image_url": image_url or "",
             "logo_url": logo_url or "",

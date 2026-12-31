@@ -297,3 +297,38 @@ def test_checkout_game_format_validation():
                  ("player", "123 (45)", None, None)]:
         with pytest.raises(HTTPException):
             validate_game_target(*args)
+
+
+def test_sword_missing_desc_only_allows_explicit_pipe_confirmation():
+    from app.services.catalog_routing import game_target
+    name = "Sword of Justice"
+    policy = Policy(rules=[Rule(category="Games", brands=[name])])
+    feed = [row("jade", 2000, brand=name, product_name="Sword Of Justice 300 Jade")]
+    item = plan(feed, policy, NOW)[0][0]
+    assert item["target_options"] == {"target_server": "uidserver"}
+    key = item["key"]
+    for invalid in ("separate", "target_zone", "target_openid"):
+        assert not plan(feed, policy, NOW, decisions={key: {"action": invalid}})[1]
+    chosen, = plan(feed, policy, NOW, decisions={key: {"action": "target_server"}})[1].values()
+    assert game_target(chosen["product"], name, "Games") == "uidserver"
+    assert game_target("lx-auto-1234", name, "Games") == "unverified"
+    for desc in ("UID", "[Server]|[UID]", "UID+Server", "[UID]|[Server]|[Region]", "UID dan Server"):
+        bad = plan([{**feed[0], "desc":desc}], policy, NOW)[0][0]
+        assert bad["status"] == "excluded" and not bad.get("separate")
+
+
+def test_uid_server_is_distinct_from_zone_and_phone_vouchers():
+    from app.services.catalog_routing import validate_game_target
+    from fastapi import HTTPException
+    name = "Sample Game"
+    policy = Policy(rules=[Rule(category="Games", brands=[name])],
+                    channels=[dict(source="Games", brand=name, category="Voucher Game", kind="voucher")])
+    offer = row("demo", 5000, brand=name, product_name="100 Vouchers", desc="Format no tujuan [UID]|[Server]")
+    item = plan([offer], policy, NOW)[0][0]
+    assert item["game_target"] == "uidserver" and item["kind"] == "game" and item["separate"]
+    for desc in ("-", "Kode voucher untuk UID", "UID|Server dan password"):
+        assert not plan([{**offer, "desc": desc}], policy, NOW)[0][0].get("separate")
+    validate_game_target("uidserver", "123|Asia 01", "123", "Asia 01")
+    for uid, server in [("123", ""), ("", "01"), ("123|456", "01"), ("123", "[01]"), ("123", "01|2")]:
+        with pytest.raises(HTTPException):
+            validate_game_target("uidserver", uid+"|"+server, uid, server)
