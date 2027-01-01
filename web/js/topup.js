@@ -1126,7 +1126,7 @@ function accountEmpty(title, description, action = "") {
 function renderMemberActivity(orders, ledger) {
     const labels = new Map(Object.entries({
         PAID:"Lunas", UNPAID:"Belum dibayar", EXPIRED:"Kedaluwarsa", FAILED:"Gagal",
-        SUCCESS:"Berhasil", PROCESSING:"Diproses", PENDING:"Menunggu", REFUNDED:"Dana dikembalikan",
+        SUCCESS:"Berhasil", PROCESSING:"Diproses", PENDING:"Menunggu", REFUNDED:"Dana dikembalikan", REFUND:"Dana dikembalikan",
         CANCELED:"Dibatalkan", CANCELLED:"Dibatalkan", WAITING_BALANCE:"Sedang diproses",
         PENDING_PROVIDER:"Menunggu pemasok", CREDIT:"Saldo masuk", DEBIT:"Saldo keluar"
     }));
@@ -1140,10 +1140,10 @@ function renderMemberActivity(orders, ledger) {
                 </div>
                 <b>${formatCurrency(order.amount || 0)}</b>
                 <div class="member-actions">
-                    <span data-paid="${order.payment_status === "PAID"}">Pembayaran · ${label(order.payment_status)}<br>Top up · ${label(order.topup_status)}</span>
+                    <span data-paid="${order.payment_status === "PAID"}">Pembayaran · ${order.payment_review?"Diperiksa":label(order.payment_status)}<br>Top up · ${label(order.topup_status)}</span>
                     <button class="btn btn-outline-warning" data-care-open="${escapeHtml(order.id)}">Bantuan</button>
                     <button class="btn btn-outline-light" data-track-order-id="${escapeHtml(order.id)}">Lacak</button>
-                    ${order.payment_status === "UNPAID" ? `<button class="btn btn-warning" data-track-order-id="${escapeHtml(order.id)}">Bayar</button>` : ""}
+                    ${!order.payment_review && order.payment_status === "UNPAID" ? `<button class="btn btn-warning" data-track-order-id="${escapeHtml(order.id)}">Bayar</button>` : ""}
                 </div>
             </article>`).join("")
         : accountEmpty("Belum ada pesanan", "Pesanan pertamamu akan muncul di sini.",
@@ -2373,7 +2373,7 @@ function renderNominals(provider) {
         const effectivePrice = Number(p.price || 0);
         const originalPrice = Number(p.original_price || p.price || 0);
         const hasDiscount = originalPrice > effectivePrice;
-        const promoBadge = p.promo_applied?.badge || p.promo_badge || "";
+        const promoBadge = p.promo_applied?.badge || (p.promo_applied?.internal_code?.startsWith("benefit:") ? p.promo_applied.title : p.promo_badge) || "";
         const orderCount = Number(p.order_count || 0);
         return `
             <div class="col-6 col-md-4">
@@ -3094,6 +3094,9 @@ async function validasiSebelumBeli() {
         return;
     }
     const mode = selectedProduct?.game_target;
+    if (mode && (/[\x00-\x1f\x7f]/.test(uid+zid) || getCheckoutQuoteContext().targetId.length>255)) {
+        return Swal.fire("Cek tujuan", "Salin ID dan server tanpa karakter kontrol. Maksimal 255 karakter.", "warning");
+    }
     if (mode === "numeric" && !/^[0-9]+$/.test(uid)) {
         return Swal.fire("Cek ID pemain", "Masukkan ID berupa angka.", "warning");
     }
@@ -3341,7 +3344,19 @@ async function updateStatusRealtime() {
         if (sequence !== statusSequence || currentOrderId !== orderId) return;
         const stage = (data.stage || "pending_payment").toLowerCase();
         
-        if (stage === "success") {
+        if (stage === "payment_review" || stage === "refunded") {
+            const refund = stage === "refunded";
+            if (currentPopupStatus !== stage) {
+                currentPopupStatus = stage;
+                Swal.fire({
+                    title: refund ? "Dana dikembalikan" : "Pembayaran sedang diperiksa",
+                    text: refund ? "Pengembalian tercatat untuk pesanan "+orderId+"." :
+                        "Jangan bayar lagi. Lacak pesanan "+orderId+" atau hubungi LIXAFA Care.",
+                    icon: "info", confirmButtonText:"Tutup"
+                });
+            }
+            clearRememberedOrder(orderId, true);
+        } else if (stage === "success") {
             if (currentPopupStatus !== "success") {
                 Swal.fire({
                     title: trialStore ? 'Simulasi berhasil' : 'Berhasil!',
@@ -3571,7 +3586,9 @@ async function cekStatusPesanan() {
         let badgeColor = "bg-secondary";
         let statusText = data.status;
         
-        if (["CANCELED", "CANCELLED"].includes(data.payment_status)) statusText = "Dibatalkan";
+        if (data.stage === "refunded") statusText = "Dana dikembalikan";
+        else if (data.payment_review) statusText = "Pembayaran sedang diperiksa";
+        else if (["CANCELED", "CANCELLED"].includes(data.payment_status)) statusText = "Dibatalkan";
         else if (statusText === "SUCCESS") { badgeColor = "bg-success"; statusText = "Berhasil"; }
         else if (statusText === "UNPAID") { badgeColor = "bg-danger"; statusText = "Belum dibayar"; }
         else if (statusText === "PAID" || statusText === "PROCESSING") {
@@ -3613,7 +3630,9 @@ async function cekStatusPesanan() {
             ${timelineHtml}
         `;
 
-        if (["CANCELED", "CANCELLED"].includes(data.payment_status)) {
+        if (data.payment_review) {
+            htmlResult += '<p class="text-warning">Jangan bayar lagi. Hubungi LIXAFA Care dengan ID pesanan ini.</p>';
+        } else if (["CANCELED", "CANCELLED"].includes(data.payment_status)) {
             htmlResult += '<p class="text-warning">Pesanan dibatalkan. Jangan bayar tagihan lama. Jika sudah membayar, hubungi admin dengan ID pesanan.</p>';
         } else if (data.can_pay || data.payment_status === "UNPAID") {
             htmlResult += `

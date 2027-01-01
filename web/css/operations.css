@@ -21,3 +21,14 @@
 .lx-tools .lx-calc{display:grid;gap:8px;width:100%;grid-template-columns:minmax(0,1fr) auto;align-items:end}
 .lx-tools .lx-calc small{grid-column:1/-1}
 @media(max-width:480px){.lx-tools .lx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.lx-tools .lx-metric{padding:10px}.lx-tools form.lx-kpis{grid-template-columns:1fr}.lx-tools button{min-height:44px}}
+.lx-tools [hidden]{display:none!important}
+.lx-tools article>div,.lx-tools label,.lx-tools form,.lx-tools .lx-metric{min-width:0;max-width:100%}
+.lx-tools .lx-tier{display:grid;gap:6px;background:linear-gradient(125deg,#383024,#201e1d);border:1px solid #695339;border-radius:14px;padding:16px;margin-top:14px}
+.lx-tools .lx-tier strong{color:#ffdf9a;font-size:1.6rem;line-height:1.2}
+.lx-tools .lx-tier span{font-weight:600}
+.lx-tools button[aria-pressed=true]{background:#42331b}
+.lx-tools :is(button,input,select,summary):focus-visible{outline:2px solid #ffe3a7;outline-offset:3px}
+.lx-tools [data-invite],.lx-tools [data-referral]{margin-top:10px}
+.lx-tools [data-offer] output{align-self:center}
+.lx-tools summary{padding:4px 0}
+@media(max-width:390px){.lx-tools .lx-calc{grid-template-columns:minmax(0,1fr)}.lx-tools article .lx-flow{margin-top:0;width:100%}.lx-tools article .lx-flow button{flex:1 0 auto}}

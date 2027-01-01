@@ -37,7 +37,7 @@ class Model(BaseModel):
 class Program(Model):
     batch: str = Field(pattern=r"^[a-f0-9-]{36}$")
     title: str = Field(min_length=3, max_length=65)
-    audience: Literal["all", "partner"]
+    audience: Literal["all", "partner", "referral"]
     goal: int = Field(ge=1, le=500)
     qualifying: int = Field(ge=1, le=100_000_000)
     amount: int = Field(ge=1, le=1_000_000)
@@ -156,13 +156,19 @@ QUALIFIED = """t.payment_status='PAID' AND t.topup_status='SUCCESS' AND COALESCE
 # advance multiple concurrent campaigns, but each issues once per member.
 PROGRESS = f"""
     SELECT c.id,c.goal,c.audience,c.qualifying,b.quantity,b.amount,b.minimum,b.title,b.expires_at,
-        (SELECT COUNT(*) FROM topup t WHERE {QUALIFIED} AND t.price>=c.qualifying
-            AND t.created_at>=b.created_at AND (c.audience='all' OR t.created_at>=p.activated_at)) AS progress,
+        CASE WHEN c.audience='referral' THEN
+            (SELECT COUNT(*) FROM referrals r WHERE r.inviter=:c AND r.joined_at>=b.created_at
+             AND EXISTS(SELECT 1 FROM topup t WHERE t.customer_id=r.newcomer
+                 AND t.payment_status='PAID' AND t.topup_status='SUCCESS'
+                 AND COALESCE(t.refund_status,'')='' AND t.created_at>=r.joined_at
+                 AND t.price>=c.qualifying AND COALESCE(t.promo_discount_amount,0)=0))
+        ELSE (SELECT COUNT(*) FROM topup t WHERE {QUALIFIED} AND t.price>=c.qualifying
+            AND t.created_at>=b.created_at AND (c.audience='all' OR t.created_at>=p.activated_at)) END AS progress,
         (SELECT COUNT(*) FROM loyalty_claims l WHERE l.campaign_id=c.id) AS taken,
         (SELECT COUNT(*) FROM loyalty_claims l WHERE l.campaign_id=c.id AND l.customer_id=:c) AS claimed
     FROM loyalty_campaigns c JOIN gift_batches b ON b.id=c.batch_id
     LEFT JOIN partner_accounts p ON p.customer_id=:c
-    WHERE b.stopped_at IS NULL AND b.expires_at>CURRENT_TIMESTAMP AND (c.audience='all' OR p.status='active')
+    WHERE b.stopped_at IS NULL AND b.expires_at>CURRENT_TIMESTAMP AND (c.audience IN ('all','referral') OR p.status='active')
 """
 
 
@@ -232,6 +238,8 @@ async def member(customer, page=1):
         result = dict(
             partner=dict(partner) if partner else None, programs=[dict(r) for r in programs.mappings()]
         )
+        from app.services.member_benefits import profile
+        result["profile"] = await profile(db,customer)
         if partner and partner["status"] == "active":
             totals = (
                 (

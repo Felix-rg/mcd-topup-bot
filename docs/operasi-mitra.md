@@ -1,5 +1,7 @@
 # LIXAFA • Panduan operasi dan mitra
 
+Untuk perubahan P3 dan P4, lihat [rekap pengembangan dan panduan uji](lanjutan-p3-p4.md).
+
 ## Memperbarui VPS
 
 Untuk instalasi yang sudah memakai panel admin, katalog otomatis, Finance, hadiah dan LIXAFA Care. Catat commit aktif dan jeda checkout dari panel jika masih terbuka. Cek ruang disk dan pastikan tidak ada operasi pencadangan yang sedang berjalan. Simpan salinan rahasia server di tempat aman. Bila memerlukan notifikasi, isi pengaturan Telegram di bawah sebelum membuat ulang aplikasi.

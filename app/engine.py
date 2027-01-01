@@ -15,7 +15,7 @@ from app.promotions.service import (
     release_expired_reservations,
     release_order_promotions,
 )
-from app.services import catalog_routing
+from app.services import catalog_routing, payment_confirmation
 from app.services.digiflazz_capabilities import (
     DIGIFLAZZ_CAPABILITY_BALANCE_WATCH,
     DIGIFLAZZ_CAPABILITY_TRANSACTION_SEND,
@@ -490,7 +490,8 @@ async def reconcile_payment_engine(only_id=None) -> None:
 
         checked_count += 1
         try:
-            if await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":order_id}):
+            is_dana = bool(await db_query("SELECT 1 FROM finance_quotes WHERE order_id=:id AND gateway='DANA'", {"id":order_id}))
+            if is_dana:
                 tripay_data=await dana_qris.query(str(order_id),payment_reference,int(expected_amount))
                 response={"data":tripay_data}
             elif payment_reference:
@@ -519,7 +520,8 @@ async def reconcile_payment_engine(only_id=None) -> None:
                 )
             )
             if (
-                str(tripay_data.get("merchant_ref") or order_id) != str(order_id)
+                not isinstance(response,dict) or response.get("success") is False
+                or str(tripay_data.get("merchant_ref") or order_id) != str(order_id)
                 or (payment_reference and str(tripay_data.get("reference") or payment_reference) != str(payment_reference))
                 or (status == "PAID" and not (tripay_data.get("reference") or payment_reference))
             ):
@@ -538,105 +540,8 @@ async def reconcile_payment_engine(only_id=None) -> None:
                 )
                 continue
 
-            if status == "PAID":
-                reported_amount = paid_total(tripay_data)
-                if (
-                    _int_value(expected_amount) > 0
-                    and _int_value(reported_amount) != _int_value(expected_amount)
-                ):
-                    logging.warning(
-                        "Tripay payment amount mismatch order=%s expected=%s",
-                        order_id,
-                        _int_value(expected_amount),
-                    )
-                    await db_execute(
-                        """
-                        UPDATE topup
-                        SET payment_last_check_at=CURRENT_TIMESTAMP,
-                            tripay_payload=:tripay_payload,
-                            status_updated_at=CURRENT_TIMESTAMP
-                        WHERE id=:id
-                          AND payment_status IN ('UNPAID', 'CANCELED', 'CANCELLED')
-                        """,
-                        {"id": order_id, "tripay_payload": _json_dumps(response)},
-                    )
-                    continue
-                if str(_payment_status or "").upper() in {"CANCELED", "CANCELLED"}:
-                    updated = await db_execute_rowcount(
-                        """
-                        UPDATE topup
-                        SET payment_reference=COALESCE(NULLIF(:payment_reference, ''), payment_reference),
-                            payment_creation_outcome='SUCCESS',
-                            payment_last_check_at=CURRENT_TIMESTAMP,
-                            tripay_payload=:tripay_payload,
-                            refund_status='PAYMENT_RECEIVED_AFTER_CANCEL',
-                            refund_note=CASE
-                                WHEN COALESCE(refund_note, '')='' THEN
-                                    'Pembayaran diterima setelah pembatalan customer; review refund manual diperlukan'
-                                ELSE refund_note
-                            END,
-                            status_updated_at=CURRENT_TIMESTAMP
-                        WHERE id=:id
-                          AND payment_status IN ('CANCELED', 'CANCELLED')
-                          AND COALESCE(topup_status, '')='FAILED'
-                          AND COALESCE(refund_status, '') != 'PAYMENT_RECEIVED_AFTER_CANCEL'
-                        """,
-                        {
-                            "id": order_id,
-                            "payment_reference": tripay_data.get("reference") or payment_reference,
-                            "tripay_payload": _json_dumps(response),
-                        },
-                    )
-                    if updated:
-                        logging.warning(
-                            "Tripay payment received after cancellation order=%s; fulfillment remains blocked",
-                            order_id,
-                        )
-                    continue
-                updated = await db_execute_rowcount(
-                    """
-                    UPDATE topup
-                    SET payment_status='PAID',
-                        topup_status=CASE
-                            WHEN COALESCE(topup_status, '') IN ('', 'PENDING_PAYMENT') THEN 'PROCESSING'
-                            ELSE topup_status
-                        END,
-                        payment_reference=COALESCE(NULLIF(:payment_reference, ''), payment_reference),
-                        payment_creation_outcome='SUCCESS',
-                        payment_last_check_at=CURRENT_TIMESTAMP,
-                        tripay_payload=:tripay_payload,
-                        status_updated_at=CURRENT_TIMESTAMP
-                    WHERE id=:id AND payment_status='UNPAID'
-                    """,
-                    {
-                        "id": order_id,
-                        "payment_reference": tripay_data.get("reference") or payment_reference,
-                        "tripay_payload": _json_dumps(response),
-                    },
-                )
-                if updated:
-                    await finalize_order_promotions(str(order_id))
-                    phone_rows = await db_query("SELECT phone FROM topup WHERE id=:id", {"id": order_id})
-                    if phone_rows and phone_rows[0][0]:
-                        await db_execute(
-                            """
-                            INSERT INTO notification_outbox (
-                                channel, recipient, subject, body, status,
-                                reference_type, reference_id, event_key
-                            )
-                            VALUES ('WHATSAPP', :recipient, 'Pembayaran diterima', :body, 'QUEUED', 'topup', :reference_id, :event_key)
-                            ON CONFLICT(event_key) DO NOTHING
-                            """,
-                            {
-                                "recipient": phone_rows[0][0],
-                                "body": f"Pembayaran order {order_id} diterima. Topup sedang diproses.",
-                                "reference_id": order_id,
-                                "event_key": f"WHATSAPP:topup:{order_id}:Pembayaran diterima",
-                            },
-                        )
-                print(f"OK Order {order_id} PAID dari rekonsiliasi pembayaran.")
-            elif status in {"EXPIRED", "FAILED", "REFUND"}:
-                if str(_payment_status).upper() in {"CANCELED", "CANCELLED"}:
+            if status in {"PAID", "EXPIRED", "FAILED", "REFUND"}:
+                if status != "PAID" and str(_payment_status).upper() in {"CANCELED", "CANCELLED"}:
                     if (payment_reference and tripay_data.get("reference") == payment_reference
                             and str(tripay_data.get("merchant_ref")) == str(order_id)
                             and response.get("success") is not False):
@@ -646,34 +551,13 @@ async def reconcile_payment_engine(only_id=None) -> None:
                               AND COALESCE(refund_status,'') IN ('','NONE')
                         """, {"id":order_id, "ref":payment_reference})
                     continue
-                updated = await db_execute_rowcount(
-                    """
-                    UPDATE topup
-                    SET payment_status=:payment_status,
-                        topup_status=CASE
-                            WHEN :payment_status IN ('EXPIRED', 'FAILED') THEN 'FAILED'
-                            ELSE topup_status
-                        END,
-                        payment_reference=COALESCE(NULLIF(:payment_reference, ''), payment_reference),
-                        payment_creation_outcome='SUCCESS',
-                        payment_last_check_at=CURRENT_TIMESTAMP,
-                        tripay_payload=:tripay_payload,
-                        status_updated_at=CURRENT_TIMESTAMP
-                    WHERE id=:id AND payment_status='UNPAID'
-                    """,
-                    {
-                        "id": order_id,
-                        "payment_status": status,
-                        "payment_reference": tripay_data.get("reference") or payment_reference,
-                        "tripay_payload": _json_dumps(response),
-                    },
-                )
-                if updated:
-                    await release_order_promotions(
-                        str(order_id),
-                        include_redeemed=status == "REFUND",
-                    )
-                    print(f"INFO Order {order_id} status pembayaran Tripay: {status}.")
+                evidence = dict(tripay_data)
+                evidence["reference"] = evidence.get("reference") or payment_reference
+                result = await payment_confirmation.apply(str(order_id), status, evidence, dana=is_dana)
+                if not result.accepted:
+                    logging.warning("Pembayaran perlu ditinjau order=%s kode=%s", order_id, result.code)
+                    await db_execute("UPDATE topup SET payment_last_check_at=CURRENT_TIMESTAMP WHERE id=:id",
+                                     {"id": order_id})
             else:
                 await db_execute(
                     """
@@ -745,6 +629,8 @@ async def reconcile_wallet_deposit_engine() -> None:
                     ),
                     {},
                 )
+            if not isinstance(response,dict) or response.get("success") is False:
+                continue
             if not tripay_data:
                 tripay_data = {"reference": reference, "merchant_ref": merchant_ref, "raw": response}
             tripay_data.setdefault("reference", reference)

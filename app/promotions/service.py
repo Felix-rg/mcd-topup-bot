@@ -410,22 +410,20 @@ async def _load_redemptions(connection: AsyncConnection, promo_ids: Sequence[int
         return []
     statement = text(
         """
-        SELECT *
-        FROM promotion_redemptions
-        WHERE promo_id IN :promo_ids
-          AND UPPER(status) IN ('RESERVED', 'REDEEMED')
+        SELECT r.promo_id, r.order_id, r.customer_id, r.customer_hash, r.target_hash,
+               r.discount_amount, r.reserved_at, r.redeemed_at
+        FROM promotion_redemptions r
+        WHERE r.promo_id IN :promo_ids
+          AND (UPPER(r.status)='REDEEMED' OR (UPPER(r.status)='RESERVED' AND
+              (r.expires_at IS NULL OR r.expires_at>:now OR EXISTS (
+                  SELECT 1 FROM topup t WHERE t.id=r.order_id AND t.payment_status IN ('UNPAID','PAID')
+              ))))
         """
     ).bindparams(bindparam("promo_ids", expanding=True))
-    result = await connection.execute(statement, {"promo_ids": list(promo_ids)})
-    now = datetime.now(timezone.utc)
-    rows: list[dict[str, Any]] = []
-    for raw in result.mappings().all():
-        row = _mapping(raw)
-        expires_at = parse_datetime(row.get("expires_at"), "UTC")
-        if str(row.get("status") or "").upper() == "RESERVED" and expires_at and expires_at <= now:
-            continue
-        rows.append(row)
-    return rows
+    result = await connection.execute(statement, {
+        "promo_ids": list(promo_ids), "now": datetime.now(timezone.utc).replace(tzinfo=None)
+    })
+    return [_mapping(row) for row in result.mappings()]
 
 
 async def _load_legacy_usage(connection: AsyncConnection, promotions: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -516,6 +514,8 @@ def _attach_usage(
 
 
 async def _release_expired_with_connection(connection: AsyncConnection, *, now: Optional[datetime] = None) -> int:
+    # An order may already have been paid even if its signed confirmation is delayed.
+    # Keep its quota until payment is resolved by callback, reconciliation or cancellation.
     moment = (now or datetime.now(timezone.utc)).replace(tzinfo=None)
     result = await connection.execute(
         text(
@@ -525,6 +525,10 @@ async def _release_expired_with_connection(connection: AsyncConnection, *, now: 
             WHERE UPPER(status)='RESERVED'
               AND expires_at IS NOT NULL
               AND expires_at<=:now
+              AND NOT EXISTS (
+                SELECT 1 FROM topup t WHERE t.id=promotion_redemptions.order_id
+                  AND t.payment_status IN ('UNPAID','PAID')
+              )
             """
         ),
         {"now": moment},
@@ -542,6 +546,8 @@ async def _promotions_for_context(
         await _release_expired_with_connection(connection, now=context.now)
     promotions = await _active_promotion_rows(connection, lock=lock, context=context)
     await _attach_targets(connection, promotions)
+    from app.services.member_benefits import eligible
+    promotions = await eligible(connection, promotions, context, lock)
     promo_ids = [int(promo["id"]) for promo in promotions]
     redemptions = await _load_redemptions(connection, promo_ids)
     redemptions.extend(await _load_legacy_usage(connection, promotions))

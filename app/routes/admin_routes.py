@@ -18,7 +18,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy import bindparam, text
 
-from app.services import provider_media, rewards, visitors, operations, growth
+from app.services import provider_media, rewards, visitors, operations, growth, member_benefits
 from app.services.information import PAGES, read_information
 from app.services.store_footer import support_channels, telegram_username, whatsapp_number
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
@@ -2977,7 +2977,41 @@ async def check_issue(order_id: str, admin: Dict[str, Any] = Depends(_ops_owner)
 
 @router.get("/api/growth")
 async def growth_admin(page: int = Query(default=1,ge=1,le=100000), _: Dict[str, Any] = Depends(_reward_owner)):
-    return await growth.admin(page)
+    data = await growth.admin(page)
+    data["offers"] = await member_benefits.offers()
+    return data
+
+
+@router.get("/api/operations/analytics")
+async def business_report(_: Dict[str, Any] = Depends(_ops_owner)):
+    return await operations.analytics()
+
+
+@router.post("/api/growth/offers")
+async def create_offer(payload: member_benefits.Offer, admin: Dict[str, Any] = Depends(_reward_owner)):
+    await _confirm_campaign_owner(payload,admin)
+    async with db_transaction() as db:
+        promo = await member_benefits.launch(db,payload,admin["username"])
+        await _write_audit_log(admin,action="offer.create",entity_type="promo",entity_id=promo,
+                               after=payload.model_dump(exclude={"password"}),connection=db)
+    return {"ok":True, "id":promo}
+
+
+@router.post("/api/growth/offers/{promo_id}/stop")
+async def stop_offer(promo_id: int, admin: Dict[str, Any] = Depends(_reward_owner)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409,"Keluar dari mode uji.")
+    async with db_transaction() as db:
+        stopped = await db.scalar(text("""
+            UPDATE promos SET active=0, updated_at=CURRENT_TIMESTAMP WHERE id=:id AND active=1
+            AND EXISTS(SELECT 1 FROM member_offers WHERE promo_id=:id) RETURNING id
+        """),dict(id=promo_id))
+        if not stopped:
+            raise HTTPException(409,"Program tidak aktif.")
+        await _write_audit_log(admin,action="offer.stop",entity_type="promo",entity_id=promo_id,
+                               after={"active":False},connection=db)
+    return {"ok":True}
 
 
 @router.post("/api/growth/partner/{customer_id}")
@@ -2992,8 +3026,7 @@ async def partner_review(customer_id: int, payload: growth.Decision, admin: Dict
     return {"ok":True}
 
 
-@router.post("/api/growth/program")
-async def create_program(payload: growth.Program, admin: Dict[str, Any] = Depends(_reward_owner)):
+async def _confirm_campaign_owner(payload,admin):
     from app.core import connections
     if connections.state.get("trial"):
         raise HTTPException(409,"Keluar dari mode uji.")
@@ -3001,6 +3034,11 @@ async def create_program(payload: growth.Program, admin: Dict[str, Any] = Depend
                          {"name": admin["username"]})
     if not row or not await asyncio.to_thread(verify_password, payload.password.get_secret_value(), row[0][0]):
         raise HTTPException(409,"Periksa kata sandi owner.")
+
+
+@router.post("/api/growth/program")
+async def create_program(payload: growth.Program, admin: Dict[str, Any] = Depends(_reward_owner)):
+    await _confirm_campaign_owner(payload,admin)
     return await growth.launch(payload,admin["username"])
 
 
@@ -4797,6 +4835,7 @@ async def get_promos(_: Dict[str, Any] = Depends(_require_permission("promos:man
                eligibility_rules
         FROM promos
         WHERE archived_at IS NULL AND COALESCE(internal_code,'') NOT LIKE 'gift:%'
+          AND COALESCE(internal_code,'') NOT LIKE 'benefit:%'
         ORDER BY COALESCE(priority, 0) DESC, created_at DESC
         """
     )

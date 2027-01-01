@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from app.core.database import get_engine
 from app.database import db_execute, db_query, init_db
 from app.services.tripay_service import paid_total, parse_tripay_fee
+from app.services.payment_confirmation import fees_match
 
 
 def _json_dumps(value: Any) -> str:
@@ -231,7 +232,10 @@ async def credit_wallet_deposit_if_new(customer_id: int, transaction: Dict[str, 
                 WHERE customer_id=:customer_id AND merchant_ref=:merchant_ref
                   AND (reference IS NULL OR reference=:reference) AND status='PENDING'
             """), params)).one_or_none()
-            if not row or paid_total(transaction) != _money_value(row[1]) + _money_value(row[2]):
+            if not row:
+                return False
+            gross = _money_value(row[1]) + _money_value(row[2])
+            if paid_total(transaction) != gross or not fees_match(transaction, gross, _money_value(row[2])):
                 return False
             amount = _money_value(row[1])
             if amount <= 0:

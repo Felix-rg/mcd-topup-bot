@@ -1415,3 +1415,8 @@ def test_rewards_and_operations_on_postgres(disposable_databases):
                DIGIFLAZZ_BALANCE_WATCH_ENABLED="true", PYTHONPATH=str(ROOT))
     subprocess.run([sys.executable, str(ROOT / "tests" / "test_rewards_funds.py")],
                    cwd=ROOT, env=env, check=True, timeout=70)
+
+
+def test_member_benefits_on_postgres(disposable_databases):
+    from test_member_benefits import run_isolated
+    run_isolated(disposable_databases.create("benefits").url.render_as_string(hide_password=False))

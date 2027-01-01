@@ -328,6 +328,7 @@ async def capture(
     quoted,
     prepaid,
     gateway="Tripay",
+    *, protected_offer=False,
 ):
     rev, p, overhead, _ = await current(conn, lock=bool(discount))
     rule = p.resolve(sku, category)
@@ -335,7 +336,7 @@ async def capture(
     rate = p.channel_rate(gateway, method)
     fee = 0 if internal else (quoted if quoted is not None else rate.fee(price) if rate else 0)
     gain = price - cost - fee - overhead - rule.reserve
-    if p.guard:
+    if p.guard or protected_offer:
         # A zero planning assumption must not turn a missing checkout quote into a free payment.
         if not internal and quoted is None and not (rate and (rate.flat or rate.bps)):
             raise HTTPException(409, "Biaya merchant belum tersedia")
@@ -561,7 +562,7 @@ def _aggregate(
     ledger = []
     for row in orders:
         price = int(row.price or 0)
-        refunded = row.payment_status == "REFUNDED" or row.refund_status == "REFUNDED"
+        refunded = row.payment_status in ("REFUND", "REFUNDED") or row.refund_status == "REFUNDED"
         paid = row.payment_status == "PAID" and not refunded
         delivered = row.topup_status == "SUCCESS"
         success = paid and delivered

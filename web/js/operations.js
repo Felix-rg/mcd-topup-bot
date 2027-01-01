@@ -4,10 +4,31 @@
     const status={active:"Aktif",pending:"Menunggu",disabled:"Nonaktif"};
     const post=(path,body)=>api(path,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
     const when=v=>v?new Date(v.replace(" ","T").replace(/Z?$/,"Z")).toLocaleDateString("id-ID",{timeZone:"Asia/Jakarta",day:"numeric",month:"short",year:"numeric"}):"";
+    const report=document.getElementById("business-report");
+    if(report)report.ontoggle=async()=>{
+        if(!report.open||report.hidden||currentAdmin?.role!=="owner")return;
+        const out=report.querySelector("div");
+        out.textContent="Menghitung laporan…";
+        try{
+            const v=await api("/admin/api/operations/analytics");
+            if(report.hidden||!report.open)return;
+            const metrics=[["Omzet",formatCurrency(v.revenue)],["Estimasi margin",v.margin===null?"Belum lengkap":formatCurrency(v.margin)],
+                ["Member membeli",v.buyers],["Beli lebih dari sekali",v.repeat_buyers],
+                ["Kembali dari periode lalu",v.retained+" / "+v.previous_buyers],
+                ["Retensi",v.retention===null?"Belum ada pembanding":v.retention.toLocaleString("id-ID")+"%"]];
+            out.innerHTML='<div class="lx-kpis">'+metrics.map(([k,n])=>'<div class="lx-metric">'+k+'<b>'+esc(n)+'</b></div>').join("")+'</div>'+
+                '<p>'+esc(v.day)+' – '+esc(v.through)+' WIB · '+v.success+' sukses · '+v.refunds+' refund</p>'+
+                '<small>Margin pesanan sukses setelah modal dan biaya merchant, sebelum biaya operasional. Retensi menghitung member yang membeli lagi dari 30 hari sebelumnya. Pesanan gratis tidak dihitung sebagai pembeli.</small>';
+        }catch(err){out.textContent="Laporan gagal dimuat. Tutup dan buka lagi untuk mencoba.";}
+    };
     let timer,refresh=0;
     window.loadOperations=async function(){
         clearTimeout(timer);
         const root=document.getElementById("ops-panel"), rev=++refresh;
+        if(report){
+            report.hidden=currentAdmin?.role!=="owner";
+            if(report.hidden){report.open=false;report.querySelector("div").textContent="";}
+        }
         if(!root || currentAdmin?.role!=="owner"){if(root)root.hidden=true;return;}
         root.hidden=false;
         const content=root.querySelector("div"),title=root.querySelector("summary");
@@ -53,12 +74,48 @@
         }
     };
 
+    function setupOffer(form){
+        const f=form.elements;
+        form.dataset.key ||= crypto.randomUUID();
+        form.oninput=()=>{
+            const kind=f.kind.value;
+            form.querySelector("[data-tier]").hidden=kind!=="tier";
+            form.querySelector("[data-volume]").hidden=kind!=="volume";
+            f.volume.disabled=kind!=="volume";
+            f.volume.required=kind==="volume";
+            f.minutes.max=kind==="flash"?1440:129600;
+            const total=Number(f.amount.value)*Number(f.quantity.value);
+            form.querySelector("output").textContent="Maksimal subsidi "+formatCurrency(total);
+            f.budget.setCustomValidity(Number(f.budget.value)<total?"Anggaran harus mencakup seluruh kuota.":"");
+        };
+        form.oninput();
+        form.onsubmit=async e=>{
+            e.preventDefault();
+            if(form.inert)return;
+            form.inert=true;
+            const kind=f.kind.value;
+            const body={kind,batch:form.dataset.key,sku:f.sku.value.trim(),
+                threshold:kind==="tier"?Number(f.level.value):kind==="volume"?Number(f.volume.value):0};
+            for(const key of ["amount","quantity","budget","minutes"])body[key]=Number(f[key].value);
+            try{
+                const note=f.kind.selectedOptions[0].text+" · "+body.sku+" · "+body.minutes+" menit · "+body.quantity+" × "+formatCurrency(body.amount);
+                const answer=await officeForm("Aktifkan harga khusus",[["password","Kata sandi owner","password"]],"Aktifkan",note);
+                if(!answer)return;
+                await post("/admin/api/growth/offers",{...body,password:answer.password});
+                form.reset();form.dataset.key=crypto.randomUUID();form.closest("details").open=false;
+                await loadGrowth();
+            }catch(err){showError(err,"Harga khusus gagal disimpan.");}
+            finally{form.inert=false;}
+        };
+    }
+
     window.loadGrowth=async function(page=1){
         const root=document.getElementById("growth-panel");
         if(!root)return;
         root.hidden=currentAdmin?.role!=="owner";
         if(root.hidden)return;
         const list=root.querySelector("[data-results]"), form=root.querySelector("form");
+        setupOffer(root.querySelector("[data-offer]"));
         form.dataset.key ||= crypto.randomUUID();
         form.oninput=()=>{
             const total=Number(form.elements.amount.value)*Number(form.elements.quantity.value);
@@ -84,9 +141,13 @@
         };
         try{
             const data=await api("/admin/api/growth?page="+page);
-            list.innerHTML=`<h6>Program loyalitas</h6>${data.programs.map((r,i)=>`<article>
-                <div><b>${esc(r.title)}</b> · ${r.audience==="partner"?"Mitra":"Semua member"}
-                <small>${r.goal} transaksi mulai ${formatCurrency(r.qualifying)} · Potongan ${formatCurrency(r.amount)} dengan min. ${formatCurrency(r.minimum)}</small>
+            list.innerHTML=`<h6>Harga khusus</h6>${(data.offers||[]).map((o,i)=>`<article>
+                <div><b>${esc(o.title)}</b> · ${esc(o.sku)}<small>Potongan ${formatCurrency(o.amount)} · ${o.used}/${o.quantity} terpakai atau dipesan</small>
+                <small>${o.running?"Sampai "+new Date(o.ends_at.replace(" ","T").replace(/Z?$/,"Z")).toLocaleString("id-ID",{timeZone:"Asia/Jakarta"})+" WIB":"Selesai"}</small></div>
+                ${o.running?`<button data-stop-offer="${i}">Hentikan</button>`:""}</article>`).join("")||"<small>Belum ada harga khusus.</small>"}
+                <h6>Program loyalitas</h6>${data.programs.map((r,i)=>`<article>
+                <div><b>${esc(r.title)}</b> · ${r.audience==="partner"?"Mitra":r.audience==="referral"?"Undang teman":"Semua member"}
+                <small>${r.goal} ${r.audience==="referral"?"teman belanja":"transaksi"} mulai ${formatCurrency(r.qualifying)} · Potongan ${formatCurrency(r.amount)} dengan min. ${formatCurrency(r.minimum)}</small>
                 <small>${r.claimed}/${r.quantity} diklaim · ${r.stopped_at?"Dihentikan":"Sampai "+when(r.expires_at)}</small></div>
                 ${!r.stopped_at&&Date.parse(r.expires_at.replace(" ","T").replace(/Z?$/,"Z"))>Date.now()?`<button data-stop="${i}">Hentikan</button>`:""}</article>`).join("")||"<small>Belum ada program.</small>"}
                 <h6>Reseller · Halaman ${page}</h6>${data.partners.map((r,i)=>`<article>
@@ -99,7 +160,10 @@
                 const d=b.dataset;
                 if(d.page)return loadGrowth(page+Number(d.page));
                 try{
-                    if("stop" in d){
+                    if("stopOffer" in d){
+                        if(!await officeConfirm("Hentikan harga khusus untuk pesanan baru?"))return;
+                        await post("/admin/api/growth/offers/"+data.offers[d.stopOffer].id+"/stop",{});
+                    }else if("stop" in d){
                         if(!await officeConfirm("Tutup klaim baru? Voucher yang sudah diklaim tetap berlaku sampai kedaluwarsa."))return;
                         await post("/admin/api/rewards/"+encodeURIComponent(data.programs[d.stop].id)+"/stop",{});
                     }else{

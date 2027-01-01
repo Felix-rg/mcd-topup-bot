@@ -41,8 +41,10 @@ def game_target(sku, provider, category):
 def validate_game_target(mode, target, user_id, zone_id):
     if not mode:
         return
-    if mode == "unverified":
+    if mode not in {"zone","serverjoin","uidserver","numeric","riot","openid","player"}:
         raise HTTPException(409, "Format tujuan sedang diperbarui. Muat ulang katalog.")
+    if not target or len(target)>255 or re.search(r"[\x00-\x1f\x7f]", target):
+        raise HTTPException(400, "Salin ID tujuan tanpa karakter kontrol.")
     if mode == "uidserver":
         if not (re.fullmatch(r"[A-Za-z0-9_-]+", user_id or "")
                 and re.fullmatch(r"[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*", zone_id or "")

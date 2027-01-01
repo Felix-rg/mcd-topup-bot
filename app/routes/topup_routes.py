@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from app.services import cover_art, supplier_funds, rewards, growth
+from app.services import cover_art, supplier_funds, rewards, growth, payment_confirmation, member_benefits
 from app.services.store_footer import store_footer, support_channels, support_buttons
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -324,7 +324,7 @@ async def _invoice_expired_time() -> int:
     return int((datetime.now(timezone.utc) + timedelta(minutes=minutes)).timestamp())
 
 
-def _checked_invoice_outcome(response: Any, order_id: str, total: int) -> str:
+def _checked_invoice_outcome(response: Any, order_id: str, total: int, customer_fee=None) -> str:
     # Invoice line items exclude channel fees. Only show an invoice when the
     # gross amount returned by the gateway matches the customer's confirmation.
     outcome = classify_tripay_invoice_response(response)
@@ -336,6 +336,7 @@ def _checked_invoice_outcome(response: Any, order_id: str, total: int) -> str:
     raw = response.get("raw") or response
     if (not isinstance(raw, dict) or str(raw.get("merchant_ref", order_id)) != order_id
             or (("amount" in raw or "total_amount" in raw or settings.is_production) and paid_total(raw) != total)
+            or (response.get("_gateway") != "DANA" and not payment_confirmation.fees_match(raw, total, customer_fee))
             or (settings.is_production and (not raw.get("reference") or not raw.get("merchant_ref")))):
         logger.error("Rincian invoice tidak sesuai order=%s", order_id)
         return TRIPAY_INVOICE_OUTCOME_SENT_UNKNOWN
@@ -374,7 +375,8 @@ async def _update_order_payment_metadata(order_id: str, tripay_res: Dict[str, An
             payment_expired_at=:payment_expired_at,
             tripay_payload=:tripay_payload,
             status_updated_at=CURRENT_TIMESTAMP
-        WHERE id=:id
+        WHERE id=:id AND payment_status='UNPAID'
+          AND (NULLIF(payment_reference,'') IS NULL OR payment_reference=:payment_reference)
         """,
         {"id": order_id, "invoice_url": invoice_url, **metadata},
     )
@@ -998,6 +1000,7 @@ async def _get_active_price_promos(
                END AS discount_spent
         FROM promos
         WHERE active=1 AND COALESCE(internal_code,'') NOT LIKE 'gift:%'
+          AND COALESCE(internal_code,'') NOT LIKE 'benefit:%'
         ORDER BY COALESCE(priority, 0) DESC, created_at DESC
         """
     )
@@ -1721,6 +1724,21 @@ async def member_programs(page: int = Query(1,ge=1,le=100000),customer: int = De
     return await growth.member(customer,page)
 
 
+@router.post("/api/customer/invite")
+async def invite_friend(customer: int = Depends(_member_id)):
+    return await member_benefits.invite_code(customer)
+
+
+@router.post("/api/customer/referral")
+async def attach_referral(payload: member_benefits.Invitation, customer: int = Depends(_member_id)):
+    return await member_benefits.join(customer,payload.code)
+
+
+@router.post("/api/customer/destinations/{order_id}")
+async def pin_destination(order_id: str, payload: member_benefits.Favorite, customer: int = Depends(_member_id)):
+    return await member_benefits.pin(customer,order_id,payload.pinned)
+
+
 @router.post("/api/customer/programs/{campaign}/claim")
 async def claim_program(campaign: str,customer: int = Depends(_member_id)):
     return await growth.claim(customer,campaign)
@@ -1995,7 +2013,7 @@ async def customer_wallet_open_payment(
                 type(exc).__name__,
             )
 
-        invoice_outcome = _checked_invoice_outcome(tripay_res, merchant_ref, total)
+        invoice_outcome = _checked_invoice_outcome(tripay_res, merchant_ref, total, fee)
         if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
             if invoice_outcome in {
                 TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -2231,7 +2249,10 @@ async def customer_orders(customer: Dict[str, Any] = Depends(_require_customer))
             t.created_at,
             COALESCE(p.name, t.nominal) AS product_name,
             COALESCE(p.provider, '') AS provider,
-            t.status_updated_at
+            t.status_updated_at,
+            CASE WHEN t.refund_status='PAYMENT_RECEIVED_AFTER_CANCEL'
+                OR EXISTS(SELECT 1 FROM ops_payment_reviews r WHERE r.order_id=t.id)
+                THEN 1 ELSE 0 END AS reviewing
         FROM topup t
         LEFT JOIN products p ON p.sku=t.nominal
         WHERE t.customer_id=:customer_id
@@ -2253,7 +2274,8 @@ async def customer_orders(customer: Dict[str, Any] = Depends(_require_customer))
                 "topup_status": row[7] or "",
                 "sn": (row[8] or "") if row[6] == "PAID" and row[7] == "SUCCESS" else "",
                 "note": row[9] or "",
-                "invoice_url": row[10] or "",
+                "invoice_url": row[10] if not row[15] and row[6]=="UNPAID" and row[10] else "",
+                "payment_review": bool(row[15]),
                 "created_at": _format_public_datetime(row[11]),
                 "product_name": row[12] or row[3] or "",
                 "provider": row[13] or "",
@@ -2598,7 +2620,7 @@ async def postpaid_inquiry_order(payload: PostpaidInquiryRequest, request: Reque
             type(exc).__name__,
         )
 
-    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar)
+    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar, fee)
     if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
         if invoice_outcome in {
             TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -2687,10 +2709,8 @@ async def topup(data: TopupRequest, request: Request) -> Any:
     sku = str(product.get("sku") or normalize_sku(sku))
     if catalog_routing.legacy_aov_voucher(sku, product["provider"], product["name"]):
         raise HTTPException(409, "Tujuan produk sedang diperbarui. Muat ulang katalog.")
-    catalog_routing.validate_game_target(
-        catalog_routing.game_target(sku, product["provider"], product["category"]),
-        target_id, data.user_id, data.zone_id,
-    )
+    mode = catalog_routing.game_target(sku, product["provider"], product["category"])
+    catalog_routing.validate_game_target(mode, target_id, data.user_id, data.zone_id)
     kind = catalog_routing.delivery_kind(sku)
     if kind == "pln" and not re.fullmatch(r"[0-9]{11,12}", target_id):
         raise HTTPException(400, "Periksa nomor meter atau ID pelanggan PLN (11–12 digit).")
@@ -2778,9 +2798,15 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             },
         )
         await catalog_routing.lock_quote(connection, order_id, sku, product_cost, original_price_val)
+        if customer and (mode or kind or product["category"] in ("Data", "Pulsa")):
+            split_at = len(data.user_id) if mode in ("zone","serverjoin","uidserver") else 0
+            await connection.execute(text("""
+                INSERT INTO member_destinations(order_id,mode,split_at) VALUES(:id,:mode,:split)
+            """),dict(id=order_id,mode=mode or kind or product["category"],split=split_at))
         await finance.capture(connection, order_id, sku, product.get("category") or "", product_cost,
                               confirmed_quote.final_price, confirmed_quote.discount_amount,
-                              payment_method, merchant_fee, True, "DANA" if fee_source=="dana" else "Tripay")
+                              payment_method, merchant_fee, True, "DANA" if fee_source=="dana" else "Tripay",
+                              protected_offer=any(p.internal_code.startswith("benefit:") for p in confirmed_quote.applied))
         if wallet_payment and customer:
             await wallet_add_entry(
                 customer_id=int(customer["id"]),
@@ -2885,7 +2911,7 @@ async def topup(data: TopupRequest, request: Request) -> Any:
             type(exc).__name__,
         )
 
-    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar)
+    invoice_outcome = _checked_invoice_outcome(tripay_res, order_id, total_bayar, admin_fee)
     if invoice_outcome != TRIPAY_INVOICE_OUTCOME_SUCCESS:
         if invoice_outcome in {
             TRIPAY_INVOICE_OUTCOME_DEFINITIVE_FAILURE,
@@ -2963,7 +2989,8 @@ async def cek_status_pesanan(identifier: str, request: Request):
             t.payment_expired_at,
             t.tripay_payload,
             t.customer_id,
-            COALESCE(t.payment_creation_outcome, '') AS payment_creation_outcome
+            COALESCE(t.payment_creation_outcome, '') AS payment_creation_outcome,
+            t.refund_status, EXISTS(SELECT 1 FROM ops_payment_reviews r WHERE r.order_id=t.id) AS reviewing
         FROM topup t
         LEFT JOIN products p ON p.sku=t.nominal
         WHERE t.id = :identifier
@@ -2981,7 +3008,14 @@ async def cek_status_pesanan(identifier: str, request: Request):
     raw_status = (row[1] or "").upper()
     payment_status = (row[6] or "").upper()
 
-    if raw_status == "SUCCESS":
+    reviewing = bool(row[31]) or row[30] == "PAYMENT_RECEIVED_AFTER_CANCEL"
+    refunded = payment_status in ("REFUND", "REFUNDED") or row[30] == "REFUNDED"
+    payable = not reviewing and not refunded and payment_status == "UNPAID"
+    if refunded:
+        stage = "refunded"
+    elif reviewing:
+        stage = "payment_review"
+    elif raw_status == "SUCCESS":
         stage = "success"
     elif raw_status == "FAILED":
         stage = "failed"
@@ -3023,11 +3057,20 @@ async def cek_status_pesanan(identifier: str, request: Request):
         },
     ]
 
+    if reviewing or refunded:
+        timeline = [timeline[0], {
+            "key": stage,
+            "label": "Dana dikembalikan" if refunded else "Pembayaran sedang diperiksa",
+            "description": "Pengembalian tercatat." if refunded else "Jangan bayar lagi. Simpan ID pesanan untuk bantuan.",
+            "done": refunded, "active": not refunded,
+        }]
+
     return {
+        "payment_review": reviewing,
         "id": row[0],
         "status": row[1],
         "stage": stage,
-        "invoice_url": row[2],
+        "invoice_url": row[2] if payable else "",
         "target_id": row[3],
         "nominal_name": row[4],
         "phone": row[5],
@@ -3048,14 +3091,14 @@ async def cek_status_pesanan(identifier: str, request: Request):
         "nickname": row[19] or "",
         "order_type": row[20] or "PREPAID",
         "payment_name": row[21] or "",
-        "pay_code": row[22] or "",
-        "pay_url": row[23] or "",
-        "qr_url": row[24] or "",
-        "qr_string": row[25] or "",
+        "pay_code": (row[22] or "") if payable else "",
+        "pay_url": (row[23] or "") if payable else "",
+        "qr_url": (row[24] or "") if payable else "",
+        "qr_string": (row[25] or "") if payable else "",
         "payment_expired_at": _format_public_datetime(row[26]),
         "timeline": timeline,
-        "payment_instructions": _payment_instructions_from_payload(row[27]),
-        "can_pay": payment_status == "UNPAID" and bool(row[2] or row[22] or row[24] or row[25]),
+        "payment_instructions": _payment_instructions_from_payload(row[27]) if payable else [],
+        "can_pay": payable and bool(row[2] or row[22] or row[24] or row[25]),
         "payment_creation_pending": str(row[29] or "").upper() == "SENT_UNKNOWN",
     }
 
@@ -3875,7 +3918,8 @@ async def tripay_callback(request: Request):
         _, stored_ref, deposit, fee = wallet_deposit_rows[0]
         if stored_ref and stored_ref != data["reference"]:
             return {"success": False, "message": "Referensi deposit tidak cocok"}
-        if status == "PAID" and paid_total(data) != _int_value(deposit) + _int_value(fee):
+        if status == "PAID" and (paid_total(data) != _int_value(deposit) + _int_value(fee)
+                                 or not payment_confirmation.fees_match(data, _int_value(deposit) + _int_value(fee), _int_value(fee))):
             return {"success": False, "message": "Nominal deposit tidak cocok"}
         if status == "PAID":
             credited = await _credit_wallet_deposit_if_new(int(wallet_deposit_rows[0][0]), data)
@@ -3916,164 +3960,13 @@ async def tripay_callback(request: Request):
             )
             return {"success": True}
 
-    status = str(status or "").strip().upper()
-    callback_message = "Callback Tripay diproses"
-    if status == "PAID":
-        order = await db_query(
-            """
-            SELECT payment_status, topup_status, COALESCE(amount, 0),
-                   COALESCE(payment_reference, ''), COALESCE(refund_status, '')
-            FROM topup
-            WHERE id=:id
-            """,
-            {"id": merchant_ref},
-        )
-
-        if order:
-            current_status = str(order[0][0] or "").upper()
-            current_topup_status = str(order[0][1] or "").upper()
-            callback_reference = str(data.get("reference") or "").strip()
-            callback_amount = paid_total(data)
-            expected_amount = _int_value(order[0][2])
-            stored_reference = str(order[0][3] or "").strip()
-            current_refund_status = str(order[0][4] or "").upper()
-            if expected_amount > 0 and callback_amount != expected_amount:
-                callback_message = "Callback PAID ditolak karena amount tidak cocok"
-                await _log_webhook_event(
-                    provider="tripay",
-                    event_type="PAID",
-                    reference_id=merchant_ref,
-                    signature_valid=True,
-                    payload=data,
-                    response_status="AMOUNT_MISMATCH",
-                    message=callback_message,
-                )
-                return {"success": False, "message": callback_message}
-            if not callback_reference or (stored_reference and stored_reference != callback_reference):
-                callback_message = "Callback PAID ditolak karena reference tidak cocok"
-                await _log_webhook_event(
-                    provider="tripay",
-                    event_type="PAID",
-                    reference_id=merchant_ref,
-                    signature_valid=True,
-                    payload=data,
-                    response_status="REFERENCE_MISMATCH",
-                    message=callback_message,
-                )
-                return {"success": False, "message": callback_message}
-            if current_status in {"CANCELED", "CANCELLED"} and current_topup_status == "FAILED":
-                if current_refund_status == "PAYMENT_RECEIVED_AFTER_CANCEL":
-                    callback_message = "Callback PAID sudah dicatat untuk review refund manual"
-                else:
-                    updated_rows = await db_execute_rowcount(
-                        """
-                        UPDATE topup
-                        SET payment_reference=COALESCE(NULLIF(:payment_reference, ''), payment_reference),
-                            payment_creation_outcome='SUCCESS',
-                            tripay_payload=:tripay_payload,
-                            refund_status='PAYMENT_RECEIVED_AFTER_CANCEL',
-                            refund_note=CASE
-                                WHEN COALESCE(refund_note, '')='' THEN
-                                    'Pembayaran diterima setelah pembatalan customer; review refund manual diperlukan'
-                                ELSE refund_note
-                            END,
-                            status_updated_at=CURRENT_TIMESTAMP
-                        WHERE id=:id
-                          AND payment_status IN ('CANCELED', 'CANCELLED')
-                          AND COALESCE(topup_status, '')='FAILED'
-                          AND COALESCE(refund_status, '') != 'PAYMENT_RECEIVED_AFTER_CANCEL'
-                        """,
-                        {
-                            "id": merchant_ref,
-                            "payment_reference": data.get("reference"),
-                            "tripay_payload": _json_dumps(data),
-                        },
-                    )
-                    callback_message = (
-                        "Pembayaran setelah pembatalan dicatat untuk review refund manual; fulfillment diblokir"
-                        if updated_rows
-                        else "Callback PAID sudah dicatat untuk review refund manual"
-                    )
-            elif current_status == "UNPAID":
-                updated_rows = await db_execute_rowcount(
-                    """
-                    UPDATE topup
-                    SET payment_status='PAID',
-                        topup_status=CASE
-                            WHEN COALESCE(topup_status, '') IN ('', 'PENDING_PAYMENT') THEN 'PROCESSING'
-                            ELSE topup_status
-                        END,
-                        payment_reference=:payment_reference,
-                        payment_creation_outcome='SUCCESS',
-                        status_updated_at=CURRENT_TIMESTAMP
-                    WHERE id=:id AND payment_status='UNPAID'
-                    """,
-                    {"id": merchant_ref, "payment_reference": data.get("reference")}
-                )
-                if updated_rows:
-                    await finalize_order_promotions(str(merchant_ref))
-                    if current_topup_status in {"", "PENDING_PAYMENT"}:
-                        print(f"Tripay PAID. Order masuk queue engine: {merchant_ref}")
-                    else:
-                        callback_message = f"Callback PAID memperbarui pembayaran tanpa mengubah topup terminal ({current_topup_status})"
-                    phone_rows = await db_query("SELECT phone FROM topup WHERE id=:id", {"id": merchant_ref})
-                    if phone_rows and current_topup_status in {"", "PENDING_PAYMENT"}:
-                        await _queue_notification(
-                            channel="WHATSAPP",
-                            recipient=phone_rows[0][0],
-                            subject="Pembayaran diterima",
-                            body=f"Pembayaran order {merchant_ref} diterima. Topup sedang diproses.",
-                            reference_type="topup",
-                            reference_id=str(merchant_ref),
-                        )
-                else:
-                    callback_message = "Callback Tripay sudah pernah diproses"
-            elif current_status == "PAID":
-                # Idempotent repair for an order whose callback committed but
-                # promotion finalization was interrupted.
-                await finalize_order_promotions(str(merchant_ref))
-                callback_message = "Callback Tripay sudah pernah diproses"
-            else:
-                callback_message = f"Callback PAID diabaikan karena order sudah terminal ({current_status})"
-    elif status in {"EXPIRED", "FAILED", "REFUND"}:
-        terminal_rows = await db_query("SELECT payment_status, payment_reference FROM topup WHERE id=:id", {"id": merchant_ref})
-        if terminal_rows and terminal_rows[0][1] and terminal_rows[0][1] != data["reference"]:
-            return {"success": False, "message": "Referensi pembayaran tidak cocok"}
-        current_status = str(terminal_rows[0][0] or "").upper() if terminal_rows else ""
-        allowed_current = {"UNPAID", "PAID"} if status == "REFUND" else {"UNPAID"}
-        if current_status not in allowed_current:
-            callback_message = f"Callback {status} diabaikan karena order sudah terminal ({current_status})"
-        else:
-            allowed_sql = "('UNPAID', 'PAID')" if status == "REFUND" else "('UNPAID')"
-            updated_rows = await db_execute_rowcount(
-                f"""
-                UPDATE topup
-                SET payment_status=:payment_status,
-                    topup_status=CASE
-                        WHEN :payment_status IN ('EXPIRED', 'FAILED') THEN 'FAILED'
-                        ELSE topup_status
-                    END,
-                    payment_reference=:payment_reference,
-                    payment_creation_outcome='SUCCESS',
-                    status_updated_at=CURRENT_TIMESTAMP
-                WHERE id=:id AND payment_status IN {allowed_sql}
-                """,
-                {"id": merchant_ref, "payment_status": status, "payment_reference": data.get("reference")},
-            )
-            if updated_rows:
-                await release_order_promotions(str(merchant_ref), include_redeemed=status == "REFUND")
-
+    result = await payment_confirmation.apply(merchant_ref, status, data)
     await _log_webhook_event(
-        provider="tripay",
-        event_type=str(status or "unknown"),
-        reference_id=merchant_ref,
-        signature_valid=True,
-        payload=data,
-        response_status="OK",
-        message=callback_message,
+        provider="tripay", event_type=status, reference_id=merchant_ref,
+        signature_valid=True, payload=data, response_status=result.code, message=result.message,
     )
+    return {"success": result.accepted, "message": result.message}
 
-    return {"success": True}
 
 @router.post("/api/webhook/digiflazz")
 async def digiflazz_webhook(request: Request, x_hub_signature: str = Header(None, alias="X-Hub-Signature")):
@@ -4371,6 +4264,7 @@ async def cancel_transaction(identifier: str, request: Request):
               AND payment_status='UNPAID'
               AND COALESCE(topup_status, '') IN ('', 'PENDING_PAYMENT')
               AND COALESCE(payment_creation_outcome, '') != 'SENT_UNKNOWN'
+              AND NOT EXISTS(SELECT 1 FROM ops_payment_reviews r WHERE r.order_id=topup.id)
             """,
             {"id": identifier}
         )

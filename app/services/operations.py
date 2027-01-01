@@ -24,6 +24,9 @@ from app.services.provider_settings import get_provider_runtime_settings
 log = logging.getLogger(__name__)
 WIB = timezone(timedelta(hours=7))
 DDL = (
+    """CREATE TABLE IF NOT EXISTS ops_payment_reviews (
+        order_id TEXT PRIMARY KEY REFERENCES topup(id), reason TEXT NOT NULL)""",
+    "CREATE INDEX IF NOT EXISTS ix_ops_payment_status ON topup(payment_status,topup_status,created_at)",
     """CREATE TABLE IF NOT EXISTS ops_delivery (
         channel TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, token TEXT NOT NULL,
         retry_at BIGINT NOT NULL, sent_at BIGINT, error INTEGER NOT NULL DEFAULT 0)""",
@@ -36,9 +39,10 @@ _gateway = (0, None)
 
 async def install(engine):
     from app.services.growth import DDL as growth_tables
+    from app.services.member_benefits import DDL as benefits_tables
 
     async with engine.begin() as db:
-        for statement in (*DDL, *growth_tables):
+        for statement in (*DDL, *growth_tables, *benefits_tables):
             await db.execute(text(statement))
 
 
@@ -135,7 +139,7 @@ def backup_check():
         return False, "Belum ada bukti uji pemulihan"
 
 
-async def sales(db, day):
+async def sales(db, day, days=1):
     start = datetime.combine(day, datetime.min.time()) - timedelta(hours=7)
     counts = (
         (
@@ -143,10 +147,10 @@ async def sales(db, day):
                 text("""
         SELECT COUNT(*) AS orders,
             COUNT(CASE WHEN payment_status='PAID' AND topup_status='FAILED' THEN 1 END) AS failed,
-            COUNT(CASE WHEN payment_status='REFUNDED' THEN 1 END) AS refunds
+            COUNT(CASE WHEN payment_status IN ('REFUND','REFUNDED') THEN 1 END) AS refunds
         FROM topup WHERE created_at>=:a AND created_at<:b
     """),
-                dict(a=start, b=start + timedelta(days=1)),
+                dict(a=start, b=start + timedelta(days=days)),
             )
         )
         .mappings()
@@ -165,7 +169,7 @@ async def sales(db, day):
         LEFT JOIN finance_settlements s ON s.order_id=t.id
         WHERE t.created_at>=:a AND t.created_at<:b AND t.payment_status='PAID' AND t.topup_status='SUCCESS'
     """),
-        dict(a=start, b=start + timedelta(days=1)),
+        dict(a=start, b=start + timedelta(days=days)),
     ) as result:
         async for r in result.mappings():
             fee = r["fee"]
@@ -182,7 +186,8 @@ async def sales(db, day):
             totals["discounts"] += int(r["discount"])
             totals["missing"] += int(r["cost"] <= 0 or fee is None or r["revenue"] is None)
     totals["visits"] = await db.scalar(
-        text("SELECT COUNT(*) FROM store_visits WHERE visit_day=:day"), dict(day=day.isoformat())
+        text("SELECT COUNT(*) FROM store_visits WHERE visit_day>=:day AND visit_day<:end"),
+        dict(day=day.isoformat(),end=(day+timedelta(days=days)).isoformat())
     )
     totals["margin"] = None if totals["missing"] else totals["revenue"] - totals["cost"] - totals["fees"]
     return dict(day=day.isoformat(), **totals)
@@ -194,21 +199,50 @@ ISSUES = """WITH flagged AS (
           OR (payment_status='PAID' AND topup_status IN ('PROCESSING','PENDING_PROVIDER')
               AND provider_outcome IN ('SENT_UNKNOWN','PENDING_PROVIDER')) THEN 1 ELSE 0 END AS checkable,
         CASE WHEN refund_status='PAYMENT_RECEIVED_AFTER_CANCEL' THEN 'late'
+            WHEN EXISTS (SELECT 1 FROM ops_payment_reviews r WHERE r.order_id=topup.id) THEN 'mismatch'
             WHEN payment_status='PAID' AND topup_status='FAILED' THEN 'failed'
             WHEN payment_status='PAID' AND provider_outcome='SENT_UNKNOWN' AND (provider_claim_expires_at IS NULL OR provider_claim_expires_at<=CURRENT_TIMESTAMP) THEN 'unknown'
             WHEN payment_status='PAID' AND created_at<=:cut AND topup_status IN ('PROCESSING','PENDING_PROVIDER') THEN 'delayed'
             WHEN payment_status='UNPAID' AND created_at<=:cut AND (payment_creation_outcome='SENT_UNKNOWN'
                 OR (payment_reference IS NOT NULL AND payment_expired_at<=CURRENT_TIMESTAMP)) THEN 'payment'
-        END AS issue FROM topup WHERE payment_status IN ('PAID','UNPAID','CANCELED','CANCELLED')
+        END AS issue FROM topup WHERE payment_status IN ('PAID','UNPAID','CANCELED','CANCELLED','EXPIRED','FAILED')
           AND COALESCE(refund_status,'')<>'REFUNDED' AND (topup_status<>'SUCCESS' OR refund_status='PAYMENT_RECEIVED_AFTER_CANCEL')
 )"""
 LABELS = dict(
-    late="Pembayaran setelah batal",
+    late="Pembayaran setelah tagihan ditutup",
+    mismatch="Periksa selisih pembayaran TriPay",
     failed="Lunas, pengisian gagal",
     unknown="Hasil pengiriman belum pasti",
     delayed="Pesanan lunas belum selesai",
     payment="Periksa status tagihan",
 )
+
+
+async def analytics():
+    """Two adjacent 30-day windows of calendar dates in WIB, including today."""
+    today = datetime.now(WIB).date()
+    first = today - timedelta(days=29)
+    start = datetime.combine(first, datetime.min.time()) - timedelta(hours=7)
+    async with db_transaction() as db:
+        report = await sales(db,first,30)
+        cohort = (await db.execute(text("""
+            WITH buyers AS (
+                SELECT customer_id,
+                    SUM(CASE WHEN created_at<:start THEN 1 ELSE 0 END) AS prior,
+                    SUM(CASE WHEN created_at>=:start THEN 1 ELSE 0 END) AS recent
+                FROM topup WHERE customer_id IS NOT NULL AND payment_status='PAID'
+                    AND topup_status='SUCCESS' AND price>0 AND COALESCE(refund_status,'')=''
+                    AND created_at>=:prev AND created_at<:until
+                GROUP BY customer_id
+            )
+            SELECT COUNT(CASE WHEN prior>0 THEN 1 END) AS previous_buyers,
+                   COUNT(CASE WHEN recent>0 THEN 1 END) AS buyers,
+                   COUNT(CASE WHEN recent>0 AND prior>0 THEN 1 END) AS retained,
+                   COUNT(CASE WHEN recent>1 THEN 1 END) AS repeat_buyers
+            FROM buyers
+        """),dict(start=start,prev=start-timedelta(days=30),until=start+timedelta(days=30)))).mappings().one()
+        retention = round(100*cohort["retained"]/cohort["previous_buyers"],1) if cohort["previous_buyers"] else None
+        return dict(**report,**cohort,through=today.isoformat(),retention=retention)
 
 
 async def snapshot():
@@ -295,7 +329,7 @@ async def snapshot():
             EXISTS(SELECT 1 FROM care_threads h WHERE h.oid=flagged.id AND h.scope='live'
                 AND h.stage IN ('queue','active','waiting')) AS has_chat
             FROM flagged WHERE issue IS NOT NULL
-            ORDER BY CASE issue WHEN 'late' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, created_at LIMIT 50
+            ORDER BY CASE issue WHEN 'late' THEN 1 WHEN 'mismatch' THEN 1 WHEN 'failed' THEN 2 ELSE 3 END, created_at LIMIT 50
         """),
                     dict(cut=now.replace(tzinfo=None) - timedelta(minutes=5)),
                 )
