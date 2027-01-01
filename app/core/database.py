@@ -1650,6 +1650,7 @@ async def initialize_database_runtime() -> None:
 
 
 async def init_db() -> None:
+    from app.services.visitors import install as install_visitors
     from app.services.admin_security import install as install_admin_security
     db_engine = get_engine()
 
@@ -1831,6 +1832,7 @@ async def init_db() -> None:
         await install_auto_schema(db_engine)
         await install_google_schema(db_engine)
         await install_admin_security(db_engine)
+        await install_visitors(db_engine)
         return
 
     async with db_engine.begin() as conn:
@@ -2011,3 +2013,4 @@ async def init_db() -> None:
     await install_auto_schema(db_engine)
     await install_google_schema(db_engine)
     await install_admin_security(db_engine)
+    await install_visitors(db_engine)

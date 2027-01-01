@@ -6,7 +6,7 @@ import re
 import time
 from enum import Enum
 from decimal import Decimal, InvalidOperation
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Annotated, Any, Dict, Literal, Optional, Union
 from urllib.parse import urlsplit
@@ -18,7 +18,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy import bindparam, text
 
-from app.services import provider_media, rewards
+from app.services import provider_media, rewards, visitors
 from app.services.information import PAGES, read_information
 from app.services.store_footer import support_channels, telegram_username, whatsapp_number
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
@@ -4065,6 +4065,14 @@ async def refund_order(
     after = await _fetch_order_detail(order_id)
     await _write_audit_log(admin, action="order.refund", entity_type="topup", entity_id=order_id, before=before, after=after)
     return {"success": True, "message": "Order ditandai refund", "order": after}
+
+
+@router.get("/api/visitors")
+async def visitor_report(day: Optional[date] = None, _: Dict[str, Any] = Depends(_require_permission("orders:view"))):
+    current = visitors.today()
+    if day and not date(2000, 1, 1) <= day <= current:
+        raise HTTPException(422, "Pilih tanggal sampai hari ini (WIB).")
+    return await visitors.report(day or current)
 
 
 @router.get("/api/dashboard-summary")

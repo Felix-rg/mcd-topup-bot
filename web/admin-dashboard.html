@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css">
     <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
-    <link rel="stylesheet" href="/web/css/admin.css?v=20">
+    <link rel="stylesheet" href="/web/css/admin.css?v=21">
     <link rel="stylesheet" href="/web/css/catalog-auto.css?v=6">
     <link rel="stylesheet" href="/web/css/admin-forms.css">
     <link rel="stylesheet" href="/web/css/finance.css?v=2">
@@ -129,6 +129,27 @@
                 <button id="security-alert" class="btn btn-outline-warning mb-3 text-start" hidden></button>
                 <!-- Statistik Card -->
                 <div class="row mb-4" id="stats_cards" data-permission="orders:view">
+                    <div class="col-12 mb-3">
+                        <section id="visits" aria-labelledby="visits-title">
+                            <div class="visits-head">
+                                <h4 id="visits-title"><i class="bi bi-people" aria-hidden="true"></i> Pengunjung unik</h4>
+                                <div class="visits-tools">
+                                    <input type="date" min="2000-01-01" id="visits-date" aria-label="Tanggal laporan pengunjung (WIB)">
+                                    <button type="button" id="visits-reset" hidden>Hari ini</button>
+                                    <button type="button" id="visits-refresh" aria-label="Muat ulang pengunjung"><i class="bi bi-arrow-clockwise"></i></button>
+                                </div>
+                            </div>
+                            <div class="visits-body">
+                                <dl>
+                                    <div><dt>Hari ini</dt><dd>–</dd></div>
+                                    <div><dt>Bulan ini</dt><dd>–</dd></div>
+                                    <div><dt>Tahun ini</dt><dd>–</dd></div>
+                                </dl>
+                                <div id="visits-week" aria-label="Pengunjung harian selama tujuh hari"></div>
+                            </div>
+                            <p id="visits-note" role="status">Memuat statistik pengunjung…</p>
+                        </section>
+                    </div>
                     <div class="col-6 col-md-3 mb-3">
                         <div class="card stat-card shadow-sm p-3">
                             <p class="text-muted mb-1 fw-semibold"><i class="bi bi-graph-up-arrow me-1"></i> Revenue Hari Ini</p>
@@ -1148,7 +1169,7 @@
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
     <script src="/web/js/rewards.js?v=1"></script>
-    <script src="/web/js/dashboard.js?v=catalog14"></script>
+    <script src="/web/js/dashboard.js?v=visits1"></script>
     <script defer src="/web/js/care.js?v=4"></script>
 <script src="/web/js/provider-media.js?v=6"></script>
 </body>

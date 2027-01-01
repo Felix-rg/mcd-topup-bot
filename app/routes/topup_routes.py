@@ -3264,6 +3264,11 @@ async def information_page(slug: str):
             blocks.append(f"<h2>{html.escape(line[3:])}</h2>")
         elif line:
             blocks.append(f"<p>{html.escape(line)}</p>")
+    if slug == "kebijakan-privasi":
+        blocks.append("<h2>Statistik pengunjung</h2><p>Kami memakai cookie lx_visit berisi kode acak hingga "
+                      "akhir tahun kalender WIB untuk menghitung browser unik. Statistik menyimpan tanggal dan "
+                      "kode tersamar, tanpa nama, nomor HP atau alamat IP. Aktifkan Do Not Track atau Global "
+                      "Privacy Control di browser untuk melewati pencatatan ini.</p>")
     if slug == "kontak":
         blocks.insert(0, support_buttons(site))
     if slug == "tentang":

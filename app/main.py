@@ -21,7 +21,7 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services.store_footer import storefront_html
-from app.services import admin_security, catalog_automation, catalog_popularity, media, provider_media
+from app.services import visitors, admin_security, catalog_automation, catalog_popularity, media, provider_media
 from app.services.care import install as install_care
 from app.routes import topup_routes, trial, care
 from app.routes.admin_routes import router as admin_router
@@ -191,6 +191,10 @@ async def storefront_guard(request: Request, call_next):
         response.headers["Cache-Control"] = "no-store"
     if path.startswith(("/admin", "/api/", "/topup/", "/web/", "/health")) or not settings.accepts_orders or settings.checkout_allowed_ips:
         response.headers["X-Robots-Tag"] = "noindex"
+    if not connections.state.get("trial") and (
+        not settings.admin_panel or str(request.base_url).rstrip("/") != admin_security.origin(settings)
+    ):
+        await visitors.track(request, response)
     return response
 
 

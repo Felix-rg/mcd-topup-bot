@@ -815,6 +815,78 @@ function loadFirstAllowedView() {
     showNoAccess();
 }
 
+let visitorRequest = 0;
+let visitorDate = "";
+let visitorTimer;
+
+function visitorLabel(value, options) {
+    return new Date(value + "T00:00:00Z").toLocaleDateString("id-ID", {...options, timeZone:"UTC"});
+}
+
+async function loadVisitors(day = visitorDate) {
+    const box = byId("visits");
+    if (!box || !hasPermission("orders:view")) return;
+    const request = ++visitorRequest;
+    const picker = byId("visits-date");
+    const note = byId("visits-note");
+    const bars = byId("visits-week");
+    const metrics = box.querySelectorAll("dl div");
+    clearInterval(visitorTimer);
+    box.setAttribute("aria-busy", "true");
+    picker.onchange = () => loadVisitors(picker.value);
+    byId("visits-reset").onclick = () => loadVisitors("");
+    byId("visits-refresh").onclick = () => loadVisitors();
+    try {
+        const data = await api("/admin/api/visitors" + (day ? "?day=" + encodeURIComponent(day) : ""));
+        if (request !== visitorRequest) return;
+        visitorDate = data.date === data.today ? "" : data.date;
+        picker.max = data.today;
+        picker.value = data.date;
+        byId("visits-reset").hidden = !visitorDate;
+        const labels = visitorDate
+            ? [visitorLabel(data.date, {day:"numeric",month:"short"}),visitorLabel(data.date,{month:"long"}), data.date.slice(0,4)]
+            : ["Hari ini","Bulan ini","Tahun ini"];
+        const tracked = key => !data.first_visit || key >= data.first_visit.slice(0,key.length);
+        [data.day, data.month, data.year].forEach((count, i) => {
+            metrics[i].querySelector("dt").textContent = labels[i];
+            metrics[i].querySelector("dd").textContent = tracked(data.date.slice(0,[10,7,4][i])) ? count.toLocaleString("id-ID") : "–";
+        });
+        const peak = Math.max(1, ...data.week.map(d => d.count));
+        bars.replaceChildren();
+        for (const entry of data.week) {
+            const button = document.createElement("button");
+            button.type = "button";
+            const value = document.createElement("b");
+            const column = document.createElement("span");
+            const number = entry.count.toLocaleString("id-ID");
+            value.textContent = tracked(entry.date) ? number : "–";
+            column.style.height = entry.count ? Math.max(3, 38 * entry.count / peak) + "px" : "0";
+            button.title = visitorLabel(entry.date,{dateStyle:"long"}) + " · " +
+                (tracked(entry.date) ? number + " pengunjung" : "Belum ada data");
+            button.setAttribute("aria-label", button.title);
+            button.onclick = () => loadVisitors(entry.date);
+            button.append(value, column, visitorLabel(entry.date,{day:"numeric",month:"short"}));
+            bars.append(button);
+        }
+        note.textContent = "WIB · Satu browser dihitung sekali per periode. " +
+            (data.first_visit ? "Data sejak " + visitorLabel(data.first_visit, {dateStyle:"medium"}) + "." : "Belum ada kunjungan tercatat.");
+    } catch {
+        if (request !== visitorRequest) return;
+        visitorDate = day;
+        byId("visits-reset").hidden = !day;
+        bars.replaceChildren();
+        box.querySelectorAll("dd").forEach(el => el.textContent = "–");
+        note.textContent = "Statistik belum tersedia. Coba muat ulang atau pilih tanggal lain.";
+    } finally {
+        if (request === visitorRequest) {
+            box.removeAttribute("aria-busy");
+            if (!visitorDate) visitorTimer = setInterval(() => {
+                if (box.getClientRects().length && !document.hidden && document.activeElement !== picker) loadVisitors();
+            }, 60000);
+        }
+    }
+}
+
 window.loadStats = async function() {
     if (!hasPermission("orders:view")) return;
     try {
@@ -845,6 +917,7 @@ window.loadOrders = async function() {
     if (!ensurePermission("orders:view")) return;
     hideWorkspace();
     setActiveMenu("nav-orders");
+    void loadVisitors();
     byId("page-title").innerText = "Operasional Transaksi";
     byId("order_container").style.display = "block";
     byId("main_table").innerHTML = `<tbody><tr><td class="text-center p-4">Memuat transaksi...</td></tr></tbody>`;

@@ -65,7 +65,44 @@ async def run():
             login = await client.post("/admin/login", json={"username": "owner", "password": os.environ["DEFAULT_ADMIN_PASSWORD"]})
             assert login.status_code == 200, login.text
             owner = {"token": login.json()["token"]}
+            from app.services import visitors
+            from datetime import datetime
+            await visitors.install(get_engine())
+            endpoint = "/admin/api/visitors"
+            assert (await client.get(endpoint)).status_code == 401
+            browser = {"user-agent": "Mozilla/5.0", "accept": "text/html"}
+            with patch.object(visitors, "now_wib") as clock:
+                clock.return_value = datetime(2034, 12, 31, 23, 59, tzinfo=visitors.WIB)
+                for path in ("/health", "/admin", "/web/lixafa.webp", "/informasi/tidak-ada"):
+                    await client.get(path, headers=browser)
+                for extra in ({"user-agent": "Googlebot"}, {"purpose": "prefetch"}, {"dnt": "1"}):
+                    await client.get("/", headers={**browser, **extra})
+                assert (await client.get(endpoint, headers=owner)).json()["day"] == 0
+                with patch.object(visitors, "db_execute", side_effect=RuntimeError("offline")):
+                    assert (await client.get("/", headers=browser)).status_code == 200
+                    assert visitors.COOKIE not in client.cookies
+                for path in ("/", "/", "/informasi/tentang", "/promo/latest"):
+                    assert (await client.get(path, headers=browser, follow_redirects=True)).status_code == 200, path
+                assert (await client.get(endpoint, headers=owner)).json()["day"] == 1
+                for month, day in [(1, 1), (1, 2), (2, 1)]:
+                    clock.return_value = datetime(2035, month, day, tzinfo=visitors.WIB)
+                    await client.get("/", headers=browser)
+                client.cookies.delete(visitors.COOKIE)
+                await client.get("/informasi/tentang", headers=browser)
+                feb = (await client.get(endpoint, headers=owner)).json()
+                assert (feb["day"], feb["month"], feb["year"]) == (2, 2, 2), feb
+                jan = (await client.get(endpoint+"?day=2035-01-02", headers=owner)).json()
+                assert (jan["day"], jan["month"], jan["year"]) == (1, 1, 2), jan
+                assert [x["count"] for x in jan["week"]] == [0, 0, 0, 0, 1, 1, 1]
+                assert jan["first_visit"] == "2034-12-31"
+                assert (await client.get(endpoint+"?day=2035-02-02", headers=owner)).status_code == 422
+                assert (await client.get(endpoint+"?day=invalid", headers=owner)).status_code == 422
             await db.db_execute("UPDATE admin SET role='catalog' WHERE username='owner'")
+            # Changing the role alone preserves the owner's explicit permissions.
+            original = (await db.db_query("SELECT permissions FROM admin WHERE username='owner'"))[0][0]
+            await db.db_execute("UPDATE admin SET permissions='[]' WHERE username='owner'")
+            assert (await client.get(endpoint, headers=owner)).status_code == 403
+            await db.db_execute("UPDATE admin SET permissions=:p WHERE username='owner'", {"p": original})
             assert (await client.post(base+"/refresh", headers=owner)).status_code == 403
             for action in ("sync_on", "publish_on", "sales_on", "approve_new"):
                 res = await client.post(base+"/change", headers=owner, json={"action":action,"revision":0})

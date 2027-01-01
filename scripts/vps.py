@@ -21,6 +21,7 @@ from sqlalchemy.engine import make_url
 from app.core import connections as vault
 from app.core.database import get_engine, init_db
 from app.core.auto_schema import install_auto_schema
+from app.services.visitors import install as install_visitors
 from app.services.google_identity import install_google_schema
 from app.services.care import install as install_care
 from app.services.admin_security import install as install_admin
@@ -225,6 +226,7 @@ async def recover():
     await asyncio.to_thread(recover_files)
     await install_auto_schema(get_engine())
     await install_admin(get_engine())
+    await install_visitors(get_engine())
     async with get_engine().begin() as conn:
         await conn.execute(text("DELETE FROM admin_sessions"))
     await install_care()
@@ -345,6 +347,10 @@ async def main(command):
                 await asyncio.to_thread(backup)
                 await install_auto_schema(get_engine())
                 await check()
+            elif command == "migrate-visitors":
+                await asyncio.to_thread(backup)
+                await install_visitors(get_engine())
+                print("Tabel statistik pengunjung siap.")
             elif command == "migrate-care":
                 await asyncio.to_thread(backup)
                 await install_care()
@@ -371,5 +377,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("recover-admin", "migrate-admin", "migrate-care", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("recover-admin", "migrate-admin", "migrate-care", "migrate-visitors", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

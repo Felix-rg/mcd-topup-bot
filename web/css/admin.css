@@ -560,7 +560,7 @@ body {
     font-weight: 700;
 }
 
-@media (max-width: 768px) {
+@media (max-width: 767.98px) {
     .admin-main,
     .col-md-10 {
         width: 100% !important;
@@ -1396,3 +1396,42 @@ body {
 .lh-guide{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr));gap:16px;margin-top:16px}
 .lh-guide section{padding:14px 16px;border-left:2px solid #a68441;background:#ffffff05;font-size:.9rem}
 .lh-guide a,.lh-guide h6{color:#ffda8a}
+
+/* Storefront traffic, in the same workspace as order metrics. */
+#visits {
+    color:#f7f0dd; padding:clamp(14px,2vw,22px); border:1px solid #eac36940; border-radius:16px;
+    background:linear-gradient(115deg,#282216 0%,#191815 45%,#171717 100%);
+    container-type:inline-size;
+}
+.visits-head, .visits-tools, #visits h4 {display:flex; align-items:center; gap:8px; flex-wrap:wrap}
+.visits-head {justify-content:space-between; margin-bottom:16px}
+#visits h4 {font-weight:700; font-size:1.05rem; margin:0}
+#visits i {color:#f1ca75}
+.visits-tools > * {
+    background:#111111a6; border:1px solid #eac36938; border-radius:9px;
+    color:#f6e6c3; color-scheme:dark; font-size:.86rem; padding:6px 10px; min-height:38px;
+}
+.visits-tools button:hover, #visits-week button:hover {background:#eac36919}
+.visits-body {display:grid; grid-template-columns:1fr 1fr; gap:16px; align-items:center}
+#visits dl, #visits-week {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:0}
+#visits dl div {padding-inline:10px; border-left:1px solid #eac3692b}
+#visits dl div:first-child {border:none; padding-left:0}
+#visits dt, #visits-note, #visits-week button {font-size:.82rem; color:#ccc4b4; font-weight:400}
+#visits dd {font-size:clamp(1.25rem,3.5cqw,2rem); font-weight:700; margin:0; overflow-wrap:anywhere; font-variant-numeric:tabular-nums}
+#visits dl div:first-child dd {color:#ffda81}
+#visits-week {grid-template-columns:repeat(7,minmax(0,1fr)); gap:3px}
+#visits-week button {display:grid; align-items:end; justify-items:center; grid-template-rows:1fr 38px auto; grid-template-columns:minmax(0,1fr); gap:3px; border:0; border-radius:6px; background:transparent; padding:2px 0; font-size:.73rem}
+#visits-week b {color:#f2ebdb; font-weight:600; max-width:100%; overflow-wrap:anywhere}
+#visits-week span {background:#ad8848; width:60%; max-width:32px; border-radius:4px 4px 1px 1px}
+#visits-week button:last-child span {background:linear-gradient(#ffe297,#e4ad44)}
+#visits-week button:last-child {color:#ffd47a}
+#visits-note {margin:12px 0 0; font-size:.76rem}
+@container (max-width: 760px) {
+    .visits-body {grid-template-columns:1fr}
+    #visits dt {font-size:.77rem}
+    #visits dd {font-size:clamp(1.1rem,5cqw,1.55rem)}
+    #visits dl div {padding-inline:6px}
+}
+@container (max-width: 340px) {
+    #visits-week button {grid-template-rows:1fr 38px 3em; word-spacing:3em}
+}
