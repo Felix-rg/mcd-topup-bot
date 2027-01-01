@@ -13,7 +13,7 @@ from sqlalchemy import text
 
 from app.database import db_transaction
 from app.services.catalog_normalizer import canonical_json
-from app.services.catalog_rules import BRANDS, CATEGORY, SOURCES, Policy, clean, game_name, game_voucher, manual_keys, plan
+from app.services.catalog_rules import BRANDS, CATEGORY, SOURCES, TARGET_ACTIONS, Policy, clean, game_name, game_voucher, manual_keys, plan
 from app.services.digiflazz_catalog_client import DigiflazzCatalogClient, DigiflazzCatalogClientError
 from app.services.digiflazz_capabilities import DIGIFLAZZ_CAPABILITY_CATALOG_PRICE_LIST, is_digiflazz_capability_enabled
 
@@ -71,6 +71,59 @@ def _game_sources(rows):
     return list(providers.values())
 
 
+async def _target_groups(conn):
+    """Group the current review queue, never persist wildcard decisions for future SKUs."""
+    rows = await conn.execute(text("""
+        SELECT detail FROM catalog_auto_offers WHERE status='review' ORDER BY position
+    """))
+    groups = {}
+    for (detail,) in rows:
+        item = json.loads(detail)
+        if not item.get("target_basis") or not item.get("target_options") or not item.get("separate"):
+            continue
+        raw = item["raw"]
+        desc = clean(raw.get("desc"))
+        hint = "" if desc in {"-", "", clean(item["name"])} else raw["desc"]
+        signature = (clean(item["brand"]), item["seller"], raw.get("type"), clean(hint),
+                     item["target_basis"], tuple(sorted(item["target_options"].items())))
+        group = groups.setdefault(signature, dict(
+            brand=item["brand"], seller=item["seller"], variant=raw.get("type"), hint=hint,
+            basis=item["target_basis"], options=item["target_options"], offers=[]))
+        group["offers"].append({k: item[k] for k in ("key", "name", "sku", "cost")})
+    return list(groups.values())
+
+
+async def _confirm_targets(conn, state, actor, action, keys):
+    source = stamp(state["source_at"])
+    now = now_utc()
+    if not source or _expires(source, _policy(state)) <= now or (
+            state["fetch_id"] and stamp(state["lease_until"]) > now):
+        raise HTTPException(409, "Tunggu sinkronisasi selesai dan gunakan daftar harga terbaru.")
+    wanted = set(keys)
+    if not wanted or len(wanted) != len(keys):
+        raise HTTPException(422, "Pilih penawaran yang berbeda.")
+    for group in await _target_groups(conn):
+        if action not in group["options"]:
+            continue
+        offers = [offer for offer in group["offers"] if offer["key"] in wanted]
+        if len(offers) != len(wanted):
+            continue
+        await _save_decisions(conn, [dict(key=o["key"], action=action, price=0, actor=actor) for o in offers])
+        state["decision"] = {"format": group["options"][action], "brand": group["brand"],
+                             "offers": [{"key": o["key"], "sku": o["sku"]} for o in offers]}
+        return
+    raise HTTPException(409, "Format, pemasok atau petunjuk berbeda. Muat ulang dan tinjau tiap kelompok.")
+
+
+async def _save_decisions(conn, rows):
+    await _many(conn, """
+        INSERT INTO catalog_auto_decisions(decision_key,action,approved_price,actor)
+        VALUES(:key,:action,:price,:actor) ON CONFLICT(decision_key) DO UPDATE SET
+            action=excluded.action, approved_price=excluded.approved_price, actor=excluded.actor,
+            updated_at=CURRENT_TIMESTAMP
+    """, rows)
+
+
 async def overview(status="", q="", page=1):
     async with db_transaction() as conn:
         state = await _state(conn)
@@ -97,6 +150,7 @@ async def overview(status="", q="", page=1):
                   if not applied[0].auto_categories or r.category in applied[0].auto_categories]
                  if applied else [])
         return dict(
+            target_groups=await _target_groups(conn),
             channel_sources={k: sorted(v) for k, v in SOURCES.items()},
             smart_categories=smart,
             valid_until=_iso(_expires(source, policy)) if source else None,
@@ -316,12 +370,16 @@ async def _save_state(conn, state, actor, action, counts, policy, source, next_p
     return {"revision": rev, "summary": counts, **_controls(state)}
 
 
-async def change(action, actor, revision, *, policy=None, key=None):
+async def change(action, actor, revision, *, policy=None, key=None, keys=None):
     async with db_transaction() as conn:
         state = await _state(conn, True)
         if state["revision"] != revision:
             raise HTTPException(409, "Katalog berubah. Muat ulang sebelum menyimpan.")
-        if action == "policy":
+        if keys is not None:
+            if key or policy or action not in {"separate", *TARGET_ACTIONS}:
+                raise HTTPException(422, "Pilih satu format tujuan untuk kelompok ini.")
+            await _confirm_targets(conn, state, actor, action, keys)
+        elif action == "policy":
             if policy is None:
                 raise HTTPException(422, "Lengkapi aturan kategori dan harga.")
             state["policy"] = policy.model_dump_json()
@@ -356,13 +414,13 @@ async def change(action, actor, revision, *, policy=None, key=None):
                 control, value = action.split("_")
                 field = {"sync": "sync_enabled", "publish": "publish_new", "sales": "enabled"}[control]
                 state[field] = int(value == "on")
-        elif action in ("separate", "target_zone", "target_openid", "target_server", "block", "reset", "approve_price"):
+        elif action in {"separate", *TARGET_ACTIONS, "block", "reset", "approve_price"}:
             detail = await conn.scalar(text("SELECT detail FROM catalog_auto_offers WHERE decision_key=:key"),
                                        {"key": key})
             if not detail:
                 raise HTTPException(404, "Penawaran tidak ditemukan")
             item = json.loads(detail)
-            if action in ("target_zone", "target_openid", "target_server") and (
+            if (action in TARGET_ACTIONS or (action == "separate" and item.get("target_options"))) and (
                     not item.get("separate") or action not in item.get("target_options", {})):
                 raise HTTPException(409, "Format tujuan tidak tersedia untuk penawaran ini.")
             if action == "separate" and not item.get("separate"):
@@ -372,12 +430,8 @@ async def change(action, actor, revision, *, policy=None, key=None):
             decision = item["decision"] if action == "approve_price" else action
             price = item["price"] if action == "approve_price" else 0
             state["decision"] = {"key": key, "price": price, "sku": item["sku"]}
-            await conn.execute(text("""
-                INSERT INTO catalog_auto_decisions(decision_key,action,approved_price,actor)
-                VALUES(:key,:action,:price,:actor) ON CONFLICT(decision_key) DO UPDATE SET
-                    action=excluded.action, approved_price=excluded.approved_price, actor=excluded.actor,
-                    updated_at=CURRENT_TIMESTAMP
-            """), dict(key=key, action="" if action == "reset" else decision, price=price, actor=actor))
+            await _save_decisions(conn, [dict(key=key, action="" if action == "reset" else decision,
+                                                price=price, actor=actor)])
         else:
             raise HTTPException(400, "Tindakan katalog tidak dikenali")
         if action in ("sync_on", "sync_off") or (action == "publish_off" and state["enabled"]):

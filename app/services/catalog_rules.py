@@ -44,12 +44,27 @@ def game_name(value):
     return None
 
 
-AOV_BRANDS = {"aov", "arena of valor", "garena aov", "garena arena of valor"}
+AOV_BRANDS = {"aov", "arena of valor", "garena aov", "garena arena of valor", "arena of valor (aov)", "aov - arena of valor"}
 CODE_HINT = re.compile(r"\b(redeem|gift ?card|kode (?:digital|voucher)|voucher (?:code|pin)|pin|serial number|sn)\b")
-SERVER_PIPE = re.compile(
-    r"(?:(?:format )?(?:(?:no(?:mor)? )?(?:tujuan|pelanggan)|customer no|format)\s*[:=]?\s*)?"
-    r"(?:\[uid\]\s*\|\s*\[server\]|uid\s*\|\s*server)\.?"
-)
+# Parse the complete instruction. Symbols in the provider's format are significant.
+PREFIX_HINT = re.compile(r"^(?:format )?(?:(?:no\.?|nomor) (?:tujuan|pelanggan)|tujuan|customer no|format)\s*[:=]?\s*")
+ACCOUNT = r"(?:user ?id|uid|player ?id|id pemain|character ?id|id)"
+SERVER = r"(?:server(?: ?id)?|id server)"
+SERVER_PIPE = re.compile(rf"{ACCOUNT}\s*\|\s*{SERVER}")
+SERVER_PAIR = re.compile(rf"{ACCOUNT}\s*\+\s*{SERVER}")
+SERVER_JOIN = re.compile(rf"(?:gabungan (?:antara )?{ACCOUNT} dan {SERVER}|{ACCOUNT}\s*\+\s*{SERVER}) tanpa (?:spasi|pemisah)")
+CREDENTIALS = re.compile(r"\b(password|kata sandi|otp|email|e-mail|login|log in)\b")
+SENSITIVE = re.compile(r"\b(fisik|pascabayar|tagihan|postpaid|(?:nomor|no\.?) (?:hp|wa|telepon)|whatsapp)\b")
+EXTRA_FIELDS = re.compile(r"\b(?:nickname|username|platform|platformid|realm|shard|world ?id|region|kode area|country|negara|channel|role ?name|karakter dan|nama karakter)\b")
+TARGET_ACTIONS = {"target_zone":"zone", "target_openid":"openid", "target_server":"uidserver",
+                  "target_join":"serverjoin", "target_numeric":"numeric", "target_riot":"riot"}
+
+
+def instruction(desc):
+    value = PREFIX_HINT.sub("", desc.rstrip(".")).strip()
+    return re.sub(r"\[([a-z ]+)\]", r"\1", value).strip()
+
+
 SWORD_BRANDS = {"sword of justice", "sword of justice mobile"}
 ZONE_HINT = re.compile(r"\b(?:server|zone|zona|zoneid|serverid|idserver|idzone|region)\b")
 JOINED_IDS = re.compile(
@@ -61,7 +76,7 @@ PLAYER_HINT = re.compile(r"\b(?:user ?id|player ?id|uid|id pemain|character ?id|
 
 
 def aov_currency(brand, name):
-    return clean(brand) in AOV_BRANDS and bool(re.search(r"\b[0-9][0-9.,]*\s*vouchers?\b", clean(name)))
+    return clean(brand) in AOV_BRANDS and bool(re.search(r"\b(?:[0-9][0-9.,]*\s*vouchers?\b|vouchers?\s*[0-9][0-9.,]*\b)", clean(name)))
 
 
 def game_voucher(raw):
@@ -69,8 +84,11 @@ def game_voucher(raw):
     if CODE_HINT.search(facts):
         return True
     # Vouchers are also the in-game currency for Arena of Valor.
+    desc = clean(raw.get("desc")).replace("_", " ")
+    pattern = instruction(desc)
     if (aov_currency(raw.get("brand"), raw.get("product_name"))
-            or PLAYER_HINT.search(clean(raw.get("desc")).replace("_", " "))):
+            or PLAYER_HINT.search(desc) or re.fullmatch(ACCOUNT, pattern)
+            or SERVER_PIPE.fullmatch(pattern) or SERVER_PAIR.fullmatch(pattern) or SERVER_JOIN.fullmatch(pattern)):
         return False
     return bool(re.search(r"\bvouchers?\b", facts))
 
@@ -90,28 +108,65 @@ def game_target_from_offer(raw):
     desc = clean(raw.get("desc")).replace("_", " ")
     title = clean(f'{raw.get("product_name")} {raw.get("type")}').replace("_", " ")
     facts = title + " " + desc
-    if re.search(r"\b(password|kata sandi|otp|email|login|fisik|pascabayar|tagihan|postpaid|(?:nomor|no) (?:hp|wa)|whatsapp)\b", facts):
+    if CREDENTIALS.search(facts) or SENSITIVE.search(facts) or CODE_HINT.search(facts) or EXTRA_FIELDS.search(facts):
         return None
-    # The pipe is a literal part of customer_no. Never infer it from "server" alone.
-    if SERVER_PIPE.fullmatch(desc) and mode == "player" and not ZONE_HINT.search(title):
+    pattern = instruction(desc)
+    if SERVER_PIPE.fullmatch(pattern) and mode == "player" and not ZONE_HINT.search(title):
         return "uidserver"
     if clean(raw.get("brand")) in SWORD_BRANDS:
         if desc in {"", "-", clean(raw.get("product_name")).replace("_", " ")} and not ZONE_HINT.search(title):
             return "uidserver"
         return None
-    if "|" in desc or re.search(r"\b(?:nickname|username|platform|platformid|realm|shard|world id)\b", desc):
+    if "|" in facts or re.search(r"\b(bukan|jangan|tanpa|kecuali)\b", desc) and not ZONE_HINT.search(desc):
+        return None
+    if SERVER_JOIN.fullmatch(pattern) and mode == "player" and not ZONE_HINT.search(title):
+        return "serverjoin"
+    if SERVER_PAIR.fullmatch(pattern) and mode == "player" and not ZONE_HINT.search(title):
+        # Both fields are mandatory, but "+" does not specify the wire separator.
+        return "server_review"
+    if re.fullmatch(r"riot ?id(?:\s*#\s*tag(?:line)?)?", pattern):
+        return "riot" if mode in {"player", "riot"} else None
+    if re.search(r"\b(?:riot ?id|tagline|tag)\b|#", desc) and mode != "riot":
         return None
     if ZONE_HINT.search(facts):
-        if mode in {"zone", "player"} and JOINED_IDS.fullmatch(desc) and not ZONE_HINT.search(title):
+        if mode in {"zone", "player"} and JOINED_IDS.fullmatch(pattern) and not ZONE_HINT.search(title):
             return "zone"
         return None
     if re.search(r"\bopen ?id\b", desc):
         if len(set(PLAYER_HINT.findall(desc))) > 1 or re.search(r"\b(bukan|jangan|tanpa|kecuali)\b", desc):
             return None
         return "openid" if mode == "player" or clean(raw.get("brand")) in AOV_BRANDS else None
-    if mode == "zone" and PLAYER_HINT.search(desc):
+    if mode in {"zone", "riot"} and PLAYER_HINT.search(desc):
+        return None
+    if len(PLAYER_HINT.findall(desc)) > 1 or (PLAYER_HINT.search(desc) and re.search(r"[+/&]|\bdan\b", desc)):
+        return None
+    if mode == "player" and re.fullmatch(rf"(?:masukkan |isi )?{ACCOUNT} (?:angka(?: saja)?|numerik)", pattern):
+        return "numeric"
+    if mode == "player" and re.search(r"[+|#]|\b(?:pin|kode|sandi)\b", desc) and desc != clean(raw.get("product_name")):
         return None
     return mode
+
+
+def explicit_game_mode(brand, mode):
+    # Keep the existing key for default numeric products and old zone approvals.
+    return mode in {"zone", "openid", "uidserver", "serverjoin", "riot"} or (
+        mode == "numeric" and default_game_target(brand) != "numeric")
+
+
+def target_review(raw, mode):
+    """Options for one exact SKU. Never override an explicit seller contract."""
+    desc = clean(raw.get("desc")).replace("_", " ")
+    missing = desc in {"", "-", clean(raw.get("product_name")).replace("_", " ")}
+    if mode == "server_review":
+        return "manual", {"target_server":"uidserver", "target_join":"serverjoin"}
+    if missing and mode == "uidserver":
+        return "provider", {"target_server": mode}
+    if mode == "player" and (missing or not re.fullmatch(
+            rf"(?:(?:masukkan|isi|gunakan|input) )?{ACCOUNT}(?: saja)?", instruction(desc))):
+        return "manual", {"separate":"player", **TARGET_ACTIONS}
+    if missing and clean(raw.get("brand")) in AOV_BRANDS:
+        return "provider", {"separate":mode, "target_openid":"openid"}
+    return ("provider" if missing else "description"), {"separate":mode}
 
 
 class Rule(BaseModel):
@@ -318,7 +373,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         if direct and not is_code:
             brand = ("Games", games[clean(raw["brand"])], "game")
             identity = [item["key"], "Games", "game"]
-            if game_mode in {"zone", "openid", "uidserver"}:
+            if explicit_game_mode(raw["brand"], game_mode):
                 identity.append(game_mode)
             item.update(kind="game", key=sha256_json(identity))
         elif direct and not custom:
@@ -392,11 +447,14 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
                 item["reason"] = "Jenis pengiriman tidak sesuai kategori"
                 continue
         if is_game:
+            if is_code and not custom:
+                item["reason"] = "Periksa jenis voucher. Kode digital tidak dapat dikirim sebagai top up game."
+                continue
             if custom:
                 if not CODE_HINT.search(facts.replace("_", " ")):
                     item["reason"] = "Kata voucher saja belum memastikan pengiriman kode. Periksa deskripsi di Digiflazz."
                     continue
-                if PLAYER_HINT.search(facts.replace("_", " ")) or ZONE_HINT.search(facts.replace("_", " ")):
+                if PLAYER_HINT.search(facts.replace("_", " ")) or ZONE_HINT.search(facts.replace("_", " ")) or CREDENTIALS.search(facts.replace("_", " ")):
                     item["reason"] = "Kode voucher dan ID game bertentangan. Periksa tujuan di Digiflazz."
                     continue
             else:
@@ -422,18 +480,12 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
             n = None
         if not n or product_type not in {"umum", "reguler", "regular", "normal", "general", "prepaid"}:
             approved = decision.get("action") == "separate"
-            if item.get("kind") == "game" and desc in {"", "-", clean(item["name"])}:
-                # The buyer website may have instructions missing from the API.
-                # Allow only documented encodings and bind the choice to this seller/variant.
-                options = {"separate": item["game_target"], "target_openid": "openid"}
-                if item["game_target"] == "player":
-                    options.update(target_zone="zone", target_server="uidserver")
-                elif item["game_target"] == "uidserver":
-                    options = {"target_server": "uidserver"}
-                    approved = False
-                if decision.get("action") in options:
+            if item.get("game_target"):
+                basis, options = target_review(raw, item["game_target"])
+                item["target_basis"] = basis
+                approved = decision.get("action") in options
+                if approved:
                     item["game_target"] = options[decision["action"]]
-                    approved = True
                 else:
                     item["target_options"] = options
             if not approved:
@@ -456,7 +508,7 @@ def plan(rows, policy: Policy, now: datetime, *, decisions=None, previous=None, 
         tag = custom.kind + "-" if custom else ""
         if custom and custom.kind == "voucher" and aov_currency(brand[1], title):
             tag = "voucher-code-"
-        if item.get("kind") == "game" and item["game_target"] in {"zone", "openid", "uidserver"}:
+        if item.get("kind") == "game" and explicit_game_mode(brand[1], item["game_target"]):
             tag = item["game_target"] + "-"
         public_sku = PREFIX + tag + sha256_json(group)[:24]
         price = rule.selling_price(item["cost"])

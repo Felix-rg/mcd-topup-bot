@@ -172,3 +172,15 @@
 #autoCatalog .ca-games { max-height: 265px; overflow-y: auto; }
 #autoCatalog .ca-games label[hidden], #autoCatalog [data-channel] input[hidden] { display:none; }
 #autoCatalog [data-channel] select { width:100%; min-width:0; }
+
+#autoCatalog .ca-target {background:#171714;border:1px solid var(--ca-line);border-radius:12px;padding:14px;margin-top:10px}
+#autoCatalog .ca-target summary {cursor:pointer;color:#ffe4a6;font-size:1rem}
+#autoCatalog .ca-target summary small {font-weight:400;font-size:.8rem}
+#autoCatalog .ca-target select {display:block;width:100%;margin-top:5px}
+#autoCatalog .ca-target label {display:flex;gap:10px;align-items:center;min-height:40px}
+#autoCatalog .ca-target label:has(select) {display:block}
+#autoCatalog .ca-example {color:#f4d38c}
+#autoCatalog .ca-target-list {max-height:260px;overflow-y:auto;margin:8px 0 14px;overscroll-behavior:contain}
+#autoCatalog .ca-target-list label {padding:9px 4px;cursor:pointer;border-top:1px solid var(--ca-line)}
+#autoCatalog .ca-target-list label:has(:checked) {background:#ebc1660c;color:#ffe4a6}
+#autoCatalog .ca-target input {width:17px;height:17px;flex-shrink:0}

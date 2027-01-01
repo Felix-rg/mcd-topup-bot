@@ -32,7 +32,7 @@ def game_target(sku, provider, category):
         return ""
     if clean(provider) in SWORD_BRANDS and not clean(sku).startswith(PREFIX + "uidserver-"):
         return "unverified"
-    for mode in ("zone", "openid", "uidserver"):
+    for mode in ("zone", "openid", "uidserver", "serverjoin", "numeric", "riot"):
         if clean(sku).startswith(PREFIX + mode + "-"):
             return mode
     return default_game_target(provider)
@@ -49,9 +49,11 @@ def validate_game_target(mode, target, user_id, zone_id):
                 and f"{user_id}|{zone_id}" == target):
             raise HTTPException(400, "Periksa UID dan Server. Isi keduanya di kolom terpisah tanpa tanda |.")
         return
-    if mode == "zone":
+    if mode in {"zone", "serverjoin"}:
         if not (re.fullmatch(r"[0-9]+", user_id or "") and re.fullmatch(r"[0-9]+", zone_id or "")
                 and user_id + zone_id == target):
+            if mode == "serverjoin":
+                raise HTTPException(400, "Isi UID dan ID server dengan angka di dua kolom terpisah.")
             raise HTTPException(400, "Periksa User ID dan Zone ID. Isi keduanya dengan angka.")
         return
     if zone_id or (user_id and user_id != target):

@@ -2926,11 +2926,12 @@ async def logout(response: Response, admin=Depends(_require_admin)):
 
 class AutoCatalogChange(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    action: Literal["policy", "activate", "pause", "block", "separate", "target_zone", "target_openid", "target_server", "approve_price", "reset",
+    action: Literal["policy", "activate", "pause", "block", "separate", "target_zone", "target_openid", "target_server", "target_join", "target_numeric", "target_riot", "approve_price", "reset",
                     "sync_on", "sync_off", "publish_on", "publish_off", "sales_on", "sales_off", "approve_new"]
     revision: int = Field(ge=0)
     policy: Optional[Policy] = None
     key: Optional[str] = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    keys: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] | None = Field(default=None, min_length=1, max_length=500)
 
 
 async def _reward_owner(admin: Dict[str, Any] = Depends(_require_permission("promos:manage"))):
@@ -2983,7 +2984,7 @@ async def auto_catalog_refresh(admin: Dict[str, Any] = Depends(_require_catalog_
 async def auto_catalog_change(payload: AutoCatalogChange, admin: Dict[str, Any] = Depends(_require_catalog_apply)):
     return await catalog_automation.change(
         payload.action, str(admin.get("username") or admin["sub"]), payload.revision,
-        key=payload.key, policy=payload.policy,
+        key=payload.key, policy=payload.policy, keys=payload.keys,
     )
 
 

@@ -870,6 +870,7 @@
   #confirmModal #conf-item,
   #confirmModal #conf-method,
   #confirmModal #conf-base-price { color: #f4f6fb !important; }
+  #confirmModal #conf-id { overflow-wrap:anywhere; text-align:right; margin-left:10px; }
   #confirmModal #conf-nick { color: var(--gold-light) !important; }
   #confirmModal #conf-discount { color: #7ee2a8 !important; }
   #confirmModal #conf-promo { color: var(--gold-light) !important; }
@@ -1676,6 +1677,12 @@
             <span class="fw-bold fs-5">Total bayar</span><strong id="conf-price" class="text-primary fs-5"></strong>
           </div>
         </div>
+        <div id="conf-target-review" class="mb-3" hidden>
+          <label class="d-flex align-items-start gap-2 p-3 rounded-3 border border-warning border-opacity-25 bg-warning bg-opacity-10">
+            <input type="checkbox" class="form-check-input flex-shrink-0" id="conf-target-check">
+            <span class="small">Nama akun belum bisa dicek. Saya sudah mencocokkan tujuan di atas dengan profil game saya.</span>
+          </label>
+        </div>
         <button onclick="eksekusiBeli()" id="btnEksekusi" class="btn w-100 py-3 rounded-3 fw-bold">
           Bayar sekarang
         </button>
@@ -1863,7 +1870,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=64"></script>
+<script defer src="/web/js/topup.js?v=65"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 
 <script>

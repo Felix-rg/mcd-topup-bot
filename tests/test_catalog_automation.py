@@ -332,3 +332,57 @@ def test_uid_server_is_distinct_from_zone_and_phone_vouchers():
     for uid, server in [("123", ""), ("", "01"), ("123|456", "01"), ("123", "[01]"), ("123", "01|2")]:
         with pytest.raises(HTTPException):
             validate_game_target("uidserver", uid+"|"+server, uid, server)
+
+@pytest.mark.parametrize("desc,mode", [
+    ("Format No. Tujuan: [User ID] | [Server ID]", "uidserver"),
+    ("format tujuan [UID] + [Server] tanpa spasi", "serverjoin"),
+    ("Customer_no: [User_ID]+[Zone_ID]", "zone"),
+    ("Format ID pemain angka saja", "numeric"),
+    ("Riot ID#Tag", "riot"),
+    ("Open_ID", "openid"),
+    ("Masukkan Player ID", "player"),
+])
+def test_inferred_format_survives_review_and_routing(desc, mode):
+    from app.services.catalog_routing import game_target
+    policy = Policy(rules=[Rule(category="Games", brands=["New Game"])])
+    feed = [row("new", 3000, brand="New Game", product_name="50 Gems", desc=desc)]
+    item, = plan(feed, policy, NOW)[0]
+    assert item["target_basis"] == "description"
+    assert item["target_options"] == {"separate": mode}
+    approved, = plan(feed, policy, NOW, decisions={item["key"]:{"action":"separate"}})[1].values()
+    assert game_target(approved["product"], "New Game", "Games") == mode
+
+
+def test_distinguish_numeric_server_and_pipe_and_keep_zeroes():
+    from app.services.catalog_routing import validate_game_target
+    from fastapi import HTTPException
+    validate_game_target("serverjoin", "1230007", "123", "0007")
+    for target, server in [("1237","0007"), ("123|0007","0007"), ("123EU","EU"), ("123","")]:
+        with pytest.raises(HTTPException):
+            validate_game_target("serverjoin", target, "123", server)
+
+
+def test_game_currency_is_not_a_phone_voucher_and_conflicts_stay_closed():
+    from app.services.catalog_rules import game_voucher
+    item = row("vc", 8800, brand="Arena of Valor (AOV)", product_name="AOV Voucher 130")
+    assert not game_voucher(item)
+    assert game_voucher({**item, "desc":"Kode voucher via SN"})
+    policy = Policy(rules=[Rule(category="Games", brands=[item["brand"]])])
+    for desc in ("UID|Server", "ID dan Server", "User ID dan password", "Kode voucher dan UID",
+                 "UID & nama karakter", "Email", "ID pemain + region", "UID dan OTP"):
+        rejected, = plan([{**item, "desc":desc}], policy, NOW)[0]
+        assert not rejected.get("target_options") and not rejected.get("separate")
+
+
+def test_unqualified_server_pair_requires_owner_choice_and_never_accepts_one_id():
+    from app.services.catalog_routing import game_target
+    policy = Policy(rules=[Rule(category="Games", brands=["New Game"])])
+    feed = [row("pair", 3000, brand="New Game", product_name="50 Vouchers", desc="Format [UID] + [Server]")]
+    item, = plan(feed, policy, NOW)[0]
+    assert item["target_basis"] == "manual"
+    assert item["target_options"] == {"target_server":"uidserver", "target_join":"serverjoin"}
+    for action in ("separate", "target_numeric", "target_zone"):
+        assert not plan(feed, policy, NOW, decisions={item["key"]:{"action":action}})[1]
+    for action, mode in item["target_options"].items():
+        chosen, = plan(feed, policy, NOW, decisions={item["key"]:{"action":action}})[1].values()
+        assert game_target(chosen["product"], "New Game", "Games") == mode

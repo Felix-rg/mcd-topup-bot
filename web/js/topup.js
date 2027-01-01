@@ -2209,7 +2209,7 @@ function renderDestination(item = null) {
             <div class="col-12 col-sm-6"><label class="form-label-custom" for="user_id">UID</label><input type="text" id="user_id" class="form-control" placeholder="Salin UID akun" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
             <div class="col-12 col-sm-6"><label class="form-label-custom" for="zone_id">Server</label><input type="text" id="zone_id" class="form-control" placeholder="Server karakter" autocomplete="off" autocapitalize="none" spellcheck="false" required></div>
         `;
-    } else if (gameTarget === "zone" || (!gameTarget && (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
+    } else if (gameTarget === "serverjoin" || gameTarget === "zone" || (!gameTarget && (/^mobile legends(?::? bang bang)?$/i.test(provider) ||
                (selectedProviderData?.category === "Games" && /^(?:magic ?chess(?::? *go *go)?|mcgg)$/i.test(provider))))) {
         inputContainer.innerHTML = `
             <div class="col-7"><label class="form-label-custom" for="user_id">User ID</label><input type="text" inputmode="numeric" id="user_id" class="form-control" placeholder="12345678" autocomplete="off"></div>
@@ -2223,13 +2223,19 @@ function renderDestination(item = null) {
     
     const hasZone = Boolean(inputContainer.querySelector("#zone_id"));
     let [description, instructions] = describeProvider(provider, productCategory, delivery, providerIsPostpaid, hasZone);
-    if (gameTarget === "uidserver") {
+    if (gameTarget === "serverjoin") {
+        inputContainer.querySelector("label[for=user_id]").textContent = "UID";
+        inputContainer.querySelector("label[for=zone_id]").textContent = "ID server";
+        instructions = "Salin UID dan ID server berupa angka dari profil karakter. Isi terpisah dan pertahankan angka nol di depan.";
+    } else if (gameTarget === "uidserver") {
         description = "Top up " + provider + " ke karakter di server pilihanmu.";
         instructions = "Salin UID dan server karakter dari game ke kolom masing-masing. Jangan sertakan tanda kurung atau |. Cocokkan keduanya sebelum membayar.";
     } else if (gameTarget === "openid") {
         description = "Top up " + provider + " langsung ke akun tujuan.";
         instructions = "Salin Open ID dari akun game. Jangan gunakan nickname atau nomor HP.";
-    } else if (gameTarget === "numeric" && /^(garena )?(aov|arena of valor)$/i.test(provider)) {
+    } else if (gameTarget === "riot") {
+        instructions = "Masukkan Riot ID lengkap dengan tag, misalnya Pemain#ID1.";
+    } else if (gameTarget === "numeric" && /^(?:garena )?(?:aov|arena of valor|arena of valor \(aov\)|aov - arena of valor)$/i.test(provider)) {
         description = "Vouchers langsung masuk ke akun Arena of Valor.";
         instructions = "Buka profil Arena of Valor dan salin User ID berupa angka. Cek lagi ID tujuan sebelum bayar.";
     }
@@ -3078,7 +3084,7 @@ async function validasiSebelumBeli() {
     if (mode === "uidserver" && (!/^[A-Za-z0-9_-]+$/.test(uid) || !/^[A-Za-z0-9_-]+(?: [A-Za-z0-9_-]+)*$/.test(zid))) {
         return Swal.fire("Cek UID dan Server", "Isi UID dan server di kolom terpisah tanpa tanda | atau kurung.", "warning");
     }
-    const accountId = mode === "uidserver" ? "UID " + uid + " · Server " + zid : zid ? `${uid} (${zid})` : uid;
+    const accountId = mode === "serverjoin" ? "UID " + uid + " · ID server " + zid : mode === "uidserver" ? "UID " + uid + " · Server " + zid : zid ? `${uid} (${zid})` : uid;
     const checkoutPhone = String(document.getElementById("wa_pembeli")?.value || "").trim();
     if (!isValidCheckoutPhone(checkoutPhone)) {
         Swal.fire("Nomor WhatsApp Belum Valid", "Masukkan nomor WhatsApp aktif untuk validasi promo dan bantuan pesanan.", "warning");
@@ -3086,7 +3092,7 @@ async function validasiSebelumBeli() {
     }
 
     if (mode !== "uidserver" && document.getElementById("zone_id") && (!/^\d+$/.test(uid) || !/^\d+$/.test(zid))) {
-        Swal.fire("Cek ID tujuan", "Isi User ID dan Zone ID dengan angka.", "warning");
+        Swal.fire("Cek ID tujuan", mode === "serverjoin" ? "Isi UID dan ID server dengan angka." : "Isi User ID dan Zone ID dengan angka.", "warning");
         return;
     }
     let nickname = document.getElementById("player-nickname").dataset.name || "Belum terverifikasi";
@@ -3159,6 +3165,17 @@ async function validasiSebelumBeli() {
         return;
     }
 
+    if (!isSelectedPostpaid()) nickname = document.getElementById("player-nickname").dataset.name || "Belum terverifikasi";
+    const unverified = selectedProviderData?.category === "Games" && !selectedProduct?.delivery &&
+        !isSelectedPostpaid() && nickname === "Belum terverifikasi";
+    const ack = document.getElementById("conf-target-check");
+    document.getElementById("conf-target-review").hidden = !unverified;
+    ack.checked = false;
+    ack.required = unverified;
+    ack.onchange = () => { document.getElementById("btnEksekusi").disabled = ack.required && !ack.checked; };
+    ack.onchange();
+    document.getElementById("conf-nick").classList.toggle("text-warning", unverified);
+    document.getElementById("conf-nick").classList.toggle("text-success", !unverified);
     // 5. Isi Data ke Modal Konfirmasi
     document.getElementById("conf-game").innerText = selectedProvider;
     document.getElementById("conf-id").innerText = accountId;
@@ -3182,6 +3199,8 @@ async function validasiSebelumBeli() {
 }
 
 async function eksekusiBeli() {
+    const ack = document.getElementById("conf-target-check");
+    if (ack.required && !ack.checked) return ack.focus();
     const btn = document.getElementById("btnEksekusi");
     btn.disabled = true;
     btn.innerText = "Memproses...";
@@ -3209,7 +3228,7 @@ async function eksekusiBeli() {
     
     const target_id = getCheckoutQuoteContext().targetId;
     const method = normalizePaymentCode(document.getElementById("method")?.value);
-    const nickname = document.getElementById("player-nickname").dataset.name || "-";
+    const nickname = ack.required ? "-" : document.getElementById("player-nickname").dataset.name || "-";
     if (!checkoutIdempotencyKey || attemptContext !== lastConfirmedQuoteKey) {
         attemptContext = lastConfirmedQuoteKey;
         checkoutIdempotencyKey = window.crypto?.randomUUID?.() || `checkout-${Date.now()}-${Math.random().toString(16).slice(2)}`;

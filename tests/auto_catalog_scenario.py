@@ -395,6 +395,34 @@ async def run():
             await schedule(sample, {**aov, "desc": "Masukkan User ID"})
             assert [p["provider"] for p in await public()] == ["Sample Game"]
             await change("target_openid", expected=409, key=feeds_key(await overview(), "aov"))
+            # A group spans pages, but never other contracts or future denominations.
+            batch = [{**sample, "buyer_sku_code":f"pack{i}", "product_name":f"{i+1} Gems"} for i in range(41)]
+            other = {**batch[0], "buyer_sku_code":"other", "seller_name":"Other"}
+            mixed = {**batch[1], "buyer_sku_code":"mixed", "desc":"Format no tujuan [UID]|[Server]"}
+            await schedule(*batch, other, mixed)
+            queue = await overview()
+            groups = queue["target_groups"]
+            assert sorted(len(g["offers"]) for g in groups) == [1,1,41]
+            assert len(queue["items"]) == 40
+            group = next(g for g in groups if len(g["offers"]) == 41)
+            assert group["basis"] == "manual" and group["options"]["target_join"] == "serverjoin"
+            keys = [o["key"] for o in group["offers"]]
+            for g in groups:
+                if g is not group:
+                    await change("target_join", expected=409, keys=keys+[g["offers"][0]["key"]])
+            await change("target_join", expected=422, keys=[keys[0], keys[0]])
+            await change("approve_new", expected=422, keys=keys)
+            await change("target_join", keys=keys)
+            await change("target_join", expected=409, keys=keys, revision=queue["revision"])
+            refreshed = await overview()
+            assert refreshed["summary"]["pending"] == 41 and not await public()
+            await change("approve_new", key=keys[0])
+            assert (await public())[0]["game_target"] == "serverjoin"
+            await schedule(*batch, {**batch[0], "buyer_sku_code":"future"})
+            assert (await overview())["target_groups"][0]["offers"][0]["sku"] == "future"
+            await schedule({**batch[0], "desc":"UID|Server"})
+            assert not await public()
+            assert (await overview())["target_groups"][0]["options"] == {"separate":"uidserver"}
             # Pipe-separated destination from the buyer panel, including its leading zeroes.
             await change("policy", policy={"rules":[{"category":"Games","brands":["Sword of Justice"]}]})
             jade = row("jade", 9000, brand="Sword of Justice", product_name="Sword Of Justice 60 Jade",

@@ -66,6 +66,22 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         return `<button type="button" data-remove-seller title="Hapus dari daftar"><input type="hidden" name="${key}" value="${esc(value)}">${esc(value)} ×</button>`;
     }
     root.onchange=e=>{
+        const panel=e.target.closest("[data-group]");
+        if (panel) {
+            const group=data.target_groups[panel.dataset.group];
+            const all=panel.querySelector("[data-all]");
+            const boxes=[...panel.querySelectorAll("[data-pick]")];
+            if (e.target===all) boxes.forEach(box=>box.checked=all.checked);
+            const count=boxes.filter(b=>b.checked).length;
+            all.checked=count===boxes.length;
+            all.indeterminate=count>0 && !all.checked;
+            const mode=group.options[panel.querySelector("[data-format]").value];
+            panel.querySelector(".ca-example").textContent=targetNames[mode] || "Pilih format untuk melihat contohnya.";
+            const apply=panel.querySelector("button");
+            apply.textContent=count>500?"Pilih maksimal 500":"Setujui format ("+count+")";
+            apply.disabled=!mode || !count || count>500 || data.stale || data.busy;
+            return;
+        }
         if (e.target.matches("[data-category-choice]")) {
             const box=e.target.closest("[data-channel]");
             box.querySelector("input[type=text]").hidden=!!e.target.value;
@@ -145,11 +161,41 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
     const targetNames = {
         uidserver: "UID | Server · 123456 dan 007 dikirim sebagai 123456|007",
         zone: "User ID + Zone ID · 123456 dan 007 dikirim sebagai 123456007",
+        serverjoin: "UID + ID server · 123456 dan 007 dikirim sebagai 123456007",
         numeric: "ID pemain · angka saja",
         openid: "Open ID · satu kolom",
         riot: "Riot ID · nama#tag",
         player: "ID pemain · satu kolom tanpa server",
     };
+    function targetPanel() {
+        const groups = data.target_groups || [];
+        if (!owner || !groups.length) return "";
+        return `<details class="ca-why ca-targets">
+            <summary>Tujuan game · ${groups.length} kelompok perlu dicek</summary>
+            <p>Semua halaman katalog · Kelompok dipisah menurut game, pemasok, tipe dan petunjuk. Cocokkan dengan Digiflazz. Hanya nominal yang dicentang akan disetujui.</p>
+            ${groups.map((g,i)=>{
+                const modes = Object.entries(g.options);
+                const detected = g.basis==="description" ? "Dari deskripsi" : g.basis==="provider" ? "Dari profil game" : "Pilih manual";
+                return `<details class="ca-target" data-group="${i}">
+                    <summary>${esc(g.brand)} · ${g.offers.length} penawaran
+                        <small>${esc(g.seller)} · ${esc(g.variant || "Umum")} · ${detected}</small>
+                    </summary>
+                    <p>${g.hint ? "Petunjuk Digiflazz · "+esc(g.hint) : "API tidak mencantumkan format. Cek petunjuk di panel Digiflazz."}</p>
+                    <label>Format tujuan<select data-format>
+                        ${modes.length>1?'<option value="">Pilih sesuai petunjuk</option>':""}
+                        ${modes.map(([action,mode])=>`<option value="${esc(action)}">${esc(targetNames[mode].split(" · ")[0])}</option>`).join("")}
+                    </select></label>
+                    <p class="ca-example" aria-live="polite">${modes.length===1?esc(targetNames[modes[0][1]]):"Pilih format untuk melihat contohnya."}</p>
+                    <label><input type="checkbox" data-all> Pilih semua dalam kelompok ini</label>
+                    <div class="ca-target-list">${g.offers.map((o,j)=>`<label>
+                        <input type="checkbox" data-pick="${j}"><span>${esc(o.name)}<small>${esc(o.sku)} · Modal ${rupiah(o.cost)}</small></span>
+                    </label>`).join("")}</div>
+                    <button type="button" class="ca-primary" data-action="targets" disabled>Setujui format (0)</button>
+                </details>`;
+            }).join("")}
+        </details>`;
+    }
+
     function offer(item, index) {
         const raw = item.raw;
         const btn = (action, title) => `<button type="button" data-action="${action}" data-row="${index}">${title}</button>`;
@@ -163,7 +209,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         return `<article class="ca-offer">
             <div><strong>${esc(item.name || "Tanpa nama")}</strong>
                 <small>${esc(item.brand)} · ${esc(raw.type || "Tanpa tipe")} · ${esc(item.sku || "Tanpa SKU")}</small>
-                ${item.game_target && !item.target_options ? '<small><b>Tujuan</b> · '+esc(targetNames[item.game_target])+'</small>' : ""}
+                ${item.game_target && (!item.target_options || Object.keys(item.target_options).length===1) ? '<small><b>Tujuan</b> · '+esc(targetNames[item.game_target])+'</small>' : ""}
                 ${item.game_target && (!raw.desc || raw.desc === item.name || raw.desc === "-") ? "<small>Cek petunjuk tujuan di panel Digiflazz sebelum menyetujui.</small>" : ""}
                 ${raw.desc && raw.desc !== item.name ? `<small>${esc(raw.desc)}</small>` : ""}
             </div>
@@ -227,6 +273,7 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
             `<div><span>${label}</span><strong>${(n || 0).toLocaleString("id-ID")}</strong></div>`).join("")}</div>
         <p>Penawaran berasal dari daftar harga terakhir. Satu produk bisa punya beberapa pemasok. Produk lama yang tidak lagi terbit tetap tercatat di menu Produk.</p>
         <small>${Object.entries(labels).filter(([k])=>s[k]).map(([k,v])=>v+" "+Number(s[k])).join(" · ")}</small>
+        ${targetPanel()}
         ${gameResults()}
         ${exclusions(s)}
         ${s.unmapped_total ? `<details class="ca-why"><summary>Belum dipetakan · ${Number(s.unmapped_total)} penawaran</summary>
@@ -392,12 +439,27 @@ window.loadAutoCatalog = async function (root, owner, filter = {}) {
         if (action === "products") return void window.loadProducts(true);
         if (!owner) return;
         if (action === "refresh") return void load("refresh");
+        if (action==="targets") {
+            const panel=button.closest("[data-group]");
+            const group=data.target_groups[panel.dataset.group];
+            const op=panel.querySelector("[data-format]").value;
+            const keys=[...panel.querySelectorAll("[data-pick]:checked")].map(b=>group.offers[b.dataset.pick].key);
+            const revision=data.revision;
+            if (group.options[op] && keys.length && await officeConfirm(
+                group.brand+" · "+group.seller+" · "+keys.length+" penawaran. "+targetNames[group.options[op]]+
+                ". Sudah cocok dengan Digiflazz? Produk yang lolos pemeriksaan harga mengikuti pengaturan publikasi toko.")) {
+                await load("change",{action:op,keys,revision});
+                const next=root.querySelector(".ca-targets");
+                if (next) next.open=true;
+            }
+            return;
+        }
         const item = data.items[button.dataset.row];
-        if (action === "separate" && item?.target_options) {
+        if (action === "separate" && item?.target_options && (Object.keys(item.target_options).length>1 || !item.target_options.separate)) {
             const choices = Object.fromEntries(Object.entries(item.target_options).map(([op,mode])=>[op,targetNames[mode]]));
             const answer = await officeForm("Tinjau isi ulang",
                 [["format","Format tujuan di Digiflazz",choices]], "Setujui format",
-                item.name+" · "+item.seller+" · "+item.sku+". Cek petunjuk di panel Digiflazz. Pilih hanya jika urutan dan pemisah cocok. Kalau ragu, batalkan.");
+                item.name+" · "+item.seller+" · "+item.sku+". "+(item.raw.desc || "")+". Cek petunjuk di panel Digiflazz. Pilih hanya jika urutan dan pemisah cocok. Kalau ragu, batalkan.");
             if (answer?.format) void load("change",{action:answer.format,revision:data.revision,key:item.key});
             return;
         }
