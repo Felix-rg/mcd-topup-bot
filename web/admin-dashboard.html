@@ -35,6 +35,7 @@
     #giftPanel input,#giftPanel select {width:100%;background:#202020;color:white;border:1px solid #494742;border-radius:9px;padding:9px;margin-top:5px}
     #giftPanel article {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;border-top:1px solid #393631;padding:12px 0;overflow-wrap:anywhere}
     </style>
+    <link rel="stylesheet" href="/web/css/operations.css?v=1">
 </head>
 <body class="admin-body">
     <nav class="navbar navbar-dark admin-topbar d-md-none sticky-top">
@@ -269,6 +270,26 @@
                 </div>
 
                 <div id="promo_container" style="display: none;">
+                    <details id="growth-panel" class="lx-tools" hidden>
+                      <summary>Loyalitas &amp; reseller</summary>
+                      <details>
+                        <summary>+ Buat program voucher</summary>
+                        <p>Member mendapat satu voucher setelah mencapai target transaksi sukses tanpa diskon sejak program dimulai. Untuk mitra, pesanan dihitung sejak aktivasi. Klaim dan pemakaian berakhir bersamaan.</p>
+                        <form class="lx-kpis">
+                          <label>Nama program<input name="title" required minlength="3" maxlength="65" placeholder="Belanja rutin"></label>
+                          <label>Peserta<select name="audience"><option value="all">Semua member</option><option value="partner">Reseller aktif</option></select></label>
+                          <label>Target transaksi<input type="number" required name="goal" min="1" max="500" value="5"></label>
+                          <label>Min. tiap transaksi (Rp)<input type="number" required name="qualifying" min="1" max="100000000"></label>
+                          <label>Potongan (Rp)<input type="number" required name="amount" min="1" max="1000000"></label>
+                          <label>Min. belanja voucher (Rp)<input type="number" required name="minimum" min="1" max="100000000"></label>
+                          <label>Jumlah voucher<input type="number" required name="quantity" min="1" max="500"></label>
+                          <label>Anggaran (Rp)<input type="number" required name="budget" min="1" max="100000000"></label>
+                          <label>Masa berlaku (hari)<input type="number" name="days" min="1" max="180" required value="30"></label>
+                          <output></output><button class="lx-main">Tinjau program</button>
+                        </form>
+                      </details>
+                      <div data-results role="status">Memuat program…</div>
+                    </details>
                     <details id="giftPanel" class="table-custom p-3 mb-3" hidden></details>
                     <div class="table-custom p-3">
                         <div class="promo-list-toolbar" aria-label="Filter daftar promo">
@@ -479,6 +500,9 @@
 
                 <section id="careAdmin" style="display:none"></section>
                 <div id="order_container">
+                    <details id="ops-panel" class="lx-tools" hidden open>
+                      <summary>Kondisi toko</summary><div>Memeriksa layanan…</div>
+                    </details>
                     <div class="d-flex flex-wrap gap-2 mb-3">
                         <button class="btn btn-outline-light" onclick="openOrderQueue('')">Semua transaksi</button>
                         <button class="btn btn-outline-warning" onclick="openOrderQueue('LATE_PAYMENT')">Pembayaran setelah pembatalan</button>
@@ -1169,8 +1193,9 @@
     <script src="/web/js/api-builder.js?v=4"></script>
     <script src="/web/js/payment-sandbox.js?v=3"></script>
     <script src="/web/js/rewards.js?v=1"></script>
-    <script src="/web/js/dashboard.js?v=visits1"></script>
-    <script defer src="/web/js/care.js?v=4"></script>
+    <script src="/web/js/operations.js?v=1"></script>
+    <script src="/web/js/dashboard.js?v=ops1"></script>
+    <script defer src="/web/js/care.js?v=5"></script>
 <script src="/web/js/provider-media.js?v=6"></script>
 </body>
 </html>

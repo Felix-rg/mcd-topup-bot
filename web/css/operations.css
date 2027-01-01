@@ -1,0 +1,23 @@
+.lx-tools{font-size:.93rem;min-width:0;background:#131315;color:#efece6;padding:clamp(14px,2vw,22px);border-radius:16px;border:1px solid #443c2e;margin-bottom:16px;overflow-wrap:anywhere}
+.lx-tools[hidden]{display:none!important}
+.lx-tools summary{font-weight:700;cursor:pointer;color:#ffdb89;line-height:1.5}
+.lx-tools details,.lx-tools h6,.lx-tools p,.lx-tools .lx-flow,.lx-tools .lx-kpis{margin:14px 0 0}
+.lx-tools h6{font-weight:700;color:#f9f7f2;font-size:1rem;margin-bottom:8px}
+.lx-tools article,.lx-tools .lx-flow{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.lx-tools article{justify-content:space-between;border-top:1px solid #353436;margin-top:10px;padding-top:14px}
+.lx-tools small{color:#c8c3ba;font-size:.83rem;display:block;line-height:1.5}
+.lx-tools .lx-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(174px,100%),1fr));gap:10px;align-items:stretch}
+.lx-tools .lx-metric{background:#1e1e20;border-radius:12px;padding:14px;display:grid;gap:4px}
+.lx-tools .lx-metric[data-ok] b:before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#999;margin-right:8px}
+.lx-tools .lx-metric[data-ok=true] b:before{background:#75d3a6}
+.lx-tools .lx-metric[data-ok=false] b:before{background:#f79462}
+.lx-tools button,.lx-tools select,.lx-tools input{background:#0d0d0f;border-radius:10px;padding:9px 12px;color:#fafafa;border:1px solid #464443;min-height:42px;max-width:100%}
+.lx-tools input,.lx-tools select{display:block;margin-top:6px;width:100%;min-width:0;font-size:16px}
+.lx-tools button{color:#ffda8a;border-color:#675638;font-weight:600;font-size:.88rem}
+.lx-tools button:hover,.lx-tools .lx-main{background:#f8cd76;color:#14110c}
+.lx-tools button:disabled{opacity:.6}
+.lx-tools output{color:#f8cd76;font-weight:700}
+.lx-tools progress{width:100%;height:10px;accent-color:#f8cd76}
+.lx-tools .lx-calc{display:grid;gap:8px;width:100%;grid-template-columns:minmax(0,1fr) auto;align-items:end}
+.lx-tools .lx-calc small{grid-column:1/-1}
+@media(max-width:480px){.lx-tools .lx-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.lx-tools .lx-metric{padding:10px}.lx-tools form.lx-kpis{grid-template-columns:1fr}.lx-tools button{min-height:44px}}

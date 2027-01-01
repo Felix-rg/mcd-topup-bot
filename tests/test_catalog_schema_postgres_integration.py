@@ -1405,3 +1405,13 @@ def test_auto_catalog_on_postgres(disposable_databases):
     from auto_catalog_scenario import run_isolated
     target = disposable_databases.create("auto")
     run_isolated(target.url.render_as_string(hide_password=False))
+
+
+def test_rewards_and_operations_on_postgres(disposable_databases):
+    target = disposable_databases.create("gifts")
+    env = _RedactedEnvironment(os.environ)
+    env.update(APP_ENV="test", DATABASE_URL=target.url.render_as_string(hide_password=False),
+               DEFAULT_ADMIN_USERNAME="owner", DEFAULT_ADMIN_PASSWORD="local-test-owner",
+               DIGIFLAZZ_BALANCE_WATCH_ENABLED="true", PYTHONPATH=str(ROOT))
+    subprocess.run([sys.executable, str(ROOT / "tests" / "test_rewards_funds.py")],
+                   cwd=ROOT, env=env, check=True, timeout=70)

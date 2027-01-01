@@ -22,6 +22,7 @@ from app.core import connections as vault
 from app.core.database import get_engine, init_db
 from app.core.auto_schema import install_auto_schema
 from app.services.visitors import install as install_visitors
+from app.services.operations import install as install_operations
 from app.services.google_identity import install_google_schema
 from app.services.care import install as install_care
 from app.services.admin_security import install as install_admin
@@ -156,6 +157,7 @@ def backup(preflight=None):
         tmp = vault.receipt().with_name(uuid4().hex)
         tmp.write_text(manifest["restore_verified_at"])
         tmp.replace(vault.receipt())
+        vault.receipt().with_name("backup-failed").unlink(missing_ok=True)
     print(f"Backup dan uji pemulihan berhasil ({folder.name}, {len(images)} gambar)")
     return file
 
@@ -227,6 +229,7 @@ async def recover():
     await install_auto_schema(get_engine())
     await install_admin(get_engine())
     await install_visitors(get_engine())
+    await install_operations(get_engine())
     async with get_engine().begin() as conn:
         await conn.execute(text("DELETE FROM admin_sessions"))
     await install_care()
@@ -347,6 +350,12 @@ async def main(command):
                 await asyncio.to_thread(backup)
                 await install_auto_schema(get_engine())
                 await check()
+            elif command == "migrate-operations":
+                await asyncio.to_thread(backup)
+                await install_visitors(get_engine())
+                await install_care()
+                await install_operations(get_engine())
+                await check()
             elif command == "migrate-visitors":
                 await asyncio.to_thread(backup)
                 await install_visitors(get_engine())
@@ -360,7 +369,12 @@ async def main(command):
                 await install_google_schema(get_engine())
                 print("Tabel identitas Google siap.")
             elif command == "backup":
-                await asyncio.to_thread(backup)
+                try:
+                    await asyncio.to_thread(backup)
+                except (Exception, SystemExit):
+                    if os.getenv("LIXAFA_CONNECTIONS") == "1":
+                        vault.receipt().with_name("backup-failed").write_text(now())
+                    raise
             elif command == "export":
                 await asyncio.to_thread(export_backup)
             elif command == "recover":
@@ -377,5 +391,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("recover-admin", "migrate-admin", "migrate-care", "migrate-visitors", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("migrate-operations", "recover-admin", "migrate-admin", "migrate-care", "migrate-visitors", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

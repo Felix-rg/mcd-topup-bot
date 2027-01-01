@@ -1,5 +1,7 @@
 # Menjalankan LIXAFA di VPS
 
+Untuk update panel operasi, program member dan reseller, ikuti [migrasi dan jadwal backup](operasi-mitra.md).
+
 Jalur ini memakai satu VPS Linux, Docker Compose, Caddy, FastAPI dengan satu worker, dan PostgreSQL 17. Mesin pengiriman berjalan di dalam proses aplikasi. Katalog, transaksi dan media tersimpan di volume Docker. Instalasi awal memakai database baru dan menutup pembayaran.
 
 ## 1. Persiapan

@@ -409,7 +409,7 @@ def _tripay_transaction_list(response: Any) -> list[dict[str, Any]]:
     return []
 
 
-async def reconcile_payment_engine() -> None:
+async def reconcile_payment_engine(only_id=None) -> None:
     try:
         rows = await db_query(
             """
@@ -417,17 +417,18 @@ async def reconcile_payment_engine() -> None:
                    payment_expired_at, payment_last_check_at, invoice_url,
                    COALESCE(payment_creation_outcome, ''), COALESCE(amount, 0)
             FROM topup
-            WHERE (payment_status='UNPAID' AND (NULLIF(payment_reference, '') IS NOT NULL
+            WHERE (CAST(:only_id AS TEXT) IS NULL OR id=:only_id) AND (
+               (payment_status='UNPAID' AND (NULLIF(payment_reference, '') IS NOT NULL
                    OR payment_creation_outcome='SENT_UNKNOWN' OR payment_expired_at IS NOT NULL))
                OR (
                     (NULLIF(payment_reference, '') IS NOT NULL OR payment_creation_outcome='SENT_UNKNOWN') AND
                     payment_status IN ('CANCELED', 'CANCELLED')
                     AND COALESCE(topup_status, '')='FAILED'
                     AND COALESCE(refund_status, '') NOT IN ('PAYMENT_RECEIVED_AFTER_CANCEL','CANCEL_CONFIRMED','REFUNDED')
-               )
+               ))
             ORDER BY COALESCE(payment_last_check_at, created_at) ASC
             LIMIT 50
-            """
+            """, {"only_id":only_id}
         )
     except Exception as exc:
         logging.error(f"ENGINE DB ERROR (payment reconcile): {exc}")
@@ -936,7 +937,7 @@ async def provider_balance_watch_engine() -> None:
         logging.error(f"Error cek saldo Digiflazz: {exc}")
 
 
-async def _reconcile_unknown_provider_orders() -> None:
+async def _reconcile_unknown_provider_orders(only_id=None) -> None:
     if not await digiflazz_operation_allowed(DIGIFLAZZ_CAPABILITY_TRANSACTION_STATUS):
         return
 
@@ -945,10 +946,10 @@ async def _reconcile_unknown_provider_orders() -> None:
         SELECT id, COALESCE(target_id, phone), nominal,
                COALESCE(order_type, 'PREPAID'), provider_last_check_at, created_at
         FROM topup
-        WHERE payment_status='PAID'
+        WHERE payment_status='PAID' AND (CAST(:only_id AS TEXT) IS NULL OR id=:only_id)
           AND COALESCE(provider_outcome, '')='SENT_UNKNOWN'
           AND topup_status IN ('PROCESSING', 'PENDING_PROVIDER')
-        """
+        """, {"only_id":only_id}
     )
     for order_id, phone, sku, order_type, last_checked, created_at in rows:
         if _recently_checked(last_checked, PROVIDER_RECONCILE_INTERVAL_SECONDS):
@@ -1078,7 +1079,7 @@ async def polling_status_engine() -> None:
                 SELECT id, COALESCE(target_id, phone), nominal, COALESCE(provider_retry_count, 0),
                        COALESCE(order_type, 'PREPAID'), COALESCE(product_cost, price, 0)
                 FROM topup
-                WHERE topup_status='PROCESSING'
+                WHERE topup_status='PROCESSING' AND payment_status='PAID'
                   AND COALESCE(provider_outcome, 'NOT_SENT')='NOT_SENT'
                 """
             )
@@ -1273,8 +1274,20 @@ async def polling_status_engine() -> None:
     if not status_operations_allowed:
         return
 
+    await _check_pending_orders()
+
+
+async def reconcile_one(order_id):
+    # Use the same fences, ageing limits and payment checks as a background cycle.
+    await reconcile_payment_engine(order_id)
+    if await digiflazz_operation_allowed(DIGIFLAZZ_CAPABILITY_TRANSACTION_STATUS):
+        await _reconcile_unknown_provider_orders(order_id)
+        await _check_pending_orders(order_id)
+
+
+async def _check_pending_orders(only_id=None):
     try:
-        pending_orders = await db_query("SELECT id, COALESCE(target_id, phone), nominal, COALESCE(order_type, 'PREPAID'), provider_last_check_at, created_at FROM topup WHERE topup_status='PENDING_PROVIDER'")
+        pending_orders = await db_query("SELECT id, COALESCE(target_id, phone), nominal, COALESCE(order_type, 'PREPAID'), provider_last_check_at, created_at FROM topup WHERE topup_status='PENDING_PROVIDER' AND payment_status='PAID' AND COALESCE(provider_outcome,'')<>'SENT_UNKNOWN' AND (CAST(:only_id AS TEXT) IS NULL OR id=:only_id)", {'only_id':only_id})
     except Exception as exc:
         logging.error(f"ENGINE DB ERROR (pending orders): {exc}")
         return
@@ -1416,7 +1429,13 @@ async def reconcile_wallet_paid_orders() -> None:
         )
 
 
+last_cycle = None
+task_failures = set()
+
+
 async def auto_engine_loop() -> None:
+    global last_cycle
+    last_cycle = datetime.now(timezone.utc)
     while True:
         for task in (
             reconcile_wallet_paid_orders,
@@ -1429,6 +1448,9 @@ async def auto_engine_loop() -> None:
         ):
             try:
                 await task()
+                task_failures.discard(task.__name__)
             except Exception as exc:
+                task_failures.add(task.__name__)
                 logging.error("Engine task=%s error_type=%s", task.__name__, type(exc).__name__)
+        last_cycle = datetime.now(timezone.utc)
         await asyncio.sleep(settings.engine_poll_interval_seconds)

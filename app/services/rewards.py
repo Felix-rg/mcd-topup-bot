@@ -96,6 +96,7 @@ async def batches():
                    b.actor,b.target_id,COUNT(c.claimed_by) AS claimed,
                    CASE WHEN b.expires_at<=CURRENT_TIMESTAMP THEN 1 ELSE 0 END AS expired
             FROM gift_batches b JOIN gift_codes c ON b.id=c.batch_id
+            WHERE NOT EXISTS (SELECT 1 FROM loyalty_campaigns l WHERE l.batch_id=b.id)
             GROUP BY b.id ORDER BY b.created_at DESC LIMIT 100
         """))
         return [dict(row) for row in rows.mappings()]
@@ -134,22 +135,27 @@ async def redeem(code, customer):
                                    note="Hadiah "+batch["title"], connection=conn)
             return {"kind":"wallet", "amount":amount}
 
-        # Private customer voucher uses the normal pricing, quota and payment lifecycle.
-        voucher = "LX" + secrets.token_hex(7).upper()
-        promo_id = await conn.scalar(text("""
-            INSERT INTO promos(title,code,internal_code,rule_type,promo_type,discount_type,
-                calculation_type,discount_value,minimum_transaction,usage_limit,stackable,
-                exclusive,customer_segment,show_on_website,active,ends_at,timezone,created_by)
-            SELECT title,:code,:internal,'voucher','voucher','fixed','fixed',amount,minimum,
-                1,0,1,'specific',0,1,expires_at,'UTC',actor FROM gift_batches WHERE id=:id
-            RETURNING id
-        """), dict(code=voucher, internal="gift:"+voucher, id=batch["id"]))
-        await conn.execute(text("""
-            INSERT INTO promotion_customer_targets(promo_id,customer_id) VALUES(:promo,:customer)
-        """), dict(promo=promo_id, customer=customer))
-        await conn.execute(text("UPDATE gift_codes SET promo_id=:promo WHERE digest=:digest"),
-                           dict(promo=promo_id, digest=params["digest"]))
-        return {"kind":"discount", "amount":amount, "voucher":voucher, "minimum":batch["minimum"]}
+        return await private_discount(conn, batch, customer, params["digest"])
+
+
+async def private_discount(conn, batch, customer, digest):
+    amount = batch["amount"]
+    # Private customer voucher uses the normal pricing, quota and payment lifecycle.
+    voucher = "LX" + secrets.token_hex(7).upper()
+    promo_id = await conn.scalar(text("""
+        INSERT INTO promos(title,code,internal_code,rule_type,promo_type,discount_type,
+            calculation_type,discount_value,minimum_transaction,usage_limit,stackable,
+            exclusive,customer_segment,show_on_website,active,ends_at,timezone,created_by)
+        SELECT title,:code,:internal,'voucher','voucher','fixed','fixed',amount,minimum,
+            1,0,1,'specific',0,1,expires_at,'UTC',actor FROM gift_batches WHERE id=:id
+        RETURNING id
+    """), dict(code=voucher, internal="gift:"+voucher, id=batch["id"]))
+    await conn.execute(text("""
+        INSERT INTO promotion_customer_targets(promo_id,customer_id) VALUES(:promo,:customer)
+    """), dict(promo=promo_id, customer=customer))
+    await conn.execute(text("UPDATE gift_codes SET promo_id=:promo WHERE digest=:digest"),
+                       dict(promo=promo_id, digest=digest))
+    return {"kind":"discount", "amount":amount, "voucher":voucher, "minimum":batch["minimum"]}
 
 
 async def vouchers(customer):

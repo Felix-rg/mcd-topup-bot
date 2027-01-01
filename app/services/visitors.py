@@ -14,7 +14,7 @@ from app.database import db_execute, db_query
 
 WIB = timezone(timedelta(hours=7))
 COOKIE = "lx_visit"
-PAGES = re.compile(r"/(?:web/index\.html|promo/latest|(?:informasi|p)/[^/]+)?")
+PAGES = re.compile(r"/(?:web/index\.html|promo/latest|(?:informasi|p|game)/[^/]+)?")
 BOT = re.compile(r"bot\b|crawler|spider|slurp|preview|headless|facebookexternalhit|monitor|^curl/|^wget/|^python-", re.I)
 logger = logging.getLogger(__name__)
 

@@ -20,7 +20,18 @@ case "${1:-}" in
   panel)
     python3 deploy/panel.py
     ;;
-  migrate-care|migrate-visitors|migrate-catalog|migrate-google|check|backup|verify|report) compose run --rm -T ops "$1" ;;
+  migrate-operations|migrate-care|migrate-visitors|migrate-catalog|migrate-google|check|backup|verify|report) compose run --rm -T ops "$1" ;;
+  schedule-backup)
+    test "$PWD" = /opt/lixafa || { echo 'Jadwal memerlukan proyek di /opt/lixafa' >&2; exit 2; }
+    if crontab -l 2>/dev/null | grep -Eq '^[^#]*deploy/lixafa +backup'; then
+      echo 'Backup sudah dijadwalkan di cron. Periksa jadwal sebelum pindah ke systemd.' >&2
+      exit 2
+    fi
+    install -m 0644 deploy/lixafa-backup.service deploy/lixafa-backup.timer /etc/systemd/system/
+    systemctl daemon-reload
+    systemctl enable --now lixafa-backup.timer
+    systemctl list-timers lixafa-backup.timer
+    ;;
   start)
     compose up -d --wait db
     compose run --rm -T ops check
@@ -40,5 +51,5 @@ case "${1:-}" in
     tar -tf "$dest/snapshots.tar" >/dev/null
     echo "$dest/snapshots.tar"
     ;;
-  *) echo 'config DOMAIN | secure-admin | panel | recover-admin | build | initialize | owner | migrate-care | migrate-visitors | migrate-catalog | migrate-google | check | start | status | report | backup | verify | export | recover FILE' >&2; exit 2 ;;
+  *) echo 'config DOMAIN | secure-admin | panel | recover-admin | build | initialize | owner | migrate-operations | migrate-care | migrate-visitors | migrate-catalog | migrate-google | check | start | status | report | backup | schedule-backup | verify | export | recover FILE' >&2; exit 2 ;;
 esac

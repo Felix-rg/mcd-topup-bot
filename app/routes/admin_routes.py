@@ -18,7 +18,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy import bindparam, text
 
-from app.services import provider_media, rewards, visitors
+from app.services import provider_media, rewards, visitors, operations, growth
 from app.services.information import PAGES, read_information
 from app.services.store_footer import support_channels, telegram_username, whatsapp_number
 from app.database import db_execute, db_execute_rowcount, db_query, db_transaction
@@ -1731,6 +1731,8 @@ def _validate_admin_order_transition(
     if (payment_status or topup_status) and not reason:
         raise HTTPException(status_code=400, detail="Alasan perubahan status wajib diisi")
 
+    if next_payment in {"REFUND", "REFUNDED"} and next_payment != current_payment:
+        raise HTTPException(409, detail="Gunakan tindakan pengembalian dana.")
     if current_payment == "PAID" and next_payment in {"UNPAID", "EXPIRED", "CANCELED", "FAILED"}:
         raise HTTPException(status_code=409, detail="Payment PAID tidak boleh diturunkan")
     if current_payment == "REFUNDED" and next_payment != "REFUNDED":
@@ -1840,8 +1842,17 @@ def _date_bound(value: Optional[str], *, end_of_day: bool = False) -> Optional[d
         raise HTTPException(400, detail="Tanggal laporan tidak valid") from None
 
 
+# Use identical conditions for the action shown in the panel and the atomic write.
+_REFUND_ALLOWED = """(payment_status='PAID' OR refund_status='PAYMENT_RECEIVED_AFTER_CANCEL')
+              AND COALESCE(refund_status,'') <> 'REFUNDED'
+              AND (provider_claim_expires_at IS NULL OR provider_claim_expires_at<=CURRENT_TIMESTAMP)
+              AND ((topup_status='SUCCESS' AND COALESCE(provider_outcome,'NOT_SENT') IN ('SUCCESS','NOT_SENT'))
+                OR (topup_status='FAILED' AND COALESCE(provider_outcome,'NOT_SENT') IN ('NOT_SENT','FAILED'))
+                OR (topup_status='PROCESSING' AND payment_method='WALLET' AND COALESCE(provider_outcome,'NOT_SENT')='NOT_SENT'))"""
+
+
 def _order_select_sql() -> str:
-    return """
+    return f"""
         SELECT
             t.id,
             t.phone,
@@ -1880,7 +1891,9 @@ def _order_select_sql() -> str:
             t.provider_price,
             t.provider_selling_price,
             t.provider_last_balance,
-            t.provider_payload, t.tripay_payload, fq.merchant_fee, fs.fee
+            t.provider_payload, t.tripay_payload, fq.merchant_fee, fs.fee,
+            CASE WHEN {_REFUND_ALLOWED} THEN 1 ELSE 0 END,
+            COALESCE(t.provider_outcome, 'NOT_SENT')
         FROM topup t
         LEFT JOIN finance_quotes fq ON fq.order_id=t.id
         LEFT JOIN finance_settlements fs ON fs.order_id=t.id
@@ -1999,6 +2012,9 @@ def _order_dict(row: tuple[Any, ...]) -> Dict[str, Any]:
         "provider_selling_price": round(_float_value(row[35]), 2),
         "provider_last_balance": round(_float_value(row[36]), 2),
         "provider_payload": row[37] or "",
+        "can_refund": bool(len(row)>41 and row[41]),
+        "can_retry": bool(len(row)>42 and row[42]=="NOT_SENT" and topup_status=="FAILED"
+                          and payment_status=="PAID" and not row[19]),
         "estimated_profit": round(estimated_profit, 2),
         "realized_profit": round(realized_profit, 2),
     }
@@ -2938,6 +2954,54 @@ async def _reward_owner(admin: Dict[str, Any] = Depends(_require_permission("pro
     if admin.get("role") != "owner":
         raise HTTPException(403, "Hanya owner yang bisa mengelola hadiah.")
     return admin
+
+
+async def _ops_owner(admin: Dict[str, Any] = Depends(_require_permission("orders:manage"))):
+    if admin.get("role") != "owner":
+        raise HTTPException(403, "Khusus owner.")
+    return admin
+
+
+@router.get("/api/operations")
+async def operations_status(_: Dict[str, Any] = Depends(_ops_owner)):
+    return await operations.snapshot()
+
+
+@router.post("/api/operations/{order_id}/check")
+async def check_issue(order_id: str, admin: Dict[str, Any] = Depends(_ops_owner)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409, "Keluar dari mode uji sebelum memeriksa pesanan asli.")
+    return await operations.nudge(order_id,admin["username"])
+
+
+@router.get("/api/growth")
+async def growth_admin(page: int = Query(default=1,ge=1,le=100000), _: Dict[str, Any] = Depends(_reward_owner)):
+    return await growth.admin(page)
+
+
+@router.post("/api/growth/partner/{customer_id}")
+async def partner_review(customer_id: int, payload: growth.Decision, admin: Dict[str, Any] = Depends(_reward_owner)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409,"Keluar dari mode uji.")
+    async with db_transaction() as db:
+        await growth.decide(db,customer_id,payload,admin["username"])
+        await _write_audit_log(admin,action="partner.review",entity_type="customer",entity_id=customer_id,
+                               before=payload.previous,after=payload.status,connection=db)
+    return {"ok":True}
+
+
+@router.post("/api/growth/program")
+async def create_program(payload: growth.Program, admin: Dict[str, Any] = Depends(_reward_owner)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409,"Keluar dari mode uji.")
+    row = await db_query("SELECT password FROM admin WHERE username=:name AND active=1",
+                         {"name": admin["username"]})
+    if not row or not await asyncio.to_thread(verify_password, payload.password.get_secret_value(), row[0][0]):
+        raise HTTPException(409,"Periksa kata sandi owner.")
+    return await growth.launch(payload,admin["username"])
 
 
 @router.get("/api/rewards")
@@ -3934,7 +3998,7 @@ async def retry_order(
             provider_claim_expires_at=NULL,
             note=:note,
             status_updated_at=CURRENT_TIMESTAMP
-        WHERE id=:id AND topup_status='FAILED' AND COALESCE(provider_outcome, 'NOT_SENT')='NOT_SENT'
+        WHERE id=:id AND payment_status='PAID' AND topup_status='FAILED' AND COALESCE(provider_outcome, 'NOT_SENT')='NOT_SENT'
         """,
         {"id": order_id, "note": retry_reason},
     )
@@ -3995,10 +4059,15 @@ async def update_order_status(
     reason = _clean_text(payload.note)
     _validate_admin_order_transition(before, payment_status=payment_status, topup_status=topup_status, reason=reason)
 
-    await db_execute(
-        f"UPDATE topup SET {', '.join(updates)}, status_updated_at=CURRENT_TIMESTAMP WHERE id=:id",
+    values.update(old_payment=before["payment_status"], old_status=before["topup_status"])
+    if not await db_execute_rowcount(
+        f"UPDATE topup SET {', '.join(updates)}, status_updated_at=CURRENT_TIMESTAMP "
+        "WHERE id=:id AND payment_status=:old_payment AND topup_status=:old_status "
+        "AND COALESCE(provider_outcome,'NOT_SENT') NOT IN ('SENT_UNKNOWN','PENDING_PROVIDER') "
+        "AND (provider_claim_expires_at IS NULL OR provider_claim_expires_at<=CURRENT_TIMESTAMP)",
         values,
-    )
+    ):
+        raise HTTPException(409, detail="Status sedang berubah. Tunggu hasil rekonsiliasi.")
     after = await _fetch_order_detail(order_id)
     await _write_audit_log(
         admin,
@@ -4029,43 +4098,36 @@ async def refund_order(
             detail="Hanya order berstatus PAID atau pembayaran setelah pembatalan yang bisa ditandai refund",
         )
 
-    note = _clean_text(payload.note) or "Refund manual dari dashboard admin"
-    refund_rows = await db_query(
-        "SELECT customer_id, payment_method, amount FROM topup WHERE id=:id",
-        {"id": order_id},
-    )
-    await db_execute(
-        """
-        UPDATE topup
-        SET payment_status='REFUNDED',
-            refund_status='REFUNDED',
-            refund_note=:note,
-            refunded_at=CURRENT_TIMESTAMP,
-            topup_status=CASE
-                WHEN topup_status='SUCCESS' THEN topup_status
-                ELSE 'FAILED'
-            END,
-            status_updated_at=CURRENT_TIMESTAMP
-        WHERE id=:id
-        """,
-        {"id": order_id, "note": note},
-    )
-    if before["payment_status"] != "REFUNDED" and refund_rows:
-        customer_id, payment_method, amount = refund_rows[0]
-        if customer_id and str(payment_method or "").upper() == "WALLET":
-            await _wallet_add_entry(
-                customer_id=int(customer_id),
-                entry_type="CREDIT",
-                amount=_float_value(amount),
-                reference_type="refund",
-                reference_id=order_id,
-                idempotency_key=f"refund:{order_id}",
-                actor=admin.get("username") or "admin",
-                note=note,
-            )
-    after = await _fetch_order_detail(order_id)
-    await _write_audit_log(admin, action="order.refund", entity_type="topup", entity_id=order_id, before=before, after=after)
-    return {"success": True, "message": "Order ditandai refund", "order": after}
+    note = _clean_text(payload.note)
+    if not note or len(note)>500:
+        raise HTTPException(422, "Sertakan alasan dan referensi pengembalian (maks. 500 karakter).")
+    async with db_transaction() as conn:
+        # Compete with dispatch and retry on the order row. A live or uncertain send
+        # cannot be cancelled by labelling the payment refunded.
+        refunded = (await conn.execute(text(f"""
+            UPDATE topup SET payment_status='REFUNDED', refund_status='REFUNDED',
+                refund_note=:note, refunded_at=CURRENT_TIMESTAMP, status_updated_at=CURRENT_TIMESTAMP,
+                topup_status=CASE WHEN topup_status='SUCCESS' THEN 'SUCCESS' ELSE 'FAILED' END
+            WHERE id=:id AND payment_status=:payment AND topup_status=:status
+              AND {_REFUND_ALLOWED}
+            RETURNING customer_id, payment_method, amount
+        """), dict(id=order_id, note=note, payment=before["payment_status"], status=before["topup_status"]))).first()
+        if not refunded:
+            state = await conn.scalar(text("SELECT payment_status FROM topup WHERE id=:id"), {"id":order_id})
+            if state != "REFUNDED":
+                raise HTTPException(409, "Status berubah atau pengiriman belum pasti. Tunggu rekonsiliasi sebelum refund.")
+        else:
+            customer_id, method, amount = refunded
+            if str(method).upper() == "WALLET":
+                if not customer_id:
+                    raise HTTPException(409, "Akun wallet tidak ditemukan.")
+                await wallet_add_entry(customer_id=int(customer_id), entry_type="CREDIT",
+                    amount=_float_value(amount), reference_type="refund", reference_id=order_id,
+                    idempotency_key=f"refund:{order_id}", actor=admin.get("username") or "admin",
+                    note=note, connection=conn)
+            await _write_audit_log(admin, action="order.refund", entity_type="topup", entity_id=order_id,
+                before=before, after={"payment_status":"REFUNDED","note":note,"method":method}, connection=conn)
+    return {"success": True, "message": "Pengembalian tercatat", "order": await _fetch_order_detail(order_id)}
 
 
 @router.get("/api/visitors")

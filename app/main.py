@@ -21,7 +21,7 @@ from app.core.settings import settings
 from app.core import connections
 from app.engine import auto_engine_loop
 from app.services.store_footer import storefront_html
-from app.services import visitors, admin_security, catalog_automation, catalog_popularity, media, provider_media
+from app.services import game_pages, operations, visitors, admin_security, catalog_automation, catalog_popularity, media, provider_media
 from app.services.care import install as install_care
 from app.routes import topup_routes, trial, care
 from app.routes.admin_routes import router as admin_router
@@ -42,13 +42,15 @@ async def lifespan(_: FastAPI):
     catalog_task = asyncio.create_task(catalog_automation.scheduler())
     app.state.catalog_task = catalog_task
     popularity = asyncio.create_task(catalog_popularity.scheduler())
+    monitor = asyncio.create_task(operations.scheduler())
     covers = asyncio.create_task(provider_media.scheduler())
     try:
         yield
     finally:
+        monitor.cancel()
         covers.cancel()
         popularity.cancel()
-        await asyncio.gather(covers, popularity, return_exceptions=True)
+        await asyncio.gather(monitor, covers, popularity, return_exceptions=True)
         catalog_task.cancel()
         engine_task.cancel()
         await asyncio.gather(catalog_task, return_exceptions=True)
@@ -209,9 +211,10 @@ async def robots():
 @app.get("/sitemap.xml")
 async def sitemap():
     paths = []
-    if settings.is_production and settings.accepts_orders and not settings.checkout_allowed_ips:
+    if settings.is_production and settings.accepts_orders and not settings.checkout_allowed_ips and not connections.state.get("trial"):
         pages = (await topup_routes.get_public_pages())["pages"]
         paths = ["/", "/promo/latest", *("/informasi/" + slug for slug in topup_routes.PAGES)] + ["/p/" + quote(page["slug"], safe="") for page in pages]
+        paths.extend(game_pages.published(await topup_routes.storefront_catalog()))
     origin = settings.app_base_url.rstrip("/")
     urls = "".join(f"<url><loc>{escape(origin + path)}</loc></url>" for path in paths)
     xml = f'<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{urls}</urlset>'
@@ -243,6 +246,21 @@ def home():
     if connections.state.get("trial"):
         return RedirectResponse("/uji",status_code=307)
     return HTMLResponse(storefront_html())
+
+
+@app.get("/game/{slug}", response_class=HTMLResponse)
+async def game_page(slug: str):
+    if connections.state.get("trial"):
+        return RedirectResponse("/uji", status_code=307)
+    if not re.fullmatch(r"[a-z0-9-]{1,80}-[0-9a-f]{10}", slug):
+        raise HTTPException(404, "Game tidak ditemukan.")
+    games = game_pages.published(await topup_routes.storefront_catalog())
+    game = games.get("/game/" + slug)
+    if not game:
+        return HTMLResponse('<html lang="id"><title>Game tidak tersedia</title>'
+                            '<h1>Game sedang tidak tersedia</h1><a href="/">Buka katalog LIXAFA</a></html>',
+                            status_code=404, headers={"X-Robots-Tag": "noindex"})
+    return HTMLResponse(game_pages.render(game, settings.app_base_url))
 
 
 @app.get("/uji")

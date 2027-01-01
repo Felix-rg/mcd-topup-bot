@@ -411,7 +411,7 @@ async function loadSiteBranding() {
         const footerLogo = document.querySelector(".footer-logo img");
         if (footerLogo && logoUrl) footerLogo.src = logoUrl;
 
-        document.title = `${siteName} | Top Up Game, Pulsa dan Produk Digital`;
+        if (!document.querySelector('meta[name="lx-game"]')) document.title = `${siteName} | Top Up Game, Pulsa dan Produk Digital`;
 
         document.querySelectorAll("[data-site-name]").forEach((element) => {
             element.textContent = siteName;
@@ -855,6 +855,7 @@ function setCustomerSession(token, customer) {
     const previousPhone = document.getElementById("wa_pembeli")?.value || "";
     const transition = selectionPromoTransition(document.getElementById("promo_code")?.value, appliedPromoCode);
     if (customerToken !== (token || "")) {
+        window.resetProgram?.();
         window.dispatchEvent(new Event("care-reset"));
         const gifts = document.getElementById("memberGifts");
         if (gifts) {
@@ -1242,6 +1243,7 @@ window.loadCustomerAccount = async function() {
 
         renderMemberActivity(orders.orders || [], wallet.ledger || []);
         renderGifts(wallet.vouchers || []);
+        window.showProgram?.();
     } catch (error) {
         if (loadingToken !== customerToken) return;
         setCustomerSession("", null);
@@ -1629,15 +1631,16 @@ async function loadProducts() {
         container.innerHTML = `<div class="empty-storefront">Memuat katalog produk...</div>`;
     }
     try {
-        const res = await shopRequest("/api/products");
+        const res = await shopRequest(trialStore ? "/api/products" : "/api/products?compact=true");
         if (!res.ok) throw new Error("Gagal mengambil data produk");
         const data = await res.json();
         if (Array.isArray(data)) {
             products = data;
             productCategories = [];
         } else {
-            products = Array.isArray(data.products) ? data.products : [];
             productCategories = Array.isArray(data.categories) ? data.categories : [];
+            products = Array.isArray(data.products) ? data.products :
+                productCategories.flatMap(c => c.providers.flatMap(p => p.items || []));
         }
         if (!productCategories.length) productCategories = groupFlatCatalog(products);
         providerIndex = Object.create(null);
@@ -1655,7 +1658,9 @@ async function loadProducts() {
         }
         renderGameList();
         renderFinder();
-        visitPromoCatalog(waitingPromoLink || "/" + window.location.hash);
+        const deep = document.querySelector('meta[name="lx-game"]')?.content;
+        const link = deep && !window.location.hash ? "/#produk-section?category=Games&provider=" + encodeURIComponent(deep) : "/" + window.location.hash;
+        visitPromoCatalog(waitingPromoLink || link);
         waitingPromoLink = "";
     } catch (e) {
         catalogError = true;
@@ -2281,6 +2286,13 @@ function openGameOrder(provider, category) {
     appliedPromoCode = null;
     lastConfirmedQuoteKey = "";
     document.getElementById("game-title").innerText = provider;
+    const gameLink = document.getElementById("game-link");
+    if (gameLink) {
+        const target = selectedProviderData.landing_path;
+        gameLink.hidden = trialStore || !/^\/game\/[a-z0-9-]+$/.test(target || "");
+        if (!gameLink.hidden) gameLink.href = target;
+        else gameLink.removeAttribute("href");
+    }
     const providerImage = document.getElementById("game-image");
     const art = productArtwork(selectedProviderData);
     providerImage.hidden = false;
@@ -2325,6 +2337,16 @@ function resetCheckoutState() {
 window.resetCheckoutState = resetCheckoutState;
 
 function showHome() {
+    const game = document.querySelector('meta[name="lx-game"]');
+    if (game) {
+        game.remove();
+        history.replaceState(null, "", "/");
+        document.querySelector(".hero-title").textContent = "Mau top up";
+        document.querySelector(".hero-title-accent").textContent = "apa hari ini?";
+        document.querySelector(".hero-desc").textContent = "Pilih produk, cek total harga, lalu pantau pesananmu di sini.";
+        document.title = "LIXAFA | Top Up Game, Pulsa dan Produk Digital";
+        document.querySelector('link[rel="canonical"]').href = "/";
+    }
     document.getElementById("order-view").classList.remove("active");
     document.getElementById("home-view").classList.add("active");
     if (typeof setActiveNavSection === "function") setActiveNavSection("home");

@@ -1,0 +1,9 @@
+[Unit]
+Description=LIXAFA scheduled backup at 02.15 WIB
+
+[Timer]
+OnCalendar=*-*-* 02:15:00 Asia/Jakarta
+Persistent=true
+
+[Install]
+WantedBy=timers.target

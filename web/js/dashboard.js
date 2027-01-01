@@ -918,6 +918,7 @@ window.loadOrders = async function() {
     hideWorkspace();
     setActiveMenu("nav-orders");
     void loadVisitors();
+    void window.loadOperations?.();
     byId("page-title").innerText = "Operasional Transaksi";
     byId("order_container").style.display = "block";
     byId("main_table").innerHTML = `<tbody><tr><td class="text-center p-4">Memuat transaksi...</td></tr></tbody>`;
@@ -948,8 +949,8 @@ window.loadOrders = async function() {
             const late = order.refund_status === "PAYMENT_RECEIVED_AFTER_CANCEL";
             const actionButtons = `
                 <button class="btn btn-sm btn-outline-primary" onclick="showOrderDetail('${escapeJs(order.id)}')"><i class="bi bi-eye"></i> Detail</button>
-                ${canManage && !late && order.payment_status === "PAID" ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>` : ""}
-                ${canManage && (late || order.payment_status === "PAID") ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> ${late ? "Catat refund manual" : "Pengembalian dana"}</button>` : ""}
+                ${canManage && order.can_retry ? `<button class="btn btn-sm btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>` : ""}
+                ${canManage && order.can_refund ? `<button class="btn btn-sm btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> ${late ? "Catat refund manual" : "Pengembalian dana"}</button>` : ""}
             `;
             return `
                 <tr>
@@ -1028,7 +1029,7 @@ function renderOrderDetail(order) {
             <div class="col-md-6 mb-2">
                 <label class="form-label fw-bold">Status pembayaran</label>
                 <select id="detail_payment_status" class="form-select">
-                    ${["UNPAID", "PAID", "EXPIRED", "CANCELED", "FAILED", "REFUNDED"].map((item) => `<option value="${item}" ${order.payment_status === item ? "selected" : ""}>${officeStatus(item)}</option>`).join("")}
+                    ${["UNPAID", "PAID", "EXPIRED", "CANCELED", "FAILED", "REFUNDED"].filter(item=>item!=="REFUNDED"||order.payment_status===item).map((item) => `<option value="${item}" ${order.payment_status === item ? "selected" : ""}>${officeStatus(item)}</option>`).join("")}
                 </select>
             </div>
             <div class="col-md-6 mb-2">
@@ -1049,8 +1050,8 @@ function renderOrderDetail(order) {
         <div class="d-flex flex-wrap gap-2 justify-content-end">
             <button class="btn btn-outline-primary" onclick="syncOrderTripay('${escapeJs(order.id)}')"><i class="bi bi-credit-card"></i> Sync Tripay</button>
             <button class="btn btn-outline-info" onclick="syncOrderProvider('${escapeJs(order.id)}')"><i class="bi bi-lightning-charge"></i> Sync Provider</button>
-            <button class="btn btn-outline-warning" onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>
-            <button class="btn btn-outline-danger" onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Pengembalian dana</button>
+            <button class="btn btn-outline-warning" ${order.can_retry?"":"hidden"} onclick="retryOrder('${escapeJs(order.id)}')"><i class="bi bi-arrow-repeat"></i> Coba lagi</button>
+            <button class="btn btn-outline-danger" ${order.can_refund?"":"hidden"} onclick="refundOrder('${escapeJs(order.id)}')"><i class="bi bi-cash-coin"></i> Pengembalian dana</button>
             <button class="btn btn-primary" onclick="saveOrderStatus()"><i class="bi bi-save"></i> Simpan Status</button>
         </div>` : "";
 
@@ -1120,7 +1121,16 @@ window.syncOrderProvider = async function(orderId) {
 
 window.refundOrder = async function(orderId) {
     if (!ensurePermission("orders:manage")) return;
-    const result=await officeForm("Catat pengembalian dana",[["note","Alasan pengembalian"]],"Konfirmasi pengembalian","Pesanan "+orderId);
+    let info;
+    try { info=await api("/admin/api/orders/"+encodeURIComponent(orderId)); }
+    catch(err){return showError(err,"Gagal memuat status terbaru.");}
+    if (!info.can_refund) return officeInfo("Pengembalian belum tersedia. Periksa status terakhir dan tunggu konfirmasi pemasok sebelum mengembalikan dana.");
+    const wallet=info.payment_method==="WALLET";
+    const result=await officeForm(wallet?"Kembalikan saldo Wallet":"Catat refund eksternal",
+        [["note",wallet?"Alasan pengembalian":"Alasan dan referensi transfer yang sudah selesai"]],
+        wallet?"Kreditkan saldo":"Sudah dikembalikan", "Pesanan "+orderId+" · "+info.topup_status+". "+
+        (wallet?"Saldo akun akan dikreditkan satu kali.":"Kembalikan dana melalui penyedia dahulu. Tombol ini hanya mencatat pengembalian.")+
+        (info.topup_status==="SUCCESS"?" Produk sudah terkirim. Periksa kembali sebelum melanjutkan.":""));
     if(!result)return;
     const {note}=result;
     try {
@@ -4262,6 +4272,7 @@ window.loadPromos = async function() {
     byId("page-title").innerText = "Manajemen Promo";
     byId("promo_actions").style.display = "block";
     byId("promo_container").style.display = "block";
+    void window.loadGrowth?.();
     void window.loadRewards(byId("giftPanel"), currentAdmin?.role === "owner");
     const globalSearchRow = document.querySelector(".admin-search-row");
     if (globalSearchRow) globalSearchRow.style.display = "none";

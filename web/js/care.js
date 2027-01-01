@@ -97,13 +97,22 @@
         });
         if (location.hash === "#bantuan") setTimeout(() => document.querySelector(".lc-launch").click(), 100);
     } else {
-        window.loadCare = () => {
+        window.loadCare = (context = {}) => {
             if (!ensurePermission("care:manage")) return;
             hideWorkspace();
             setActiveMenu("nav-care");
             byId("page-title").innerText = "LIXAFA Care";
             root.style.display = "flex";
             fitPanel();
+            if (context.live && !busy) {
+                if (scope !== "live") {
+                    scope = $("scope").value = "live";
+                    lastCount = null;
+                    ws?.close();
+                }
+                $("filter").value = context.order ? "all" : "queue";
+                $("find").value = context.order || "";
+            }
             select("");
         };
     }

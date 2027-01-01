@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Query
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
-from app.services import cover_art, supplier_funds, rewards
+from app.services import cover_art, supplier_funds, rewards, growth
 from app.services.store_footer import store_footer, support_channels, support_buttons
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
@@ -1707,6 +1707,33 @@ async def update_customer_me(
     )
     refreshed = await _customer_by_id(int(customer["id"]))
     return {"success": True, "customer": refreshed}
+
+
+async def _member_id(customer: Dict[str, Any] = Depends(_require_customer)):
+    from app.core import connections
+    if connections.state.get("trial"):
+        raise HTTPException(409, "Program member dijeda selama mode uji.")
+    return int(customer["id"])
+
+
+@router.get("/api/customer/programs")
+async def member_programs(page: int = Query(1,ge=1,le=100000),customer: int = Depends(_member_id)):
+    return await growth.member(customer,page)
+
+
+@router.post("/api/customer/programs/{campaign}/claim")
+async def claim_program(campaign: str,customer: int = Depends(_member_id)):
+    return await growth.claim(customer,campaign)
+
+
+@router.post("/api/customer/partner")
+async def request_partner(payload: growth.Application,customer: int = Depends(_member_id)):
+    return await growth.apply(customer,payload.shop)
+
+
+@router.post("/api/customer/partner/{order_id}/sale")
+async def partner_sale(order_id: str,payload: growth.Sale,customer: int = Depends(_member_id)):
+    return await growth.record(customer,order_id,payload.price)
 
 
 @router.post("/api/customer/redeem")
@@ -3460,13 +3487,17 @@ async def provider_cover(category: str = Query(max_length=80), name: str = Query
 
 
 @router.get("/api/products")
-async def get_public_products():
-    from app.services import catalog_popularity, provider_media
+async def get_public_products(compact: bool = False):
+    return await storefront_catalog(compact=compact, check_funds=True)
+
+
+async def storefront_catalog(*, compact=True, check_funds=False):
+    from app.services import catalog_popularity, game_pages, provider_media
     now_utc = datetime.now(timezone.utc)
     # Database timestamps are UTC without timezone in both SQLite and PostgreSQL.
     cutoff = now_utc.replace(tzinfo=None)
     covers = await provider_media.stored()
-    funds = await supplier_funds.overview() if settings.accepts_orders else None
+    funds = await supplier_funds.overview() if check_funds and settings.accepts_orders else None
     rows = await db_query(
         """
         SELECT
@@ -3648,6 +3679,8 @@ async def get_public_products():
             if cover and provider_media.available(cover["url"]):
                 for entry in [group, *group["items"]]:
                     entry.update(logo_url="", image_url=provider_media.display_url(cover), media_source=cover["source"])
+            if category_name == "Games":
+                group["landing_path"] = game_pages.path(brand)
             group["fallback_image_url"] = cover_art.fallback(category_name, brand)
             if not group["image_url"] and not group["logo_url"]:
                 group["image_url"] = group["fallback_image_url"]
@@ -3661,6 +3694,8 @@ async def get_public_products():
             }
         )
 
+    if compact:
+        return {"categories": grouped_categories}
     return {"categories": grouped_categories, "products": flat_products}
 
 

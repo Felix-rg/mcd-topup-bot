@@ -24,6 +24,14 @@ async def schema(conn):
     """))
     require(not duplicate, "Ada SKU yang sama setelah normalisasi")
     for query in (
+        "SELECT visit_day,visitor_hash FROM store_visits LIMIT 0",
+        "SELECT scope,stage,oid FROM care_threads LIMIT 0",
+        "SELECT channel,fingerprint,retry_at FROM ops_delivery LIMIT 0",
+        "SELECT order_id,requested_at FROM ops_watch LIMIT 0",
+        "SELECT customer_id,status FROM partner_accounts LIMIT 0",
+        "SELECT order_id,selling_price FROM partner_sales LIMIT 0",
+        "SELECT id,goal,batch_id FROM loyalty_campaigns LIMIT 0",
+        "SELECT campaign_id,customer_id FROM loyalty_claims LIMIT 0",
         "SELECT digest,batch_id,claimed_by,promo_id FROM gift_codes LIMIT 0",
         "SELECT id,amount,quantity,expires_at FROM gift_batches LIMIT 0",
         "SELECT revision,overhead FROM finance_catalog_snapshot LIMIT 0",
