@@ -3,7 +3,53 @@ set -eu
 cd "$(dirname "$0")/.."
 umask 077
 compose() { docker compose --env-file .env.vps --profile maintenance "$@"; }
+live_source() { compose exec -T app python - live < deploy/p5.py; }
+check_live() {
+  actual=$(live_source) || return 1
+  test "$actual" = "$1" || {
+    echo 'Kode aplikasi yang berjalan tidak sesuai.' >&2
+    return 1
+  }
+}
 case "${1:-}" in
+  p5)
+    git diff --quiet HEAD -- app web main.py catalog_schema.py requirements.txt scripts/vps.py deploy/lixafa deploy/p5.py Dockerfile compose.yaml ':!web/uploads' || {
+      echo 'Periksa perubahan lokal sebelum menjalankan P5.1.' >&2
+      exit 1
+    }
+    expected=$(python3 deploy/p5.py)
+    current=$(live_source)
+    if test "$current" = "$expected"; then
+      echo 'Kode app sudah cocok. Tidak perlu restart.'
+    else
+      test "${2:-}" = --update || {
+        echo 'Versi app berbeda. Gunakan p5 --update untuk memasang kode dari VPS.' >&2
+        exit 1
+      }
+      echo 'Versi app berbeda. Menyiapkan pembaruan.'
+      container=$(compose ps -q app)
+      previous=$(docker inspect --format '{{.Image}}' "$container")
+      test -n "$previous"
+    fi
+    compose build ops
+    check_live "$current"
+    compose run --rm -T --no-deps ops p5
+    if test "$current" != "$expected"; then
+      compose build app
+      check_live "$current"
+      if ! compose up -d --no-deps --no-build --wait app || ! check_live "$expected"; then
+        echo 'App baru gagal. Mencoba menjalankan image sebelumnya tanpa menimpa database.' >&2
+        docker image tag "$previous" lixafa-web:local
+        compose up -d --no-deps --no-build --wait app
+        check_live "$current"
+        echo 'App sebelumnya aktif kembali. Periksa penyebab kegagalan.' >&2
+        exit 1
+      fi
+    else
+      check_live "$expected"
+    fi
+    echo "P5.1 lulus untuk sumber $(git rev-parse --short HEAD). App sehat, checkout tertutup."
+    ;;
   config) python3 deploy/configure.py "${2:-}" ;;
   build) compose build app ops ;;
   initialize)
@@ -51,5 +97,5 @@ case "${1:-}" in
     tar -tf "$dest/snapshots.tar" >/dev/null
     echo "$dest/snapshots.tar"
     ;;
-  *) echo 'config DOMAIN | secure-admin | panel | recover-admin | build | initialize | owner | migrate-operations | migrate-care | migrate-visitors | migrate-catalog | migrate-google | check | start | status | report | backup | schedule-backup | verify | export | recover FILE' >&2; exit 2 ;;
+  *) echo 'config DOMAIN | secure-admin | panel | recover-admin | build | initialize | owner | migrate-operations | migrate-care | migrate-visitors | migrate-catalog | migrate-google | check | p5 [--update] | start | status | report | backup | schedule-backup | verify | export | recover FILE' >&2; exit 2 ;;
 esac

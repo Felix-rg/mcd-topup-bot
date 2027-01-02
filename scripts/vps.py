@@ -118,12 +118,17 @@ def restore_check(folder, manifest):
                     "SELECT (SELECT COUNT(*) FROM products), (SELECT COUNT(*) FROM topup), "
                     "(SELECT COUNT(*) FROM wallet_ledger), (SELECT COUNT(*) FROM admin)", db=scratch)
         require(len(checks.split("|")) == 4, "Tabel hasil restore belum lengkap")
+        if manifest.get("operations_schema"):
+            pg("psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-c",
+               "SELECT r.reason, m.threshold, c.code, f.joined_at, d.split_at "
+               "FROM ops_payment_reviews r, member_offers m, invite_codes c, "
+               "referrals f, member_destinations d LIMIT 0", db=scratch)
         return scratch
     finally:
         pg("dropdb", scratch, admin=True)
 
 
-def backup(preflight=None):
+def backup(preflight=None, *, before_migration=False, operations_schema=False):
     BACKUPS.mkdir(exist_ok=True, parents=True)
     folder = BACKUPS / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex[:8])
     folder.mkdir(mode=0o700)
@@ -145,7 +150,9 @@ def backup(preflight=None):
     if vault.FILE.is_file():
         shutil.copyfile(vault.FILE, folder / "accounts.bin")
         manifest["accounts_sha256"] = digest(folder / "accounts.bin")
-    manifest["before_migration"] = bool(preflight)
+    manifest["before_migration"] = bool(preflight) or before_migration
+    if operations_schema:
+        manifest["operations_schema"] = True
     if preflight:
         manifest.update(target_fingerprint=preflight["target"]["fingerprint"],
                         baseline_fingerprint=preflight["baseline"]["fingerprint"])
@@ -153,7 +160,7 @@ def backup(preflight=None):
     manifest["restore_verified_at"] = now()
     file = folder / "manifest.json"
     file.write_text(json.dumps(manifest, indent=2) + "\n")
-    if not preflight and os.getenv("LIXAFA_CONNECTIONS") == "1":
+    if not manifest["before_migration"] and os.getenv("LIXAFA_CONNECTIONS") == "1":
         tmp = vault.receipt().with_name(uuid4().hex)
         tmp.write_text(manifest["restore_verified_at"])
         tmp.replace(vault.receipt())
@@ -313,6 +320,20 @@ async def check():
     print("Skema dan media siap. Checkout " + ("aktif" if settings.accepts_orders else "tertutup"))
 
 
+async def wallet_mismatches(conn):
+    return await conn.scalar(text("""
+        WITH totals AS (
+            SELECT customer_id,
+                   SUM(CASE WHEN entry_type='CREDIT' THEN amount ELSE -amount END) AS balance,
+                   COUNT(CASE WHEN entry_type NOT IN ('CREDIT','DEBIT') OR amount<=0 THEN 1 END) AS invalid
+            FROM wallet_ledger GROUP BY customer_id
+        )
+        SELECT COUNT(*) FROM wallet_accounts w FULL OUTER JOIN totals t USING (customer_id)
+        WHERE w.customer_id IS NULL OR w.balance IS NULL OR w.balance <> COALESCE(t.balance,0)
+           OR t.invalid > 0
+    """))
+
+
 async def report():
     async with get_engine().connect() as conn:
         result = await conn.execute(text("""
@@ -323,12 +344,57 @@ async def report():
             GROUP BY 1,2,3 ORDER BY 1,2,3
         """))
         print(json.dumps([dict(row) for row in result.mappings()], default=str))
-        count = await conn.scalar(text("""
-            SELECT COUNT(*) FROM wallet_accounts w WHERE w.balance <> COALESCE((
-              SELECT SUM(CASE WHEN l.entry_type='CREDIT' THEN l.amount ELSE -l.amount END)
-              FROM wallet_ledger l WHERE l.customer_id=w.customer_id),0)
-        """))
+        count = await wallet_mismatches(conn)
         print("Jumlah wallet dengan selisih saldo", count)
+        require(not count, "Perlu rekonsiliasi wallet")
+
+
+async def verified_backup(*, operations_schema=False):
+    try:
+        await asyncio.to_thread(backup, operations_schema=operations_schema)
+    except (Exception, SystemExit):
+        if os.getenv("LIXAFA_CONNECTIONS") == "1":
+            vault.receipt().with_name("backup-failed").write_text(now())
+        raise
+
+
+async def migrate_operations():
+    require(not settings.accepts_orders, "Tutup checkout saat migrasi")
+    await asyncio.to_thread(backup, before_migration=True)
+    await install_visitors(get_engine())
+    await install_care()
+    await install_operations(get_engine())
+    await check()
+    await verified_backup(operations_schema=True)
+
+
+async def p5():
+    require(not settings.accepts_orders, "Jeda checkout termasuk akses terbatas sebelum P5.1")
+    async with get_engine().connect() as conn:
+        migrated = await conn.scalar(text("""
+            SELECT to_regclass('public.ops_payment_reviews') IS NOT NULL
+               AND to_regclass('public.member_offers') IS NOT NULL
+               AND to_regclass('public.invite_codes') IS NOT NULL
+               AND to_regclass('public.referrals') IS NOT NULL
+               AND to_regclass('public.member_destinations') IS NOT NULL
+        """))
+        owners = await conn.scalar(text("SELECT COUNT(*) FROM admin WHERE active=1 AND role='owner'"))
+        require(owners, "Tidak ada owner aktif. Periksa akses panel.")
+        require(not await wallet_mismatches(conn), "Perlu rekonsiliasi wallet. Jalankan report.")
+    if migrated:
+        print("Tabel P3–P4 terpasang. Migrasi dilewati.")
+        await check()
+        await verified_backup(operations_schema=True)
+    else:
+        print("Tabel P3–P4 belum lengkap. Mencadangkan sebelum migrasi.")
+        await migrate_operations()
+    async with get_engine().connect() as conn:
+        orders, wallets, reviews = (await conn.execute(text("""
+            SELECT (SELECT COUNT(*) FROM topup), (SELECT COUNT(*) FROM wallet_accounts),
+                   (SELECT COUNT(*) FROM ops_payment_reviews)
+        """))).one()
+        count = await wallet_mismatches(conn)
+        print(f"Pesanan {orders} | Dompet {wallets} | Selisih {count} | Tinjauan pembayaran {reviews}")
         require(not count, "Perlu rekonsiliasi wallet")
 
 
@@ -351,11 +417,9 @@ async def main(command):
                 await install_auto_schema(get_engine())
                 await check()
             elif command == "migrate-operations":
-                await asyncio.to_thread(backup)
-                await install_visitors(get_engine())
-                await install_care()
-                await install_operations(get_engine())
-                await check()
+                await migrate_operations()
+            elif command == "p5":
+                await p5()
             elif command == "migrate-visitors":
                 await asyncio.to_thread(backup)
                 await install_visitors(get_engine())
@@ -369,12 +433,7 @@ async def main(command):
                 await install_google_schema(get_engine())
                 print("Tabel identitas Google siap.")
             elif command == "backup":
-                try:
-                    await asyncio.to_thread(backup)
-                except (Exception, SystemExit):
-                    if os.getenv("LIXAFA_CONNECTIONS") == "1":
-                        vault.receipt().with_name("backup-failed").write_text(now())
-                    raise
+                await verified_backup()
             elif command == "export":
                 await asyncio.to_thread(export_backup)
             elif command == "recover":
@@ -391,5 +450,5 @@ async def main(command):
 
 if __name__ == "__main__":
     args = argparse.ArgumentParser()
-    args.add_argument("action", choices=("migrate-operations", "recover-admin", "migrate-admin", "migrate-care", "migrate-visitors", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
+    args.add_argument("action", choices=("p5", "migrate-operations", "recover-admin", "migrate-admin", "migrate-care", "migrate-visitors", "migrate-google", "migrate-catalog", "initialize", "backup", "verify", "check", "owner", "report", "export", "recover"))
     asyncio.run(main(args.parse_args().action))

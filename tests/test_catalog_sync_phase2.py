@@ -13,6 +13,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -355,11 +356,17 @@ class CatalogSyncPhase2Tests(unittest.TestCase):
         )
 
     def test_durable_cooldown_and_lease_contention_reject_before_provider_fetch(self) -> None:
-        self._preview([_candidate()])
+        start = datetime(2026, 12, 31, 23, 59, 59, 950000, tzinfo=timezone.utc)
+        with patch.object(self.service, "_utc_now", return_value=start):
+            self._preview([_candidate()])
         client = _FakeCatalogClient([_candidate("LATER")])
-        with self.assertRaises(self.service.CatalogSyncRateLimited):
-            asyncio.run(self.service.preview_catalog_sync(client=client, cooldown_seconds=1))
+        # Crossing midnight is not enough to complete a one-second cooldown.
+        with patch.object(self.service, "_utc_now", return_value=start + timedelta(milliseconds=100)):
+            with self.assertRaises(self.service.CatalogSyncRateLimited):
+                asyncio.run(self.service.preview_catalog_sync(client=client, cooldown_seconds=1))
         self.assertEqual(client.calls, 0)
+        with patch.object(self.service, "_utc_now", return_value=start + timedelta(seconds=1)):
+            self._preview([_candidate("READY")])
 
         self._move_cooldown_to_past()
         self._execute(

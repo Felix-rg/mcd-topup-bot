@@ -1420,3 +1420,8 @@ def test_rewards_and_operations_on_postgres(disposable_databases):
 def test_member_benefits_on_postgres(disposable_databases):
     from test_member_benefits import run_isolated
     run_isolated(disposable_databases.create("benefits").url.render_as_string(hide_password=False))
+
+
+def test_vps_wallet_totals_on_postgres(disposable_databases):
+    from test_vps_p5 import check_wallet_totals
+    asyncio.run(check_wallet_totals(disposable_databases.create("wallet_report").url))

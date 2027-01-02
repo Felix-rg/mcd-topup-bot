@@ -262,11 +262,12 @@ class _CatalogLease:
 
 
 def _utc_now() -> datetime:
-    return datetime.now(timezone.utc).replace(microsecond=0)
+    # Rounding here shortens the provider cooldown by up to a second.
+    return datetime.now(timezone.utc)
 
 
 def _timestamp(value: Optional[datetime] = None) -> str:
-    return (value or _utc_now()).astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    return (value or _utc_now()).astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
 def _database_timestamp(value: Optional[datetime] = None) -> datetime:
@@ -281,8 +282,8 @@ def _database_timestamp(value: Optional[datetime] = None) -> datetime:
 
     timestamp = value or _utc_now()
     if timestamp.tzinfo is None:
-        return timestamp.replace(microsecond=0)
-    return timestamp.astimezone(timezone.utc).replace(tzinfo=None, microsecond=0)
+        return timestamp
+    return timestamp.astimezone(timezone.utc).replace(tzinfo=None)
 
 
 def _display_timestamp(value: Any) -> Optional[str]:

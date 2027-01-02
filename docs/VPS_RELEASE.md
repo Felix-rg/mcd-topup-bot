@@ -4,6 +4,27 @@ Untuk update panel operasi, program member dan reseller, ikuti [migrasi dan jadw
 
 Jalur ini memakai satu VPS Linux, Docker Compose, Caddy, FastAPI dengan satu worker, dan PostgreSQL 17. Mesin pengiriman berjalan di dalam proses aplikasi. Katalog, transaksi dan media tersimpan di volume Docker. Instalasi awal memakai database baru dan menutup pembayaran.
 
+## P5.1 · Pembaruan VPS dan verifikasi P3–P4
+
+Jeda checkout termasuk akses terbatas. Pastikan ada ruang untuk satu backup lengkap, database sementara dan, bila masih perlu migrasi, satu backup tambahan. Gunakan waktu sepi tanpa pengiriman aktif atau backup terjadwal. Instalasi lama perlu sudah memiliki panel, katalog otomatis, Finance, hadiah dan LIXAFA Care. Jalankan di cabang `release/lixafa-readiness` dengan perubahan lokal sudah disimpan.
+
+```sh
+cd /opt/lixafa &&
+test "$(git branch --show-current)" = release/lixafa-readiness &&
+git pull --ff-only origin release/lixafa-readiness &&
+./deploy/lixafa p5 --update
+```
+
+Perintah ini membandingkan kode Python, dependensi yang tercantum, HTML, CSS dan JavaScript pada disk dengan kontainer aktif. Data unggahan dikecualikan. Tanpa opsi `--update`, perintah berhenti jika versi aplikasi berbeda. Jika versi cocok, kedua cara tetap menjalankan pemeriksaan database, migrasi bila diperlukan, dan backup.
+
+- Jika kode sudah cocok, hanya image pemeliharaan `ops` yang dibangun. Dengan `--update` dan versi berbeda, proses juga membangun image app. Pengecekan internal `/health` harus menunjukkan checkout tertutup sebelum dan sesudah operasi.
+- Akun owner aktif dan saldo dompet diperiksa lebih dahulu. Bila tabel P3–P4 belum lengkap, proses menguji pemulihan backup sebelum memasang tabel. Bila sudah lengkap, migrasi dilewati.
+- Setelah pemeriksaan skema dan media, proses membuat backup baru dan memulihkannya ke database sementara, termasuk pengecekan tabel P3–P4. Backup sebelum migrasi operasi tidak memperbarui bukti backup terakhir di panel. Data produksi tidak ditimpa.
+- Proses mengganti kontainer app hanya bila versinya berbeda dan seluruh pemeriksaan database berhasil. Situs bisa terputus sebentar. Jika versi baru gagal saat dijalankan atau diperiksa, proses mencoba mengaktifkan kembali image lama. Perubahan skema tetap dipertahankan. Periksa hasilnya sebelum melanjutkan.
+- Catat nama backup, ringkasan pesanan, jumlah dompet, selisih, tinjauan pembayaran dan baris akhir `P5.1 lulus`. Jika ada selisih, jalankan `./deploy/lixafa report` dan cocokkan ledger sebelum mengubah saldo. Tinjau kasus pembayaran secara terpisah di panel. Jangan kirim berkas konfigurasi, token, kunci atau arsip backup ke chat.
+
+Hasil ini hanya mencakup pemeriksaan internal. Verifikasi akses HTTPS dari luar, login panel serta integrasi penyedia secara terpisah. Checkout tetap tertutup sampai pemilik memutuskan untuk memulai uji transaksi terbatas.
+
 ## 1. Persiapan
 
 - Siapkan Git, Python 3, Docker Engine dan plugin Compose v2 yang mendukung `--wait`. Gunakan akun yang berhak menjalankan Docker. Pastikan tanggal dan jam VPS tersinkron.
