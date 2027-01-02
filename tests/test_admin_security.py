@@ -81,6 +81,7 @@ async def scenario():
         assert (await a.post("/admin/login", json=dict(credentials, otp=future))).status_code == 200
         assert (await a.get("/admin/api/me")).status_code == 200
         me = (await a.get("/admin/api/me")).json()
+        assert me["storefront_origin"] == "https://shop.test"
         assert (await a.put(f"/admin/api/admins/{me['id']}", json={"password":"new-local-test-pass"})).status_code == 200
         assert (await a.get("/admin/api/me")).status_code == 401
         assert (await a.post("/admin/login", json=credentials)).status_code == 401

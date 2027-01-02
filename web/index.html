@@ -1752,6 +1752,11 @@
         <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Tutup"></button>
       </div>
       <div class="modal-body">
+        <div id="accountLoadState" class="text-center py-4" hidden>
+          <p role="status" class="mb-3"></p>
+          <button class="btn btn-warning" type="button" onclick="loadCustomerAccount()">Coba lagi</button>
+          <button class="btn btn-outline-light" type="button" onclick="customerLogout()">Keluar dari akun</button>
+        </div>
         <div id="customer_auth_panel">
           <p class="auth-caption">Lacak pesanan dan kelola profilmu di satu tempat.</p>
           <div id="passwordAccess">
@@ -1876,7 +1881,7 @@
 <!-- ===== SCRIPTS ===== -->
 <script defer src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
 <script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script defer src="/web/js/topup.js?v=67"></script>
+<script defer src="/web/js/topup.js?v=68"></script>
 <script defer src="/web/js/member-program.js?v=2"></script>
 <script defer src="/web/js/care.js?v=3"></script>
 

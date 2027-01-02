@@ -153,6 +153,24 @@ function saveOrderAccessToken(orderId, token) {
     shopStorage.setItem(ORDER_ACCESS_TOKENS_STORAGE_KEY, JSON.stringify(tokens));
 }
 
+// A shared browser can hold both guest receipts and orders from a signed-in member.
+function memberReceiptIds() {
+    try {
+        const ids = JSON.parse(shopStorage.getItem("member_receipts") || "[]");
+        return Array.isArray(ids) ? ids.filter(id => typeof id === "string" && id) : [];
+    } catch {
+        return [];
+    }
+}
+
+function markMemberReceipts(orders) {
+    if (!customerToken || trialStore) return;
+    const known = new Set([...memberReceiptIds(), ...orders.map(row => String(row.id))]);
+    const retained = Object.keys(storedOrderAccessTokens()).filter(id => known.has(id));
+    if (retained.length) shopStorage.setItem("member_receipts", JSON.stringify(retained));
+    else shopStorage.removeItem("member_receipts");
+}
+
 function rememberOrderAccess(order) {
     const orderId = String(order?.id || "").trim();
     if (!orderId) return;
@@ -160,6 +178,7 @@ function rememberOrderAccess(order) {
     shopStorage.setItem("last_order_id", currentOrderId);
     currentOrderAccessToken = String(order?.order_access_token || "").trim();
     saveOrderAccessToken(orderId, currentOrderAccessToken);
+    markMemberReceipts([order]);
     if (currentOrderAccessToken) {
         shopStorage.setItem("last_order_access_token", currentOrderAccessToken);
     } else {
@@ -839,20 +858,55 @@ async function customerFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
     if (customerToken) headers["customer-token"] = customerToken;
     const res = await shopRequest(url, { ...options, headers });
-    const raw = await res.text();
-    let data = {};
-    if (raw) {
-        try { data = JSON.parse(raw); } catch { data = { detail: raw }; }
-    }
-    if (!res.ok) {
-        throw new Error(data.detail || data.message || "Request customer gagal.");
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data || typeof data !== "object") {
+        const error = new Error(data?.detail || data?.message || "Data akun belum bisa dimuat.");
+        error.status = res.status;
+        throw error;
     }
     return data;
+}
+
+let accountRequest = 0;
+
+function clearMemberDetails() {
+    ++accountRequest;
+    for (const id of ["wa_pembeli", "user_id", "zone_id", "promo_code", "input_cek_pesanan",
+                       "customer_profile_name", "customer_profile_email", "customer_profile_password"]) {
+        const input = document.getElementById(id);
+        if (input) input.value = "";
+    }
+    for (const id of ["customer_account_name", "customer_account_phone", "memberInitials",
+                       "customer_wallet_balance", "customer_order_rows", "customer_wallet_rows"]) {
+        document.getElementById(id)?.replaceChildren();
+    }
+    clearTrackingResult();
+    for (const id of memberReceiptIds()) {
+        if (currentOrderId === id) {
+            clearTimeout(statusTimer);
+            ++statusSequence;
+        }
+        clearRememberedOrder(id);
+    }
+    shopStorage.removeItem("member_receipts");
+    clearTimeout(typingTimer);
+    ++nicknameSequence;
+    const player = document.getElementById("player-nickname");
+    player.textContent = player.dataset.name = "";
+    document.getElementById("nickname-box").style.display = "none";
+    document.getElementById("customer_dashboard_panel").style.display = "none";
+    document.getElementById("customer_auth_panel").hidden = false;
+    document.getElementById("accountLoadState").hidden = true;
+    pendingPostpaidOrder = null;
+    appliedPromoCode = null;
+    lastConfirmedQuoteKey = "";
+    invalidatePaymentQuote();
 }
 
 function setCustomerSession(token, customer) {
     const previousCustomerId = currentCustomer?.id || null;
     const previousPhone = document.getElementById("wa_pembeli")?.value || "";
+    if (customerToken && customerToken !== token) clearMemberDetails();
     const transition = selectionPromoTransition(document.getElementById("promo_code")?.value, appliedPromoCode);
     if (customerToken !== (token || "")) {
         window.resetProgram?.();
@@ -860,6 +914,7 @@ function setCustomerSession(token, customer) {
         const gifts = document.getElementById("memberGifts");
         if (gifts) {
             gifts.hidden = true;
+            gifts.querySelector("form").inert = false;
             gifts.querySelector("form").reset();
             gifts.querySelector("[role=status]").textContent = "";
             gifts.querySelector("#memberVouchers").replaceChildren();
@@ -887,11 +942,17 @@ async function loadCustomerSession() {
         setCustomerSession("", null);
         return;
     }
+    const token = customerToken;
+    const request = accountRequest;
     try {
         const data = await customerFetch("/api/customer/me");
-        setCustomerSession(customerToken, data.customer);
+        if (token === customerToken && request === accountRequest && data.customer) {
+            setCustomerSession(token, data.customer);
+        }
     } catch (error) {
-        setCustomerSession("", null);
+        if (token === customerToken && request === accountRequest && [401, 403].includes(error.status)) {
+            window.customerLogout(true);
+        }
     }
 }
 
@@ -1043,12 +1104,16 @@ function bindCustomerAuth() {
     });
 }
 
-window.customerLogout = function() {
+window.customerLogout = function(expired = false) {
     setCustomerSession("", null);
     window.loadCustomerAccount();
-    bootstrap.Tab.getOrCreateInstance(document.getElementById("loginTab")).show();
-    document.getElementById("loginTab").focus();
-    prepareGoogleLogin();
+    const login = document.getElementById("loginTab");
+    bootstrap.Tab.getOrCreateInstance(login).show();
+    if (document.getElementById("customerAccountModal").classList.contains("show")) {
+        login.focus();
+        prepareGoogleLogin();
+    }
+    if (expired) document.getElementById("authFeedback").textContent = "Sesi berakhir. Silakan masuk kembali.";
 }
 
 window.createWalletOpenPayment = async function() {
@@ -1169,20 +1234,22 @@ function renderGifts(vouchers) {
     if (trialStore) return;
     const message = root.querySelector("[role=status]");
     const form = root.querySelector("form");
+    const member = customerToken;
     form.onsubmit = async e=>{
         e.preventDefault();
-        if (form.inert) return;
+        if (form.inert || member !== customerToken) return;
         form.inert=true;
         try {
             const result = await customerFetch("/api/customer/redeem",{
                 method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({code:form.elements.code.value.trim()})
             });
+            if (member !== customerToken) return;
             message.textContent = result.kind==="wallet" ? "Saldo bertambah "+formatCurrency(result.amount)+"." :
                 "Voucher siap dipakai. Salin kode di bawah dan masukkan saat checkout.";
             form.reset();
             await window.loadCustomerAccount();
-        } catch (error) { message.textContent=error.message; }
-        finally { form.inert=false; }
+        } catch (error) { if (member === customerToken) message.textContent=error.message; }
+        finally { if (member === customerToken) form.inert=false; }
     };
     const list=document.getElementById("memberVouchers");
     list.innerHTML=vouchers.map(v=>{
@@ -1194,16 +1261,21 @@ function renderGifts(vouchers) {
     list.onclick=async e=>{
         const code=e.target.closest("[data-copy]")?.dataset.copy;
         if (!code) return;
-        try { await navigator.clipboard.writeText(code); message.textContent="Kode disalin. Tempel di kolom promo saat checkout."; }
-        catch { message.textContent="Kode promo kamu "+code; }
+        try {
+            await navigator.clipboard.writeText(code);
+            if (member === customerToken) message.textContent="Kode disalin. Tempel di kolom promo saat checkout.";
+        } catch { if (member === customerToken) message.textContent="Kode promo kamu "+code; }
     };
 }
 
 window.loadCustomerAccount = async function() {
     const authPanel = document.getElementById("customer_auth_panel");
     const dashboardPanel = document.getElementById("customer_dashboard_panel");
-    if (!authPanel || !dashboardPanel) return;
+    const state = document.getElementById("accountLoadState");
+    if (!authPanel || !dashboardPanel || !state) return;
 
+    const request = ++accountRequest;
+    state.hidden = true;
     if (!customerToken) {
         authPanel.hidden = false;
         dashboardPanel.style.display = "none";
@@ -1211,13 +1283,23 @@ window.loadCustomerAccount = async function() {
     }
 
     const loadingToken = customerToken;
+    authPanel.hidden = true;
+    if (dashboardPanel.style.display === "none") {
+        state.hidden = false;
+        state.querySelector("[role=status]").textContent = "Memuat akun…";
+        state.querySelector("button").hidden = true;
+    }
     try {
         const [me, wallet, orders] = await Promise.all([
             customerFetch("/api/customer/me"),
             customerFetch("/api/customer/wallet"),
             customerFetch("/api/customer/orders")
         ]);
-        if (loadingToken !== customerToken) return;
+        if (request !== accountRequest || loadingToken !== customerToken) return;
+        if (!me.customer || wallet.balance == null || !Array.isArray(orders.orders)) {
+            throw new Error("Data akun belum lengkap.");
+        }
+        state.hidden = true;
         currentCustomer = me.customer;
         authPanel.hidden = true;
         dashboardPanel.style.display = "block";
@@ -1241,18 +1323,26 @@ window.loadCustomerAccount = async function() {
         if (document.getElementById("customer_profile_password")) document.getElementById("customer_profile_password").value = "";
         setCustomerSession(customerToken, { ...currentCustomer, wallet_balance: wallet.balance || 0 });
 
-        renderMemberActivity(orders.orders || [], wallet.ledger || []);
+        markMemberReceipts(orders.orders);
+        renderMemberActivity(orders.orders, wallet.ledger || []);
         renderGifts(wallet.vouchers || []);
         window.showProgram?.();
     } catch (error) {
-        if (loadingToken !== customerToken) return;
-        setCustomerSession("", null);
-        authPanel.hidden = false;
+        if (request !== accountRequest || loadingToken !== customerToken) return;
+        if ([401, 403].includes(error.status)) {
+            window.customerLogout(true);
+            return;
+        }
         dashboardPanel.style.display = "none";
+        state.hidden = false;
+        state.querySelector("[role=status]").textContent = "Data akun belum bisa dimuat. Kamu masih masuk.";
+        state.querySelector("button").hidden = false;
     }
 }
 
 window.saveCustomerProfile = async function() {
+    const token = customerToken;
+    if (!token) return;
     try {
         const payload = {
             name: document.getElementById("customer_profile_name").value,
@@ -1266,10 +1356,13 @@ window.saveCustomerProfile = async function() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload)
         });
-        setCustomerSession(customerToken, data.customer);
+        if (token !== customerToken) return;
+        setCustomerSession(token, data.customer);
         await window.loadCustomerAccount();
-        Swal.fire("Profil Disimpan", "Data akun customer berhasil diperbarui.", "success");
+        if (token === customerToken) Swal.fire("Profil Disimpan", "Data akun berhasil diperbarui.", "success");
     } catch (error) {
+        if (token !== customerToken) return;
+        if ([401, 403].includes(error.status)) return window.customerLogout(true);
         Swal.fire("Gagal", error.message, "error");
     }
 }

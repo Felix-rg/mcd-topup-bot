@@ -2219,6 +2219,7 @@ async def get_current_admin(admin: Dict[str, Any] = Depends(_require_admin)) -> 
         "role": admin["role"],
         "permissions": admin["permissions"],
         "permission_labels": PERMISSIONS,
+        "storefront_origin": settings.app_base_url.rstrip("/") if settings.admin_panel else None,
     }
 
 

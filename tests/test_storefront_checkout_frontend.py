@@ -38,6 +38,77 @@ class StorefrontCheckoutFrontendTests(unittest.TestCase):
                 f"STDOUT:\n{result.stdout}\nSTDERR:\n{result.stderr}"
             )
 
+    def test_account_retry_expiry_and_receipts_are_isolated(self):
+        self._run_node(
+            """
+            const vm = require("vm"), fs = require("fs");
+            const store = new Map();
+            const nodes = new Map();
+            function node(id) {
+                if (!nodes.has(id)) nodes.set(id, {
+                    style: {}, value: "", dataset: {}, textContent: "",
+                    classList: {add(){}, contains(){return false;}},
+                    setAttribute(){}, getAttribute(){return null;}, removeAttribute(){},
+                    replaceChildren(){this.innerHTML="";}, reset(){}, focus(){}, addEventListener(){},
+                    querySelector: selector => node(id + selector)
+                });
+                return nodes.get(id);
+            }
+            const account = {id:7, name:"Uji", email:"test@example.com", phone:"081234567890"};
+            const payloads = {me:{customer:account}, wallet:{balance:500, ledger:[]}, orders:{orders:[]}};
+            let failing = "wallet", status = 503;
+            const context = vm.createContext({
+                window: {dispatchEvent(){}}, Event, console, clearTimeout, setTimeout,
+                localStorage: {getItem:k=>store.get(k),setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)},
+                bootstrap: {Tab:{getOrCreateInstance(){return {show(){}};}}},
+                document: {...document, getElementById:node, querySelector:node},
+                fetch: async path => {
+                    const name = path.split("/").pop(), ok = name !== failing;
+                    return {ok, status:ok ? 200 : status, json:async()=>ok ? payloads[name] : {}};
+                }
+            });
+            vm.runInContext(fs.readFileSync("web/js/topup.js", "utf8"), context);
+            (async () => {
+                context.rememberOrderAccess({id:"guest", order_access_token:"receipt-a"});
+                context.clearRememberedOrder("guest", true);
+                context.setCustomerSession("signed-in",account);
+                context.rememberOrderAccess({id:"member", order_access_token:"receipt-b"});
+                await context.window.loadCustomerAccount();
+                assert.strictEqual(store.get("customer_token"),"signed-in");
+                assert.strictEqual(node("accountLoadState").hidden,false);
+                failing = "";
+                await context.window.loadCustomerAccount();
+                assert.strictEqual(node("customer_dashboard_panel").style.display,"block");
+                assert.strictEqual(node("accountLoadState").hidden,true);
+                assert.strictEqual(node("customer_profile_email").value,account.email);
+                node("zone_id").value="0001";
+                let finish;
+                const fetch = context.fetch;
+                context.fetch = async path => path.endsWith("/me") ?
+                    new Promise(resolve=>finish=()=>resolve(fetch(path))) : fetch(path);
+                const pending = context.loadCustomerSession();
+                context.window.customerLogout();
+                finish();
+                await pending;
+                assert(!store.has("customer_token") && !store.has("last_order_id"));
+                assert(!context.orderAccessHeaders("member")["X-Order-Access-Token"]);
+                assert.strictEqual(context.orderAccessHeaders("guest")["X-Order-Access-Token"], "receipt-a");
+                for (const key of ["wa_pembeli","customer_profile_email","zone_id"]) {
+                    assert.strictEqual(node(key).value, "");
+                }
+                context.fetch = fetch;
+                failing="me";
+                for (status of [401,403]) {
+                    context.setCustomerSession("expired",account);
+                    await context.window.loadCustomerAccount();
+                    assert(!store.has("customer_token"));
+                    assert.strictEqual(node("customer_auth_panel").hidden,false);
+                    assert(node("authFeedback").textContent.includes("Sesi berakhir"));
+                }
+            })().catch(err=>{console.error(err);process.exitCode=1;});
+            """
+        )
+
     def test_tracking_ignores_stale_response_and_rejects_non_ids(self):
         self._run_node(
             """

@@ -184,6 +184,11 @@ function safeMediaUrl(url) {
     return safeHref(url);
 }
 
+function storefrontOrigin() {
+    const shop = safeHref(currentAdmin?.storefront_origin);
+    return shop ? new URL(shop).origin : window.location.origin;
+}
+
 function validatePromoCtaUrl(rawUrl, allowExternal = false) {
     const value = String(rawUrl || "").trim();
     if (!value) return { valid: true, value: "", external: false };
@@ -200,7 +205,7 @@ function validatePromoCtaUrl(rawUrl, allowExternal = false) {
         if (!["http:", "https:"].includes(parsed.protocol)) {
             return { valid: false, reason: "CTA hanya mendukung path internal atau URL HTTP(S)." };
         }
-        const external = parsed.origin !== window.location.origin;
+        const external = parsed.origin !== storefrontOrigin();
         if (external && !allowExternal) {
             return { valid: false, reason: "Aktifkan izin URL eksternal sebelum menyimpan CTA di luar website." };
         }
@@ -755,6 +760,7 @@ async function loadRoleMetadata() {
 
 async function loadAdminContext() {
     currentAdmin = await api("/admin/api/me");
+    byId("storefront_link").href = storefrontOrigin() + "/";
     permissionLabels = currentAdmin.permission_labels || permissionLabels;
     updateAdminIdentity();
     applyPermissionVisibility();
@@ -4773,7 +4779,7 @@ window.loadPages = async function() {
                 <tr>
                     <td><strong>${escapeHtml(page.title)}</strong>${typeBadge}<div class="small text-muted">${escapeHtml(page.excerpt || "-")}</div></td>
                     <td><code>${escapeHtml(page.slug)}</code></td>
-                    <td><a href="/p/${encodeURIComponent(page.slug)}" target="_blank" rel="noopener">Buka</a></td>
+                    <td><a href="${escapeHtml(storefrontOrigin())}/p/${encodeURIComponent(page.slug)}" target="_blank" rel="noopener">Buka</a></td>
                     <td>
                         ${page.active ? "<span class='badge bg-success'>Aktif</span>" : "<span class='badge bg-secondary'>Nonaktif</span>"}
                         ${page.show_on_website ? "<span class='badge bg-primary'>Website</span>" : "<span class='badge bg-light text-dark'>Hidden</span>"}
@@ -5987,7 +5993,7 @@ const infoDrafts = new Map();
 
 function showInformation() {
     const page = informationPages[currentInfo];
-    byId("info_public").href = "/informasi/" + currentInfo;
+    byId("info_public").href = storefrontOrigin() + "/informasi/" + encodeURIComponent(currentInfo);
     byId("info_body").value = infoDrafts.get(currentInfo) ?? page.body;
     previewInformation();
 }
